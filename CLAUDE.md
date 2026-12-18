@@ -1,0 +1,22 @@
+# Aftermath
+
+Godot 4.7 (GDScript) isometric top-down CQB squad game. The player recruits, trains and equips operators; an AI plays the missions. The AI is the core of the game.
+
+- Design: [docs/GAME_DESIGN.md](docs/GAME_DESIGN.md). Update it when a design decision changes.
+- Code structure, AI architecture and engine gotchas: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Update it when systems change.
+
+## Working here
+
+- Godot binary: `godot4`. Main scene is the hub; the test mission is `res://scenes/mission/mission.tscn`. `./run.sh` wraps the common commands (play, mission, editor, sim, test).
+- Check a change headless: `godot4 --headless --fixed-fps 60 --quit-after 10800 res://scenes/mission/mission.tscn` (prints the mission result). `--check-only` reports false errors for autoload names, so use a real run instead.
+- New items: add a `.tres` in `resources/items/` **and** list it in `ItemCatalog.ITEMS`. New contracts: the same with `resources/contracts/` and `ContractCatalog.CONTRACTS`.
+- Economy rules: money comes only from signing contracts, never from missions; salaries are paid after every mission. Contracts can't be failed; performance over the term decides renewal. The campaign never ends. Missions change reputation, which drives promotion (`Progression.TIERS`).
+- Balance check: `godot4 --headless --fixed-fps 60 -s tools/campaign_sim.gd -- 3 30` plays full campaigns in seconds.
+- New AI behaviour: subclass `AIAction` in `scripts/ai/actions/` and register it in `UnitBrain.setup()`.
+- Mission tempo (`Posture`) changes how the AI moves: Deliberate, Dynamic, Active threat. Contracts set it. New levels need `Room` and `Doorway` nodes under `Level` for room entry and alerts. Mark corridors `Room.hallway` (right-click moves there instead of clearing). Doors are a `Doorway.door` setting (CLOSED or LOCKED), built after the navmesh bake; don't model doors as level geometry.
+- `Noise` is a built-in Godot class; don't name scripts after engine classes (gunfire hearing lives in `Hearing`).
+- Mission model: the player decides where units go (SquadCommand orders); the AI decides how (movement, aiming via ClearanceMap, shooting). Base CQB behaviour on Door Kickers and real SWAT/special forces room clearing.
+- Story text lives in `scripts/story/story_text.gd`. Lines are `[speaker, text, style, cue]`. The style is "" (narration or speech), `StoryText.PHONE`, `StoryText.RADIO` or `StoryText.SHOUT` (yelled on scene: shown as a bubble over the speaker's model, not in the bottom bar); the cue is an optional camera cue handled by the scene. The school tutorial is the only mission with the player character; keep it restrained (no students on screen). The player is John Shooter (plain, orthodox speech); Ray Dalton is Southern and laid back.
+- Every stat should visibly change AI behaviour. If a stat does nothing you can see, it shouldn't exist.
+- Typed GDScript, tabs, `##` doc comments on classes and non-obvious members.
+- The user handles git (commits, branches); don't commit.

@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/weapon_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"carbine"
+display_name = "Carbine"
+slot = 0
+cost = 2000
+weight = 3.6
+damage = 30.0
+fire_rate = 6.0
+accuracy = 0.85
+effective_range = 25.0
+magazine_size = 30
+reload_time = 2.8
+ready_time = 0.32
+description = "Accurate and hard-hitting, slower in tight spaces."

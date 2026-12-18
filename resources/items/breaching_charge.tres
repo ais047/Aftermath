@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="UtilityData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/utility_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"breaching_charge"
+display_name = "Breaching Charge"
+slot = 3
+cost = 300
+weight = 1.0
+kind = 2
+radius = 2.5
+description = "Blows a locked door open and stuns whoever is behind it."

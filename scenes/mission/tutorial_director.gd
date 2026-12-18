@@ -1,0 +1,676 @@
+class_name TutorialDirector
+extends Node
+## Runs the school prologue, which is also the tutorial:
+##
+## 1. Story, with you still in your car; the officer flees the building.
+## 2. You step out. Lessons with time frozen: camera, select, move, route, go.
+## 3. The hunt. Things are taught the first time they happen (time freezes
+##    for each): the entrance scene with the officer, gunfire, contact, being
+##    hit, a room, the locked classrooms, the first kill. The second gunman
+##    stays out of play until the first is down.
+## 4. The aftermath: you kneel with your hands on your head, County comes in
+##    with rifles up, and Kemp, last in and shaking, shoots you. Then a
+##    debrief card, then the base.
+##
+## Story-safe: the mission gives you a health floor, so you get hurt but
+## can't lose. Lives in the tutorial mission scene; the mission leaves the
+## ending to it.
+
+const HUB_SCENE := "res://scenes/hub/hub.tscn"
+## Where the move lesson points: just outside the school's front doors.
+const DOORS := Vector3(-13.0, 0.0, 0.0)
+## Getting this close to the entrance (the only way in) plays the scene where
+## you try to take the officer in with you.
+const ENTRANCE := Vector3(-14.0, 0.0, 0.0)
+const ENTRANCE_TRIGGER := 4.0
+## Where the officer is when the shooting starts: deep in the main hall.
+const OFFICER_START := Vector3(-4.0, 0.0, 0.3)
+## County's ETA in the story, for the debrief.
+const COUNTY_ETA := 15.0 * 60.0
+## Where County parks and comes in from, outside the front doors.
+const COUNTY_START := Vector3(-18.5, 0.0, -0.5)
+const DEPUTIES := 4
+const DEPUTY_SPEED := 2.6
+## How far short of you the deputies stop, and Kemp behind them.
+const DEPUTY_STANDOFF := 3.5
+const KEMP_STANDOFF := 7.5
+
+## Set when the mission ends, so pending steps stop waiting.
+var _mission_over := false
+var _clock_started := false
+var _markers: Array[Node3D] = []
+var _time := 0.0
+var _focus_tween: Tween
+
+## The school resource officer: inside until the shooting starts, then he
+## flees to cower behind his cruiser.
+var _officer: UnitModel
+var _officer_cover: Transform3D
+var _officer_move: Tween
+
+## The second gunman, held out of play until the first is down.
+var _second_shooter: Unit
+
+## The outro's figures: County deputies, and where each (and Kemp) ends up.
+var _deputies: Array[UnitModel] = []
+var _walks := {}  # UnitModel -> {tween, end, face}
+## The shouted line over someone's head, if any (cleared on the next line).
+var _bubble: Label3D
+
+## Things that have happened and haven't been taught yet.
+var _pending := {}
+## Things already taught (each only once).
+var _taught := {}
+
+## Debrief numbers.
+var _time_inside := 0.0
+var _shots := 0
+var _hits := 0
+var _damage_taken := 0.0
+
+@onready var mission: Node3D = get_parent()
+@onready var dialog: DialogBox = %DialogBox
+@onready var skip_button: Button = %SkipButton
+@onready var objectives: ObjectivePanel = ObjectivePanel.new()
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	skip_button.focus_mode = Control.FOCUS_NONE
+	skip_button.pressed.connect(_finish_tutorial)
+	mission.get_node("UI").add_child(objectives)
+	dialog.cue.connect(_on_cue)
+	dialog.shout.connect(_on_shout)
+	dialog.line_started.connect(_clear_bubble)
+	mission.started.connect(_run)
+	mission.finished.connect(_on_mission_finished)
+	Events.gunfire.connect(_on_gunfire)
+	Events.unit_killed.connect(_on_unit_killed)
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	if _clock_started and not _mission_over and not get_tree().paused:
+		_time_inside += delta
+	# Markers bob so the eye finds them.
+	for marker in _markers:
+		if is_instance_valid(marker):
+			marker.position.y = marker.get_meta(&"base_y", 0.0) + sin(_time * 4.0) * 0.12
+
+
+func _run() -> void:
+	var squad: SquadCommand = mission.squad_command
+	var camera: CameraRig = mission.camera_rig
+	var you: Unit = mission.operators[0]
+	var k := ObjectivePanel.key
+	you.damaged.connect(_on_you_damaged)
+	for hostile: Unit in mission.hostiles:
+		hostile.damaged.connect(_on_hostile_damaged)
+	_hold_back_second_shooter()
+
+	# Story, with time frozen and you still in the car. No fog for the story:
+	# it comes down when you step out.
+	get_tree().paused = true
+	if mission.fog:
+		mission.fog.set_shading(false, 0.0)
+	var car := mission.get_node_or_null("Level/ParkingLot/YourCar") as Car
+	if car:
+		you.visible = false
+	_officer = mission.get_node_or_null("SchoolOfficer") as UnitModel
+	if _officer:
+		_officer_cover = _officer.global_transform
+		_officer.process_mode = Node.PROCESS_MODE_ALWAYS
+		_officer.visible = false
+	await dialog.play(StoryText.TUTORIAL_INTRO)
+	_officer_reach_cover()
+	await _focus(you.global_position).finished
+	if car:
+		await _exit_car(you, car)
+	if mission.fog:
+		mission.fog.set_shading(true, 1.5)
+	camera.follow([you])
+	var over := func() -> bool: return _mission_over
+
+	# Lessons, still frozen.
+	var camera_start := camera.global_position
+	await objectives.task("Look around",
+		"Pan %s or drag %s  ·  rotate %s %s  ·  zoom %s" % [k.call("W A S D"), k.call("Middle mouse"), k.call("Q"), k.call("E"), k.call("Wheel")],
+		func() -> bool: return camera.global_position.distance_to(camera_start) > 3.0, over)
+
+	var arrow := _label_marker(you, "▼", Vector3(0, 2.7, 0), Color(1.0, 0.85, 0.4))
+	await objectives.task("Select yourself",
+		"%s on yourself or press %s. A green ring means selected, and the camera follows whoever is selected." % [k.call("Left-click"), k.call("1")],
+		func() -> bool: return not squad.selected.is_empty(), over)
+	_remove_marker(arrow)
+
+	var ring := _ground_marker(DOORS, "Right-click here")
+	await objectives.task("Get to the doors",
+		"%s the ground to move there. You pick [i]where[/i]; your training handles [i]how[/i]." % k.call("Right-click"),
+		func() -> bool: return you.has_order, over)
+	_remove_marker(ring)
+
+	await objectives.tip("Plan a route",
+		"%s queues waypoints into a route. %s removes the last one. The line on the floor is your path." % [k.call("Shift + Right-click"), k.call("Backspace")])
+	await objectives.task("Go",
+		"Time is frozen and you can still give orders. Press %s to let it run. Press it again any time to stop and plan." % k.call("Space"),
+		func() -> bool: return not get_tree().paused, over)
+	_clock_started = true
+
+	# The hunt: teach things as they happen.
+	while not _mission_over:
+		if not get_tree().paused and not dialog.playing:
+			await _teach_next(you)
+			if _mission_over:
+				break
+		objectives.status("Find the gunmen",
+			"Follow the gunfire.\n[b]Gunmen down: %d[/b]" % (mission.hostiles.size() - mission.alive_hostiles()))
+		await get_tree().process_frame
+
+
+## Plays the most important thing that has happened and not been taught yet.
+func _teach_next(you: Unit) -> void:
+	var k := ObjectivePanel.key
+	if _once(&"officer", you.global_position.distance_to(ENTRANCE) < ENTRANCE_TRIGGER):
+		await _scene(StoryText.SRO_REFUSES)
+	elif _once(&"one_down", _pending.has(&"kill")):
+		await _lesson("One down",
+			"He's down. But Kemp's call said [i]shots[/i], plural, from more than one place. Keep moving.")
+		_release_second_shooter()
+	elif _once(&"gunfire", _pending.has(&"gunfire")):
+		await _lesson("Follow the gunfire",
+			"The [color=#ff8070]Shots fired[/color] alert says where it came from. With lives at stake you don't clear room by room: you go straight to the shooting. Give no order and you'll head for it on your own.")
+	elif _once(&"contact", you.perception.has_visible_enemy()):
+		await _lesson("Contact",
+			"You shoot on your own. [b]Reflexes[/b] decide how fast you react, [b]Aim[/b] how often you hit, [b]Composure[/b] how steady you stay under fire. Your job is to put yourself where you win the fight.")
+	elif _once(&"hit", _pending.has(&"hit")):
+		await _lesson("You're hit",
+			"No armor today. Your operators will have it, and how badly they're hurt decides how long they sit out. Press %s any time to stop and think." % k.call("Space"))
+	elif _once(&"room", _in_side_room(you)):
+		await _lesson("Rooms",
+			"Through a door you check the corners first. The label over your head shows what you're doing, and the top bar's [b]Cleared[/b] shows how much of the school has been seen.")
+	elif _once(&"wing", _room_name(you) == "Classroom wing"):
+		await _scene(StoryText.CLASSROOM_WING)
+
+
+## True the first time `condition` holds for `key`.
+func _once(key: StringName, condition: bool) -> bool:
+	if _taught.has(key) or not condition:
+		return false
+	_taught[key] = true
+	return true
+
+
+## A tip with time frozen; time runs again after "Got it".
+func _lesson(title: String, text: String) -> void:
+	get_tree().paused = true
+	await objectives.tip(title, text)
+	if not _mission_over:
+		get_tree().paused = false
+
+
+## A story scene with time frozen.
+func _scene(lines: Array) -> void:
+	get_tree().paused = true
+	objectives.hide()
+	await dialog.play(lines)
+	if not _mission_over:
+		mission.camera_rig.follow(mission.operators)
+		get_tree().paused = false
+
+
+func _in_side_room(you: Unit) -> bool:
+	var name := _room_name(you)
+	return name != "" and name != "Main hall" and name != "Classroom wing"
+
+
+func _room_name(you: Unit) -> String:
+	var room := Room.find_at(get_tree().get_nodes_in_group(&"rooms"), you.global_position)
+	return room.display_name if room else ""
+
+
+# --- Events ---------------------------------------------------------------------
+
+func _on_gunfire(shooter: Unit) -> void:
+	if not _clock_started:
+		return
+	if shooter.team == Unit.Team.HOSTILES:
+		_pending[&"gunfire"] = true
+	elif not mission.operators.is_empty() and shooter == mission.operators[0]:
+		_shots += 1
+
+
+func _on_unit_killed(victim: Unit, _killer: Unit) -> void:
+	if victim.team == Unit.Team.HOSTILES:
+		_pending[&"kill"] = true
+
+
+func _on_you_damaged(amount: float, _source: Unit) -> void:
+	_damage_taken += amount
+	_pending[&"hit"] = true
+
+
+func _on_hostile_damaged(_amount: float, source: Unit) -> void:
+	if not mission.operators.is_empty() and source == mission.operators[0]:
+		_hits += 1
+
+
+# --- The second gunman ---------------------------------------------------------
+
+func _hold_back_second_shooter() -> void:
+	var marker := mission.get_node_or_null("SecondShooter") as Node3D
+	if marker == null or mission.hostiles.size() < 2:
+		return
+	_second_shooter = mission.hostiles[1]
+	_second_shooter.global_position = marker.global_position
+	_second_shooter.face_direction(-marker.global_basis.z, true)
+	_second_shooter.set_dormant(true)
+
+
+## Gunfire from the far end of the school, right after the first one falls.
+func _release_second_shooter() -> void:
+	if _second_shooter == null or _second_shooter.is_dead:
+		return
+	_second_shooter.set_dormant(false)
+	Hearing.gunfire(_second_shooter)
+
+
+# --- The car and the officer ----------------------------------------------------
+
+## Door opens, you step out of the driver's seat to your spot, door shuts.
+## Runs while paused, so the figure is animated by hand.
+func _exit_car(you: Unit, car: Car) -> void:
+	await car.open_door(true).finished
+	var seat := car.to_global(car.to_local(car.driver_exit_point()) + Vector3(0, 0, 0.75))
+	var away := you.global_position - seat
+	away.y = 0.0
+	you.face_direction(away, true)
+	you.visual.position = Vector3(seat.x - you.global_position.x, 0.0, seat.z - you.global_position.z)
+	you.model.forced_speed = 1.6
+	you.model.process_mode = Node.PROCESS_MODE_ALWAYS
+	you.visible = true
+	var step := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	step.tween_property(you.visual, ^"position", Vector3.ZERO, 0.8)
+	await step.finished
+	you.model.forced_speed = -1.0
+	you.model.process_mode = Node.PROCESS_MODE_INHERIT
+	car.open_door(false, 0.25)
+	you.face_direction(Vector3.RIGHT, true)
+
+
+## Points the camera at what the story is talking about.
+func _on_cue(name: String) -> void:
+	match name:
+		"school":
+			_focus(Vector3(-9.0, 0.0, 0.0))
+		"shots":
+			_focus(Vector3(-11.5, 0.0, 0.8))
+		"surrender":
+			_surrender()
+		"county":
+			_county_comes_in()
+		"kemp_fires":
+			_kemp_fires()
+		"ashley":
+			_focus(Vector3(20.0, 0.0, 0.0))
+		"sro_runs":
+			_officer_flees()
+		"sro_walks_in":
+			_officer_walks_in()
+		"officer_refuses":
+			if _officer:
+				_officer.shake_head()
+		"officer":
+			if _officer:
+				_focus(_officer.global_position)
+		"you":
+			if not mission.operators.is_empty():
+				_focus(mission.operators[0].global_position)
+
+
+## The officer comes sprinting down the main hall in a panic, out the front
+## doors and down behind his cruiser. The camera follows him.
+func _officer_flees() -> void:
+	if _officer == null:
+		return
+	var route: Array[Vector3] = [OFFICER_START, Vector3(-8.0, 0, -0.4), Vector3(-12.0, 0, 0.5),
+		Vector3(-14.8, 0, 1.2), _officer_cover.origin]
+	_officer.global_position = route[0]
+	_officer.pose = UnitModel.Pose.STAND
+	_officer.panicked = true
+	_officer.forced_speed = 5.0
+	_officer.visible = true
+	if _focus_tween and _focus_tween.is_valid():
+		_focus_tween.kill()
+	mission.camera_rig.target = _officer
+	_officer_move = _walk(_officer, route, 4.2)
+	_officer_move.tween_callback(_officer_reach_cover)
+
+
+## Down behind the cruiser, cowering (also where he ends up if the scene is
+## skipped before he gets there).
+func _officer_reach_cover() -> void:
+	if _officer == null or (_officer.visible and _officer.pose == UnitModel.Pose.COWER):
+		return
+	if _officer_move and _officer_move.is_valid():
+		_officer_move.kill()
+	if mission.camera_rig.target == _officer:
+		mission.camera_rig.target = null
+	_officer.global_transform = _officer_cover
+	_officer.forced_speed = -1.0
+	_officer.panicked = false
+	_officer.pose = UnitModel.Pose.COWER
+	_officer.visible = true
+
+
+# --- Shouts -----------------------------------------------------------------------
+
+## A yelled line shows over the speaker in the world.
+func _on_shout(speaker: String, text: String) -> void:
+	_clear_bubble()
+	var figure: Node3D = null
+	match speaker:
+		StoryText.PLAYER:
+			figure = mission.operators[0] if not mission.operators.is_empty() else null
+		StoryText.OFFICER:
+			figure = _officer
+		StoryText.DEPUTY:
+			figure = _deputies[0] if not _deputies.is_empty() else null
+	if figure == null:
+		return
+	_bubble = Label3D.new()
+	_bubble.text = text
+	_bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_bubble.no_depth_test = true
+	_bubble.render_priority = 10
+	_bubble.font_size = 76
+	_bubble.outline_size = 18
+	_bubble.outline_modulate = Color(0, 0, 0, 0.9)
+	_bubble.modulate = StoryText.speaker_color(speaker).lightened(0.25)
+	_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bubble.width = 900.0
+	_bubble.pixel_size = 0.005
+	_bubble.position = Vector3(0, 2.7, 0)
+	figure.add_child(_bubble)
+	_bubble.scale = Vector3.ONE * 0.6
+	create_tween().tween_property(_bubble, ^"scale", Vector3.ONE, 0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_focus(figure.global_position)
+
+
+func _clear_bubble() -> void:
+	if is_instance_valid(_bubble):
+		_bubble.queue_free()
+	_bubble = null
+
+
+# --- The aftermath ---------------------------------------------------------------
+
+## Weapon on the floor, on your knees, hands on your head.
+func _surrender() -> void:
+	var you: Unit = mission.operators[0]
+	you.model.process_mode = Node.PROCESS_MODE_ALWAYS
+	you.model.pose = UnitModel.Pose.SURRENDER
+	you.debug_label.hide()
+	_focus(you.global_position)
+
+
+## The deputies come through the front doors and close in on you, rifles up.
+func _county_comes_in() -> void:
+	if not _deputies.is_empty():
+		return
+	var you: Unit = mission.operators[0]
+	var path := _path_to(COUNTY_START, you.global_position)
+	var kit := Loadout.new()
+	kit.primary = ItemCatalog.get_item(&"carbine")
+	kit.armor = ItemCatalog.get_item(&"plate_carrier")
+	for i in DEPUTIES:
+		var deputy := UnitModel.new()
+		deputy.process_mode = Node.PROCESS_MODE_ALWAYS
+		mission.add_child(deputy)
+		deputy.build(UnitModel.Preset.OFFICER, kit)
+		deputy.aim_override = true
+		var start := COUNTY_START + Vector3(-1.0 * i, 0, 0.6 * (i % 2))
+		deputy.global_position = start
+		_deputies.append(deputy)
+		# A loose arc in front of you, each a little further back.
+		var stop := _cut_path(path, DEPUTY_STANDOFF + 0.6 * (i / 2))
+		var end := stop.back() as Vector3
+		var across := (end - you.global_position).cross(Vector3.UP).normalized()
+		end += across * (0.9 if i % 2 == 0 else -0.9)
+		var route: Array = [start]
+		route.append_array(stop.slice(1, stop.size() - 1))
+		route.append(end)
+		_walk_figure(deputy, route, DEPUTY_SPEED, 0.45 * i, you.global_position)
+	_focus(Vector3(-13.0, 0.0, 0.5))
+	mission.camera_rig.follow(_deputies.slice(0, 1))
+
+
+## Kemp gets up, draws, and follows County in. Last, and shaking.
+func _officer_walks_in() -> void:
+	if _officer == null:
+		return
+	var you: Unit = mission.operators[0]
+	var kit := Loadout.new()
+	kit.primary = ItemCatalog.get_item(&"pistol")
+	_officer.build(UnitModel.Preset.OFFICER, kit)
+	_officer.pose = UnitModel.Pose.STAND
+	_officer.panicked = false
+	_officer.aim_override = true
+	var route := _cut_path(_path_to(_officer.global_position, you.global_position), KEMP_STANDOFF)
+	_walk_figure(_officer, route, 1.6, 0.0, you.global_position)
+	mission.camera_rig.follow([_officer])
+
+
+## The shot. Everyone snaps to where they were headed, Kemp fires, you go down.
+func _kemp_fires() -> void:
+	var you: Unit = mission.operators[0]
+	for figure: UnitModel in _walks.keys():
+		_finish_walk(figure)
+	if _officer == null:
+		return
+	var muzzle := _officer.global_position + Vector3.UP * 1.35 - _officer.global_basis.z * 0.5
+	_shot_line(muzzle, you.global_position + Vector3.UP * 1.0)
+	Flashbang.burst(muzzle, Color(1.0, 0.8, 0.45), 4.0)
+	you.model.pose = UnitModel.Pose.STAND
+	var fall := get_tree().create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS).set_parallel()
+	fall.tween_property(you.visual, ^"rotation:x", -PI / 2.0, 0.35).set_ease(Tween.EASE_IN)
+	fall.tween_property(you.visual, ^"position:y", 0.14, 0.35)
+	_focus(you.global_position)
+
+
+## Walks a standalone figure along points after a delay, then faces `look`.
+func _walk_figure(figure: UnitModel, route: Array, speed: float, delay: float, look: Vector3) -> void:
+	var face := look - (route.back() as Vector3)
+	_walks[figure] = {end = route.back(), face = face}
+	var tween := create_tween()
+	tween.tween_interval(delay)
+	tween.tween_callback(func() -> void: figure.forced_speed = speed)
+	for i in range(1, route.size()):
+		var from: Vector3 = route[i - 1]
+		var to: Vector3 = route[i]
+		if from.distance_to(to) < 0.05:
+			continue
+		var yaw := atan2(-(to.x - from.x), -(to.z - from.z))
+		tween.tween_callback(func() -> void: figure.rotation.y = yaw)
+		tween.tween_property(figure, ^"global_position", to, from.distance_to(to) / speed)
+	tween.tween_callback(_finish_walk.bind(figure))
+	_walks[figure].tween = tween
+
+
+func _finish_walk(figure: UnitModel) -> void:
+	var walk: Dictionary = _walks.get(figure, {})
+	if walk.is_empty():
+		return
+	if walk.has("tween") and (walk.tween as Tween).is_valid():
+		(walk.tween as Tween).kill()
+	figure.global_position = walk.end
+	figure.forced_speed = 0.0
+	var face: Vector3 = walk.face
+	if face.length_squared() > 0.01:
+		figure.rotation.y = atan2(-face.x, -face.z)
+	_walks.erase(figure)
+
+
+## A navmesh path between two points (straight line if there isn't one).
+func _path_to(from: Vector3, to: Vector3) -> Array:
+	var map := mission.get_world_3d().navigation_map
+	var path := NavigationServer3D.map_get_path(map, from, to, true)
+	var result: Array = []
+	for point in path:
+		result.append(Vector3(point.x, 0.0, point.z))
+	if result.size() < 2:
+		result = [from, to]
+	return result
+
+
+## The path, cut short so it stops `short` metres before its end.
+func _cut_path(path: Array, short: float) -> Array:
+	var total := 0.0
+	for i in range(1, path.size()):
+		total += (path[i - 1] as Vector3).distance_to(path[i])
+	var keep := maxf(0.0, total - short)
+	var result: Array = [path[0]]
+	var walked := 0.0
+	for i in range(1, path.size()):
+		var a: Vector3 = path[i - 1]
+		var b: Vector3 = path[i]
+		var step := a.distance_to(b)
+		if walked + step >= keep:
+			result.append(a.lerp(b, (keep - walked) / maxf(step, 0.001)))
+			return result
+		result.append(b)
+		walked += step
+	return result
+
+
+## A bright bullet line that lingers a moment, even while paused.
+func _shot_line(from: Vector3, to: Vector3) -> void:
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	mesh.surface_add_vertex(from)
+	mesh.surface_add_vertex(to)
+	mesh.surface_end()
+	var line := MeshInstance3D.new()
+	line.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color(1.0, 0.9, 0.55)
+	line.material_override = material
+	line.top_level = true
+	mission.add_child(line)
+	get_tree().create_timer(0.25, true).timeout.connect(line.queue_free)
+
+
+## Moves a standalone figure along points at a speed, turning to face each leg.
+func _walk(figure: Node3D, route: Array, speed: float) -> Tween:
+	var tween := create_tween()
+	for i in range(1, route.size()):
+		var from: Vector3 = route[i - 1]
+		var to: Vector3 = route[i]
+		var yaw := atan2(-(to.x - from.x), -(to.z - from.z))
+		tween.tween_callback(func() -> void: figure.rotation.y = yaw)
+		tween.tween_property(figure, ^"global_position", to, from.distance_to(to) / speed)
+	return tween
+
+
+func _focus(point: Vector3) -> Tween:
+	var camera: CameraRig = mission.camera_rig
+	camera.stop_following()
+	if _focus_tween and _focus_tween.is_valid():
+		_focus_tween.kill()
+	_focus_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_focus_tween.tween_property(camera, ^"global_position", Vector3(point.x, camera.global_position.y, point.z), 1.2)
+	return _focus_tween
+
+
+# --- Markers --------------------------------------------------------------------
+
+func _label_marker(parent: Node3D, text: String, offset: Vector3, color: Color) -> Label3D:
+	var label := Label3D.new()
+	label.text = text
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	label.font_size = 96
+	label.outline_size = 18
+	label.pixel_size = 0.006
+	label.modulate = color
+	label.position = offset
+	label.set_meta(&"base_y", offset.y)
+	parent.add_child(label)
+	_markers.append(label)
+	return label
+
+
+func _ground_marker(point: Vector3, text: String) -> Node3D:
+	var root := Node3D.new()
+	mission.add_child(root)
+	root.global_position = point
+	var ring := MeshInstance3D.new()
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = 0.7
+	mesh.outer_radius = 0.85
+	ring.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color(1.0, 0.85, 0.4)
+	ring.material_override = material
+	ring.position.y = 0.05
+	root.add_child(ring)
+	_label_marker(root, text, Vector3(0, 1.4, 0), Color(1.0, 0.85, 0.4)).font_size = 60
+	return root
+
+
+func _remove_marker(marker: Node3D) -> void:
+	_markers.erase(marker)
+	if is_instance_valid(marker):
+		for child in marker.get_children():
+			_markers.erase(child)
+		marker.queue_free()
+
+
+# --- Ending ---------------------------------------------------------------------
+
+func _on_mission_finished(success: bool) -> void:
+	_mission_over = true
+	objectives.hide()
+	if mission.fog:
+		mission.fog.set_shading(false)
+	await get_tree().process_frame
+	get_tree().paused = true
+	if success:
+		await dialog.play(StoryText.TUTORIAL_OUTRO)
+		await _debrief()
+		_finish_tutorial()
+	else:
+		await dialog.play(StoryText.TUTORIAL_FAILED)
+		get_tree().paused = false
+		get_tree().reload_current_scene()
+
+
+## After-action card: how it went, against the fifteen minutes County needed.
+func _debrief() -> void:
+	var accuracy := 0 if _shots == 0 else roundi(100.0 * _hits / _shots)
+	var lines := [
+		["Time inside", _clock(_time_inside)],
+		["County's ETA", _clock(COUNTY_ETA)],
+		["Gunmen stopped", "%d / %d" % [mission.hostiles.size() - mission.alive_hostiles(), mission.hostiles.size()]],
+		["Shots fired", str(_shots)],
+		["Hits", "%d  (%d%%)" % [_hits, accuracy]],
+		["Damage taken", "%d" % roundi(_damage_taken)],
+		["Shot after it was over", "by Officer Kemp, SRO"],
+		["School seen", "%d%%" % roundi(mission.clearance.progress() * 100.0)],
+	]
+	var card := DebriefCard.new()
+	mission.get_node("UI").add_child(card)
+	await card.present("Ashford Elementary", "After action", lines,
+		"%s went in alone, with a pistol, and didn't wait." % StoryText.PLAYER_FULL_NAME)
+	card.queue_free()
+
+
+func _clock(seconds: float) -> String:
+	return "%d:%02d" % [int(seconds) / 60, int(seconds) % 60]
+
+
+func _finish_tutorial() -> void:
+	GameState.tutorial_done = true
+	get_tree().paused = false
+	get_tree().change_scene_to_file(HUB_SCENE)

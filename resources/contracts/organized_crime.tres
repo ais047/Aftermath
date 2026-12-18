@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ContractData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/contract_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"organized_crime"
+display_name = "Organized Crime Raids"
+agency = "State Bureau of Investigation"
+description = "Coordinated raids against an organised crime network's properties."
+required_tier = 2
+budget = 14000
+mission_count = 5
+mission_names = Array[String](["Warehouse raid", "Counting house", "Enforcer arrest", "Port facility", "Boss capture"])
+hostile_quality = 0.5
+hostile_count = 3
+reputation_reward = 80
+completion_bonus = 120
+renewal_threshold = 55
+posture = 1

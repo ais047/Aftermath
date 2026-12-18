@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ContractData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/contract_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"town_warrant_support"
+display_name = "Warrant Service Support"
+agency = "Ashford Police Department"
+description = "The town's officers need backup serving high-risk warrants. Small pay, but everyone starts somewhere."
+required_tier = 0
+budget = 3000
+mission_count = 3
+mission_names = Array[String](["Serve a warrant", "Barricaded suspect", "Armed standoff"])
+hostile_quality = 0.0
+hostile_count = 2
+reputation_reward = 20
+completion_bonus = 30
+renewal_threshold = 40
+posture = 0

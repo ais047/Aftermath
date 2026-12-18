@@ -1,0 +1,56 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/units/unit.gd" id="1_unit"]
+[ext_resource type="Script" path="res://scripts/ai/perception.gd" id="2_perception"]
+[ext_resource type="Script" path="res://scripts/ai/weapon_handler.gd" id="3_weapon"]
+[ext_resource type="Script" path="res://scripts/ai/unit_brain.gd" id="4_brain"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.3
+height = 1.8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ring"]
+shading_mode = 0
+albedo_color = Color(0.4, 1, 0.5, 1)
+
+[sub_resource type="TorusMesh" id="TorusMesh_ring"]
+material = SubResource("StandardMaterial3D_ring")
+inner_radius = 0.45
+outer_radius = 0.58
+
+[node name="Unit" type="CharacterBody3D"]
+script = ExtResource("1_unit")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_body")
+
+[node name="Visual" type="Node3D" parent="."]
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="."]
+path_desired_distance = 0.6
+target_desired_distance = 0.6
+radius = 0.3
+
+[node name="Perception" type="Node" parent="."]
+script = ExtResource("2_perception")
+
+[node name="WeaponHandler" type="Node" parent="."]
+script = ExtResource("3_weapon")
+
+[node name="UnitBrain" type="Node" parent="."]
+script = ExtResource("4_brain")
+
+[node name="DebugLabel" type="Label3D" parent="."]
+position = Vector3(0, 2.3, 0)
+pixel_size = 0.01
+billboard = 1
+no_depth_test = true
+font_size = 28
+outline_size = 8
+
+[node name="SelectionRing" type="MeshInstance3D" parent="."]
+visible = false
+position = Vector3(0, 0.06, 0)
+cast_shadow = 0
+mesh = SubResource("TorusMesh_ring")

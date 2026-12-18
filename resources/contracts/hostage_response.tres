@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ContractData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/contract_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"hostage_response"
+display_name = "Hostage Response Standby"
+agency = "Regional Emergency Management Office"
+description = "On-call hostage response for the region. High stakes, high visibility."
+required_tier = 1
+budget = 8000
+mission_count = 3
+mission_names = Array[String](["Hostage rescue", "Bank standoff", "Barricaded hostage-taker"])
+hostile_quality = 0.3
+hostile_count = 3
+reputation_reward = 50
+completion_bonus = 70
+renewal_threshold = 60
+posture = 1

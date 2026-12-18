@@ -1,0 +1,274 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/hub/hub.gd" id="1_hub"]
+[ext_resource type="PackedScene" path="res://scenes/ui/dialog_box.tscn" id="2_dialog"]
+
+[node name="Hub" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_hub")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.11, 0.12, 0.13, 1)
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 40
+theme_override_constants/margin_top = 32
+theme_override_constants/margin_right = 40
+theme_override_constants/margin_bottom = 32
+
+[node name="Layout" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="Header" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+
+[node name="TitleBox" type="VBoxContainer" parent="Margin/Layout/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="UnitLabel" type="Label" parent="Margin/Layout/Header/TitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 36
+text = "Unit"
+
+[node name="LocationLabel" type="Label" parent="Margin/Layout/Header/TitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.72, 0.75, 1)
+theme_override_font_sizes/font_size = 20
+text = "Location"
+
+[node name="StatsBox" type="VBoxContainer" parent="Margin/Layout/Header"]
+layout_mode = 2
+
+[node name="RepLabel" type="Label" parent="Margin/Layout/Header/StatsBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Reputation 0"
+horizontal_alignment = 2
+
+[node name="RepBar" type="ProgressBar" parent="Margin/Layout/Header/StatsBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(420, 10)
+layout_mode = 2
+show_percentage = false
+
+[node name="FundsLabel" type="Label" parent="Margin/Layout/Header/StatsBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Funds: $0"
+horizontal_alignment = 2
+
+[node name="Body" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 32
+
+[node name="RosterColumn" type="VBoxContainer" parent="Margin/Layout/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="RosterTitle" type="Label" parent="Margin/Layout/Body/RosterColumn"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "Roster"
+
+[node name="RosterList" type="ItemList" parent="Margin/Layout/Body/RosterColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 20
+
+[node name="DetailColumn" type="VBoxContainer" parent="Margin/Layout/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.4
+theme_override_constants/separation = 10
+
+[node name="DetailLabel" type="RichTextLabel" parent="Margin/Layout/Body/DetailColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/normal_font_size = 20
+theme_override_font_sizes/bold_font_size = 20
+bbcode_enabled = true
+
+[node name="TrainLabel" type="Label" parent="Margin/Layout/Body/DetailColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Train"
+
+[node name="TrainButtons" type="HFlowContainer" parent="Margin/Layout/Body/DetailColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="EquipLabel" type="Label" parent="Margin/Layout/Body/DetailColumn"]
+layout_mode = 2
+text = "Equipment (cycles through the armory)"
+
+[node name="EquipButtons" type="HFlowContainer" parent="Margin/Layout/Body/DetailColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="SquadButton" type="Button" parent="Margin/Layout/Body/DetailColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Add to squad"
+
+[node name="Tabs" type="TabContainer" parent="Margin/Layout/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.2
+current_tab = 0
+
+[node name="Contracts" type="VBoxContainer" parent="Margin/Layout/Body/Tabs"]
+layout_mode = 2
+theme_override_constants/separation = 10
+metadata/_tab_index = 0
+
+[node name="ActiveContractLabel" type="RichTextLabel" parent="Margin/Layout/Body/Tabs/Contracts"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/normal_font_size = 18
+theme_override_font_sizes/bold_font_size = 18
+bbcode_enabled = true
+fit_content = true
+
+[node name="ContractList" type="ItemList" parent="Margin/Layout/Body/Tabs/Contracts"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 200)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+
+[node name="ContractDetail" type="RichTextLabel" parent="Margin/Layout/Body/Tabs/Contracts"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/normal_font_size = 18
+theme_override_font_sizes/bold_font_size = 18
+bbcode_enabled = true
+
+[node name="SignButton" type="Button" parent="Margin/Layout/Body/Tabs/Contracts"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Sign contract"
+
+[node name="Recruit" type="VBoxContainer" parent="Margin/Layout/Body/Tabs"]
+visible = false
+layout_mode = 2
+metadata/_tab_index = 1
+
+[node name="CandidateLabel" type="RichTextLabel" parent="Margin/Layout/Body/Tabs/Recruit"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/normal_font_size = 20
+theme_override_font_sizes/bold_font_size = 20
+bbcode_enabled = true
+
+[node name="HireButton" type="Button" parent="Margin/Layout/Body/Tabs/Recruit"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Hire"
+
+[node name="Footer" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="StatusLabel" type="Label" parent="Margin/Layout/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+autowrap_mode = 3
+
+[node name="StartButton" type="Button" parent="Margin/Layout/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(320, 56)
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Start mission"
+
+[node name="NameOverlay" type="ColorRect" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.7)
+
+[node name="NamePanel" type="PanelContainer" parent="NameOverlay"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -340.0
+offset_top = -150.0
+offset_right = 340.0
+offset_bottom = 150.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="NameOverlay/NamePanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 32
+theme_override_constants/margin_top = 28
+theme_override_constants/margin_right = 32
+theme_override_constants/margin_bottom = 28
+
+[node name="VBox" type="VBoxContainer" parent="NameOverlay/NamePanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="NameOverlay/NamePanel/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+text = "Name your company"
+
+[node name="Blurb" type="Label" parent="NameOverlay/NamePanel/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "A small private tactical outfit in Ashford, looking for its first government contract."
+autowrap_mode = 3
+
+[node name="NameEdit" type="LineEdit" parent="NameOverlay/NamePanel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+max_length = 40
+select_all_on_focus = true
+
+[node name="NameConfirm" type="Button" parent="NameOverlay/NamePanel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Found the company"
+
+[node name="DialogBox" parent="." instance=ExtResource("2_dialog")]
+unique_name_in_owner = true
+layout_mode = 1

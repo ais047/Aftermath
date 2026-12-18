@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="ContractData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/contract_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"county_narcotics"
+display_name = "County Narcotics Task Force"
+agency = "Harlow County Sheriff's Office"
+description = "Raids on drug houses across the county. Suspects are poorly trained but often armed."
+required_tier = 0
+required_completed = 1
+budget = 4500
+mission_count = 4
+mission_names = Array[String](["Drug house raid", "Stash house entry", "Dealer arrest", "Lab takedown"])
+hostile_quality = 0.1
+hostile_count = 3
+reputation_reward = 25
+completion_bonus = 40
+renewal_threshold = 45
+posture = 1

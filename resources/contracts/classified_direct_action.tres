@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ContractData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/contract_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"classified_direct_action"
+display_name = "Classified Direct Action"
+agency = "Langley Fruit & Novelty Importers, LLC"
+description = "A small family business that imports fruit and novelty items, and occasionally needs very specific people removed from very specific buildings overseas. Payment arrives in unmarked envelopes. Do not ask about the fruit."
+required_tier = 4
+budget = 35000
+mission_count = 3
+mission_names = Array[String](["Direct action", "High-value target", "Hostage recovery"])
+hostile_quality = 0.85
+hostile_count = 3
+reputation_reward = 200
+completion_bonus = 300
+renewal_threshold = 75
+posture = 1

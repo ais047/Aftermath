@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ContractData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/contract_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"domestic_counter_terror"
+display_name = "Domestic Counter-Terrorism"
+agency = "National Security Directorate"
+description = "Disrupt cells planning attacks on home soil. Hostiles are trained and committed."
+required_tier = 3
+budget = 20000
+mission_count = 4
+mission_names = Array[String](["Cell disruption", "Bomb-maker arrest", "Safehouse assault", "Plot interdiction"])
+hostile_quality = 0.65
+hostile_count = 3
+reputation_reward = 120
+completion_bonus = 180
+renewal_threshold = 65
+posture = 1

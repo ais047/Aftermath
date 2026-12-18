@@ -1,0 +1,111 @@
+class_name SquadCoordinator
+extends Node
+## Squad-level brain. Shares what each member sees with the others. With a
+## route (autoplay), it also moves the squad through it as a team: nobody
+## moves on until everyone has reached the current point. Without one, the
+## player gives the orders (SquadCommand). Also runs the fire teams the
+## player groups operators into (FireTeam).
+
+signal route_completed
+
+## Distance between squad members in the formation.
+@export var spacing := 1.0
+
+var members: Array[Unit] = []
+var route: Array[Vector3] = []
+var teams: Array[FireTeam] = []
+
+var _index := -1
+
+
+func setup(p_members: Array[Unit], p_route: Array[Vector3]) -> void:
+	members = p_members
+	route = p_route
+	_index = -1
+	for member in members:
+		member.perception.contact_spotted.connect(_on_contact_spotted.bind(member))
+	if not route.is_empty():
+		_advance()
+
+
+func _physics_process(_delta: float) -> void:
+	for team in teams:
+		team.update()
+	if _index < 0 or _index >= route.size():
+		return
+	for member in alive_members():
+		if member.has_order:
+			return
+	_advance()
+
+
+## Puts these operators in a new fire team (out of any old one), in squad
+## order, so the lowest number is the point man.
+func make_team(units: Array[Unit]) -> FireTeam:
+	ungroup(units)
+	var index := 0
+	while index < FireTeam.NAMES.size() - 1 and teams.any(func(t: FireTeam) -> bool: return t.name == FireTeam.NAMES[index]):
+		index += 1
+	var team := FireTeam.new(FireTeam.NAMES[index], FireTeam.COLORS[index])
+	var ordered := units.duplicate()
+	ordered.sort_custom(func(a: Unit, b: Unit) -> bool: return members.find(a) < members.find(b))
+	for unit: Unit in ordered:
+		team.add(unit)
+	teams.append(team)
+	return team
+
+
+## Takes these operators out of their teams; empty teams are dropped.
+func ungroup(units: Array[Unit]) -> void:
+	for unit in units:
+		if unit.fire_team:
+			unit.fire_team.remove(unit)
+	teams = teams.filter(func(t: FireTeam) -> bool: return not t.members.is_empty())
+
+
+func alive_members() -> Array[Unit]:
+	var result: Array[Unit] = []
+	for member in members:
+		if not member.is_dead:
+			result.append(member)
+	return result
+
+
+## Tells every living member about an enemy at its current position.
+func share_contact(enemy: Unit, except: Unit = null) -> void:
+	for member in alive_members():
+		if member != except:
+			member.perception.report_contact(enemy, enemy.global_position)
+
+
+func _advance() -> void:
+	_index += 1
+	if _index >= route.size():
+		route_completed.emit()
+		return
+	var squad := alive_members()
+	if squad.is_empty():
+		return
+	var point := route[_index]
+	var previous := route[_index - 1] if _index > 0 else _centroid(squad)
+	var approach := point - previous
+	approach.y = 0.0
+	approach = approach.normalized() if approach.length_squared() > 0.01 else Vector3.FORWARD
+	var side := approach.cross(Vector3.UP).normalized()
+	# Two-wide column behind the point.
+	for i in squad.size():
+		var row := i / 2
+		var column := i % 2
+		var offset := -approach * row * spacing + side * (column - 0.5) * spacing
+		squad[i].give_order(point + offset, approach)
+
+
+func _centroid(units: Array[Unit]) -> Vector3:
+	var sum := Vector3.ZERO
+	for u in units:
+		sum += u.global_position
+	return sum / units.size()
+
+
+func _on_contact_spotted(enemy: Unit, spotter: Unit) -> void:
+	share_contact(enemy, spotter)

@@ -1,0 +1,130 @@
+class_name ObjectivePanel
+extends PanelContainer
+## Tutorial tracker, top right: one short task at a time with keycaps. It
+## ticks itself off when done, or (for tips) waits for "Got it" or Enter.
+## Works while paused.
+##
+##   await panel.task("Select yourself", "%s yourself." % ObjectivePanel.key("Left-click"), done)
+##   await panel.tip("How the AI moves", "...")
+##   panel.status("Find the shooters", "Shooters remaining: 2")
+
+signal acknowledged
+
+const ACCENT := Color(1.0, 0.78, 0.35)
+const DONE_COLOR := Color(0.45, 0.95, 0.5)
+
+var _title: Label
+var _body: RichTextLabel
+var _button: Button
+var _check: Label
+var _style: StyleBoxFlat
+
+
+## Bbcode for a key or mouse button drawn as a keycap.
+static func key(name: String) -> String:
+	return "[bgcolor=#3a3f48][color=#ffe2a8] %s [/color][/bgcolor]" % name
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	custom_minimum_size = Vector2(470, 0)
+	position = Vector2(get_viewport_rect().size.x - 470 - 24, 76)
+	_style = StyleBoxFlat.new()
+	_style.bg_color = Color(0.05, 0.06, 0.07, 0.88)
+	_style.border_width_left = 4
+	_style.border_color = ACCENT
+	_style.set_corner_radius_all(4)
+	_style.content_margin_left = 22
+	_style.content_margin_right = 20
+	_style.content_margin_top = 14
+	_style.content_margin_bottom = 16
+	add_theme_stylebox_override(&"panel", _style)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override(&"separation", 8)
+	add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	_title = Label.new()
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title.add_theme_font_size_override(&"font_size", 20)
+	_title.add_theme_color_override(&"font_color", ACCENT)
+	header.add_child(_title)
+	_check = Label.new()
+	_check.text = "✓"
+	_check.add_theme_font_size_override(&"font_size", 26)
+	_check.add_theme_color_override(&"font_color", DONE_COLOR)
+	_check.hide()
+	header.add_child(_check)
+	_body = RichTextLabel.new()
+	_body.bbcode_enabled = true
+	_body.fit_content = true
+	_body.add_theme_font_size_override(&"normal_font_size", 21)
+	_body.add_theme_font_size_override(&"bold_font_size", 21)
+	_body.add_theme_font_size_override(&"italics_font_size", 21)
+	_body.add_theme_constant_override(&"line_separation", 6)
+	box.add_child(_body)
+	_button = Button.new()
+	_button.text = "Got it  (Enter)"
+	_button.focus_mode = Control.FOCUS_NONE
+	_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_button.add_theme_font_size_override(&"font_size", 18)
+	_button.pressed.connect(acknowledged.emit)
+	box.add_child(_button)
+	hide()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if visible and _button.visible and event is InputEventKey and event.pressed and not event.echo \
+			and event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		acknowledged.emit()
+		get_viewport().set_input_as_handled()
+
+
+## Shows a task and waits until done() returns true (or stop() does).
+func task(title: String, text: String, done: Callable, stop := Callable()) -> void:
+	_present("OBJECTIVE  ·  " + title, text, false)
+	while not done.call() and not (stop.is_valid() and stop.call()):
+		await get_tree().process_frame
+	await _complete()
+
+
+## Shows a tip and waits for "Got it".
+func tip(title: String, text: String) -> void:
+	_present("TIP  ·  " + title, text, true)
+	await acknowledged
+	await _complete()
+
+
+## A standing objective with no completion (updated by the caller).
+func status(title: String, text: String) -> void:
+	_title.text = "OBJECTIVE  ·  " + title
+	_body.text = text
+	_button.hide()
+	_check.hide()
+	_style.border_color = ACCENT
+	modulate.a = 1.0
+	show()
+
+
+func _present(title: String, text: String, with_button: bool) -> void:
+	_title.text = title
+	_body.text = text
+	_button.visible = with_button
+	_check.hide()
+	_style.border_color = ACCENT
+	modulate.a = 0.0
+	show()
+	var tween := create_tween()
+	tween.tween_property(self, ^"modulate:a", 1.0, 0.2)
+
+
+func _complete() -> void:
+	_check.show()
+	_button.hide()
+	_style.border_color = DONE_COLOR
+	var tween := create_tween()
+	tween.tween_interval(0.5)
+	tween.tween_property(self, ^"modulate:a", 0.0, 0.2)
+	await tween.finished
+	hide()

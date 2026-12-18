@@ -1,0 +1,440 @@
+extends Node
+## Campaign state that lives between missions: funds, reputation and tier,
+## the active contract, roster, armory and squad. Not saved to disk yet.
+##
+## Money only comes from signing contracts, and goes out on payroll after
+## every mission. Missions earn (or cost) reputation, which promotes the unit
+## through Progression.TIERS, and score the contract's performance, which
+## decides whether the agency renews. The campaign never ends.
+
+## The player's private tactical company. The player names it at campaign
+## start; this is the suggestion and the fallback for an empty name.
+const DEFAULT_COMPANY_NAME := "Black River LLC"
+const MAX_COMPANY_NAME_LENGTH := 40
+const MAX_SQUAD_SIZE := 4
+const STARTING_FUNDS := 2000
+## Ray's stats: an old team sergeant. Sharp and steady, not as quick as he was.
+const ADVISOR_STATS := {aim = 68, reflexes = 58, mobility = 48, composure = 75, tactics = 72}
+const ADVISOR_LEVEL := 4
+## Missions Ray is out when he goes down (he's never killed).
+const ADVISOR_RECOVERY := 3
+const INJURY_MISSIONS := 2
+const XP_PER_MISSION := 40
+const XP_PER_KILL := 30
+const XP_SUCCESS_BONUS := 30
+
+var company_name := DEFAULT_COMPANY_NAME
+## False until the player has named the company this campaign.
+var company_named := false
+var funds := 0
+var reputation := 0
+## Highest tier reached. The unit is never demoted.
+var tier := 0
+var active_contract: ContractData
+var contract_missions_done := 0
+## Per-mission performance scores (0–100) for the active contract's term.
+var contract_scores: Array[int] = []
+## The contract finished most recently, and how it went. Signing it again
+## is a renewal.
+var last_contract: ContractData
+var last_contract_performance := -1
+## Contract ids whose agency refused to renew. Cleared once the unit finishes
+## a different contract, so the agency will talk to it again.
+var refused_contracts: Array[StringName] = []
+var roster: Array[OperatorData] = []
+## Item ids the unit has unlocked. Stock is unlimited for now.
+var armory: Array[StringName] = []
+## Operators picked for the next mission. Empty means "first available".
+var squad: Array[OperatorData] = []
+## The recruit currently on offer.
+var candidate: OperatorData
+## Short text summary of the last mission, for the hub.
+var last_result_summary := ""
+var rng := RandomNumberGenerator.new()
+## Story progress: the school tutorial, then Ray's pitch and company naming,
+## then Ray's walk through the base (recruiting) on the first visit.
+var tutorial_done := false
+var onboarding_done := false
+## Contract terms finished, for contracts that need a track record.
+var contracts_completed := 0
+## Missions play themselves along their Route markers (sim and tests).
+var autoplay := false
+
+var _started := false
+
+
+func _ready() -> void:
+	rng.randomize()
+
+
+func ensure_campaign() -> void:
+	if not _started:
+		new_campaign()
+
+
+func new_campaign() -> void:
+	_started = true
+	company_name = DEFAULT_COMPANY_NAME
+	company_named = false
+	tutorial_done = false
+	onboarding_done = false
+	contracts_completed = 0
+	funds = STARTING_FUNDS
+	reputation = 0
+	tier = 0
+	active_contract = null
+	contract_missions_done = 0
+	contract_scores.clear()
+	last_contract = null
+	last_contract_performance = -1
+	refused_contracts.clear()
+	roster.clear()
+	squad.clear()
+	armory.clear()
+	last_result_summary = ""
+	_unlock_tier_items(0)
+	# The company starts as Ray. Everyone else is hired.
+	roster.append(_make_advisor())
+	candidate = _generate_unique(Progression.recruit_quality(rng, tier))
+	Events.roster_changed.emit()
+	Events.funds_changed.emit(funds)
+	Events.reputation_changed.emit(reputation, tier)
+	Events.contract_changed.emit()
+
+
+func _make_advisor() -> OperatorData:
+	var ray := OperatorData.new()
+	ray.callsign = StoryText.ADVISOR_FIRST_NAME
+	ray.advisor = true
+	ray.level = ADVISOR_LEVEL
+	for stat: StringName in ADVISOR_STATS:
+		ray.set_stat(stat, ADVISOR_STATS[stat])
+	ray.loadout = ItemCatalog.starter_loadout()
+	return ray
+
+
+func set_company_name(new_name: String) -> void:
+	new_name = new_name.strip_edges().left(MAX_COMPANY_NAME_LENGTH)
+	company_name = new_name if not new_name.is_empty() else DEFAULT_COMPANY_NAME
+	company_named = true
+	Events.company_renamed.emit(company_name)
+
+
+# --- Funds ------------------------------------------------------------------
+
+func can_afford(amount: int) -> bool:
+	return funds >= amount
+
+
+func spend(amount: int) -> bool:
+	if not can_afford(amount):
+		return false
+	funds -= amount
+	Events.funds_changed.emit(funds)
+	return true
+
+
+func earn(amount: int) -> void:
+	funds += amount
+	Events.funds_changed.emit(funds)
+
+
+## Salaries due after the next mission. Funds can go negative (debt); while
+## in debt nothing can be bought.
+func payroll() -> int:
+	var total := 0
+	for op in roster:
+		if op.status != OperatorData.Status.KIA:
+			total += op.salary()
+	return total
+
+
+# --- Tier and contracts -------------------------------------------------------
+
+func tier_info() -> Dictionary:
+	return Progression.tier_info(tier)
+
+
+func roster_cap() -> int:
+	return tier_info().roster_cap
+
+
+## Living operators (injured included). The fallen stay on the roster as a
+## record but don't take up a slot.
+func active_roster_size() -> int:
+	return roster.filter(func(op: OperatorData) -> bool: return op.status != OperatorData.Status.KIA).size()
+
+
+func can_hire() -> bool:
+	return active_roster_size() < roster_cap() \
+		and (can_afford(candidate_cost()) or needs_emergency_hire())
+
+
+## Nobody can deploy (all dead or injured). Hiring is then allowed on credit,
+## so the campaign can never get stuck: injured operators only recover as
+## missions are played.
+func needs_emergency_hire() -> bool:
+	return mission_squad().is_empty()
+
+
+func can_sign(contract: ContractData) -> bool:
+	return active_contract == null and contract.required_tier <= tier \
+		and contract.required_completed <= contracts_completed \
+		and contract.id not in refused_contracts
+
+
+func is_refused(contract: ContractData) -> bool:
+	return contract.id in refused_contracts
+
+
+func is_renewal(contract: ContractData) -> bool:
+	return contract == last_contract and not is_refused(contract)
+
+
+func sign_contract(contract: ContractData) -> bool:
+	if not can_sign(contract):
+		return false
+	active_contract = contract
+	contract_missions_done = 0
+	contract_scores.clear()
+	earn(contract.budget)
+	Events.contract_changed.emit()
+	return true
+
+
+## Average performance so far this term (0–100), or -1 before any mission.
+func contract_performance() -> int:
+	if contract_scores.is_empty():
+		return -1
+	var total := 0
+	for score in contract_scores:
+		total += score
+	return roundi(float(total) / contract_scores.size())
+
+
+func contract_missions_left() -> int:
+	return active_contract.mission_count - contract_missions_done if active_contract else 0
+
+
+func current_mission_name() -> String:
+	return active_contract.mission_name(contract_missions_done) if active_contract else ""
+
+
+func can_deploy() -> bool:
+	return active_contract != null and not mission_squad().is_empty()
+
+
+# --- Roster -----------------------------------------------------------------
+
+func candidate_cost() -> int:
+	return Recruitment.hire_cost(candidate)
+
+
+func hire_candidate() -> bool:
+	if not can_hire():
+		return false
+	if not spend(candidate_cost()):
+		# Emergency hire on credit.
+		funds -= candidate_cost()
+		Events.funds_changed.emit(funds)
+	roster.append(candidate)
+	candidate = _generate_unique(Progression.recruit_quality(rng, tier))
+	Events.roster_changed.emit()
+	return true
+
+
+func train(op: OperatorData, stat: StringName) -> int:
+	if op.status == OperatorData.Status.KIA or not spend(Training.COST):
+		return 0
+	var gain := Training.train(op, stat)
+	Events.roster_changed.emit()
+	return gain
+
+
+## Switches the item in a slot to the next one the armory has.
+func cycle_equipment(op: OperatorData, slot: ItemData.Slot) -> void:
+	if slot == ItemData.Slot.UTILITY:
+		_cycle_utility(op)
+		return
+	var options := ItemCatalog.items_for_slot(slot, armory)
+	if options.is_empty():
+		return
+	var index := options.find(op.loadout.get_slot(slot))
+	op.loadout.equip(options[(index + 1) % options.size()])
+	Events.roster_changed.emit()
+
+
+## Utility kits to cycle through, by item id. Only those the armory has
+## everything for are offered.
+const UTILITY_KITS: Array = [
+	[],
+	[&"flashbang"],
+	[&"flashbang", &"flashbang"],
+	[&"breaching_charge"],
+	[&"flashbang", &"breaching_charge"],
+]
+
+
+func _cycle_utility(op: OperatorData) -> void:
+	var kits := UTILITY_KITS.filter(func(kit: Array) -> bool:
+		return kit.all(func(id: StringName) -> bool: return id in armory))
+	var current: Array = op.loadout.utility.map(func(u: UtilityData) -> StringName: return u.id)
+	var index := kits.find(current)
+	var next: Array = kits[(index + 1) % kits.size()]
+	op.loadout.utility.clear()
+	for id: StringName in next:
+		op.loadout.utility.append(ItemCatalog.get_item(id) as UtilityData)
+	Events.roster_changed.emit()
+
+
+func toggle_squad(op: OperatorData) -> void:
+	if op in squad:
+		squad.erase(op)
+	elif op.is_available() and squad.size() < MAX_SQUAD_SIZE:
+		squad.append(op)
+	Events.roster_changed.emit()
+
+
+## The operators who will deploy: the chosen squad, or the first available.
+func mission_squad() -> Array[OperatorData]:
+	var result: Array[OperatorData] = []
+	var pool := squad if not squad.is_empty() else roster
+	for op in pool:
+		if op.is_available() and result.size() < MAX_SQUAD_SIZE:
+			result.append(op)
+	return result
+
+
+func build_run_loadout(op: OperatorData) -> Loadout:
+	return op.loadout.copy()
+
+
+# --- Mission results ----------------------------------------------------------
+
+## result = { success: bool, operators: [{ data, survived, health_fraction, kills }] }
+func apply_mission_result(result: Dictionary) -> void:
+	var lines := PackedStringArray()
+	var success: bool = result.success
+	lines.append("%s: %s" % [current_mission_name(), "SUCCESS" if success else "FAILED"])
+	var deployed: Array[OperatorData] = []
+	var killed := 0
+	var injured := 0
+
+	for entry: Dictionary in result.operators:
+		var op: OperatorData = entry.data
+		deployed.append(op)
+		op.missions += 1
+		op.kills += entry.kills
+		if not entry.survived and op.advisor:
+			# Ray goes to hospital, not the morgue.
+			injured += 1
+			op.status = OperatorData.Status.INJURED
+			op.recovery_missions = ADVISOR_RECOVERY
+			squad.erase(op)
+			lines.append("%s went down hard. He'll pull through (out %d missions)." % [op.callsign, ADVISOR_RECOVERY])
+			continue
+		if not entry.survived:
+			killed += 1
+			op.status = OperatorData.Status.KIA
+			squad.erase(op)
+			lines.append("%s was killed in action." % op.callsign)
+			continue
+		if entry.health_fraction < 0.5:
+			injured += 1
+			op.status = OperatorData.Status.INJURED
+			op.recovery_missions = INJURY_MISSIONS
+			squad.erase(op)
+			lines.append("%s is injured (out %d missions)." % [op.callsign, INJURY_MISSIONS])
+		var xp: int = XP_PER_MISSION + XP_PER_KILL * entry.kills + (XP_SUCCESS_BONUS if success else 0)
+		var levels := op.add_xp(xp)
+		for i in levels:
+			Training.level_up(op, rng)
+		if levels > 0:
+			lines.append("%s reached level %d." % [op.callsign, op.level])
+
+	for op in roster:
+		if op.status == OperatorData.Status.INJURED and op not in deployed:
+			op.recovery_missions -= 1
+			if op.recovery_missions <= 0:
+				op.status = OperatorData.Status.READY
+
+	if active_contract:
+		var change := Progression.mission_reputation(active_contract, success, killed, injured)
+		_add_reputation(change)
+		lines.append("Reputation %+d." % change)
+		var score := Progression.mission_performance(success, deployed.size(), killed, injured)
+		contract_scores.append(score)
+		lines.append("Mission performance %d%%." % score)
+		contract_missions_done += 1
+		if contract_missions_done >= active_contract.mission_count:
+			_complete_contract(lines)
+	_check_promotion(lines)
+
+	var wages := payroll()
+	funds -= wages
+	Events.funds_changed.emit(funds)
+	lines.append("Payroll -$%d%s." % [wages, " (the company is in debt)" if funds < 0 else ""])
+
+	last_result_summary = "  ".join(lines)
+	Events.roster_changed.emit()
+
+
+func _complete_contract(lines: PackedStringArray) -> void:
+	var contract := active_contract
+	var performance := contract_performance()
+	lines.append("Contract \"%s\" term complete: performance %d%% (%s)." % [
+		contract.display_name, performance, Progression.performance_label(performance)])
+	var bonus := roundi(contract.completion_bonus * performance / 100.0)
+	if bonus > 0:
+		_add_reputation(bonus)
+		lines.append("Term bonus: reputation +%d." % bonus)
+	# Serving out a different contract repairs relations with other agencies.
+	refused_contracts.clear()
+	if performance < contract.renewal_threshold:
+		refused_contracts.append(contract.id)
+		lines.append("%s will not renew (needed %d%%)." % [contract.agency, contract.renewal_threshold])
+	else:
+		lines.append("%s offers to renew." % contract.agency)
+	last_contract = contract
+	last_contract_performance = performance
+	contracts_completed += 1
+	active_contract = null
+	Events.contract_changed.emit()
+
+
+func _add_reputation(amount: int) -> void:
+	reputation = maxi(0, reputation + amount)
+	Events.reputation_changed.emit(reputation, tier)
+
+
+func _check_promotion(lines: PackedStringArray) -> void:
+	var earned := Progression.tier_for_reputation(reputation)
+	if earned <= tier:
+		return
+	while tier < earned:
+		tier += 1
+		var info := tier_info()
+		_unlock_tier_items(tier)
+		lines.append("PROMOTED: %s is now a %s, relocating to %s." % [company_name, info.name, info.location])
+	# A bigger name attracts a better class of recruit.
+	candidate = _generate_unique(Progression.recruit_quality(rng, tier))
+	Events.reputation_changed.emit(reputation, tier)
+
+
+func _unlock_tier_items(for_tier: int) -> void:
+	for id: StringName in Progression.tier_info(for_tier).unlocks:
+		if id not in armory:
+			armory.append(id)
+
+
+func _generate_unique(quality: float) -> OperatorData:
+	var op := Recruitment.generate(rng, quality)
+	var taken := roster.map(func(o: OperatorData) -> String: return o.callsign)
+	if candidate:
+		taken.append(candidate.callsign)
+	var base := op.callsign
+	var n := 2
+	while op.callsign in taken:
+		op.callsign = "%s-%d" % [base, n]
+		n += 1
+	return op

@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ContractData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/contract_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"state_fugitive"
+display_name = "State Fugitive Apprehension"
+agency = "State Bureau of Investigation"
+description = "Capture violent fugitives who have gone to ground across the state."
+required_tier = 2
+budget = 12000
+mission_count = 4
+mission_names = Array[String](["Fugitive capture", "Motel takedown", "Compound entry", "Hideout raid"])
+hostile_quality = 0.45
+hostile_count = 3
+reputation_reward = 70
+completion_bonus = 100
+renewal_threshold = 55
+posture = 0

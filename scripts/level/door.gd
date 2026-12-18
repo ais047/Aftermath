@@ -1,0 +1,126 @@
+class_name Door
+extends Node3D
+## A door in a Doorway. While closed it blocks movement, sight and clearance
+## scans (collision layer 1). Units deal with doors in their way (see Unit's
+## door job and Breach). An unlocked door just opens; a locked one has to be
+## kicked, shot or blown.
+##
+## Built by its Doorway after the navmesh is baked, so paths still run
+## through doorways and units handle the door when they reach it. Lives at
+## the Doorway's origin: local X runs along the wall, local Z across it.
+
+signal opened(method: Breach.Method)
+
+const HEIGHT := 2.2
+const THICKNESS := 0.06
+## Walls in the levels are this tall; a lintel fills the gap above the door.
+const WALL_HEIGHT := 3.0
+## Wider openings get a double door.
+const DOUBLE_WIDTH := 1.7
+const WOOD := Color(0.42, 0.29, 0.2)
+const LINTEL := Color(0.83, 0.8, 0.74)
+const OPEN_ANGLE := PI * 0.5 * 0.95
+
+var doorway: Doorway
+var locked := false
+var is_open := false
+## Blown off its hinges by a charge.
+var destroyed := false
+
+var _body: StaticBody3D
+## Hinge pivots, and which way each leaf turns to swing toward +Z.
+var _hinges: Array[Node3D] = []
+var _swing_signs: Array[float] = []
+
+
+func _ready() -> void:
+	add_to_group(&"doors")
+	var width := doorway.width if doorway else 1.4
+	var leaves := 2 if width > DOUBLE_WIDTH else 1
+	var leaf_width := width / leaves - 0.04
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = WOOD
+	var metal := StandardMaterial3D.new()
+	metal.albedo_color = Color(0.75, 0.72, 0.6)
+	metal.metallic = 0.6
+	for i in leaves:
+		# Leaf 0 hangs from the -X jamb, leaf 1 from the +X jamb.
+		var side := -1.0 if i == 0 else 1.0
+		var hinge := Node3D.new()
+		hinge.position = Vector3(side * width * 0.5, 0.0, 0.0)
+		add_child(hinge)
+		var panel := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(leaf_width, HEIGHT - 0.02, THICKNESS)
+		panel.mesh = mesh
+		panel.material_override = wood
+		panel.position = Vector3(-side * (leaf_width * 0.5 + 0.02), HEIGHT * 0.5, 0.0)
+		hinge.add_child(panel)
+		var handle := MeshInstance3D.new()
+		var knob := BoxMesh.new()
+		knob.size = Vector3(0.05, 0.05, THICKNESS + 0.1)
+		handle.mesh = knob
+		handle.material_override = metal
+		handle.position = Vector3(-side * (leaf_width - 0.1), 1.0, 0.0)
+		hinge.add_child(handle)
+		_hinges.append(hinge)
+		# Turning +a about Y sends a leaf extending along +X toward -Z.
+		_swing_signs.append(-1.0 if side < 0.0 else 1.0)
+	var lintel := MeshInstance3D.new()
+	var lintel_mesh := BoxMesh.new()
+	lintel_mesh.size = Vector3(width, WALL_HEIGHT - HEIGHT, 0.3)
+	lintel.mesh = lintel_mesh
+	var lintel_material := StandardMaterial3D.new()
+	lintel_material.albedo_color = LINTEL
+	lintel.material_override = lintel_material
+	lintel.position.y = HEIGHT + (WALL_HEIGHT - HEIGHT) * 0.5
+	add_child(lintel)
+	_body = StaticBody3D.new()
+	_body.collision_layer = 1
+	_body.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(width, HEIGHT, 0.12)
+	shape.shape = box
+	shape.position.y = HEIGHT * 0.5
+	_body.add_child(shape)
+	add_child(_body)
+
+
+## Swings the door open, away from whoever opened it. Faster when kicked or shot.
+func open(from: Vector3, method := Breach.Method.OPEN) -> void:
+	if is_open:
+		return
+	is_open = true
+	_body.collision_layer = 0
+	var toward := -_side_of(from)
+	var duration := 0.45 if method == Breach.Method.OPEN else 0.15
+	var tween := create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	for i in _hinges.size():
+		tween.tween_property(_hinges[i], ^"rotation:y", _swing_signs[i] * toward * OPEN_ANGLE, duration)
+	opened.emit(method)
+
+
+## Blown in by a breaching charge: the leaves fly into the room and are gone.
+func blow(from: Vector3) -> void:
+	if is_open:
+		return
+	is_open = true
+	destroyed = true
+	_body.collision_layer = 0
+	var away := -_side_of(from)
+	var tween := create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	for hinge in _hinges:
+		tween.tween_property(hinge, ^"position", hinge.position + Vector3(0, 0, away * 1.8), 0.25)
+		tween.tween_property(hinge, ^"rotation", Vector3(away * 1.4, randf_range(-0.6, 0.6), 0.0), 0.25)
+	tween.chain().tween_callback(func() -> void:
+		for hinge in _hinges:
+			hinge.hide())
+	Flashbang.burst(global_position + Vector3.UP * 1.1, Color(1.0, 0.75, 0.45), 10.0)
+	opened.emit(Breach.Method.CHARGE)
+
+
+## +1 if the point is on the doorway's +Z side, else -1.
+func _side_of(point: Vector3) -> float:
+	var normal := doorway.normal() if doorway else global_basis.z
+	return 1.0 if (point - global_position).dot(normal) >= 0.0 else -1.0

@@ -1,0 +1,525 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scenes/mission/mission.gd" id="1_mission"]
+[ext_resource type="Script" path="res://scripts/ai/squad_coordinator.gd" id="2_squad"]
+[ext_resource type="PackedScene" path="res://scenes/camera/camera_rig.tscn" id="3_rig"]
+[ext_resource type="Script" path="res://scenes/mission/squad_command.gd" id="4_command"]
+[ext_resource type="Script" path="res://scripts/ai/clearance_map.gd" id="5_clearance"]
+[ext_resource type="Script" path="res://scripts/ai/clearance_zone.gd" id="6_zone"]
+[ext_resource type="Script" path="res://scripts/level/room.gd" id="9_room"]
+[ext_resource type="Script" path="res://scripts/level/doorway.gd" id="10_door"]
+[ext_resource type="Script" path="res://scripts/ai/cqb_coordinator.gd" id="11_cqb"]
+[ext_resource type="Script" path="res://scenes/mission/tutorial_director.gd" id="7_tutorial"]
+[ext_resource type="PackedScene" path="res://scenes/ui/dialog_box.tscn" id="8_dialog"]
+[ext_resource type="Script" path="res://scenes/units/unit_model.gd" id="12_figure"]
+[ext_resource type="Script" path="res://scripts/level/car.gd" id="13_car"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
+sky_top_color = Color(0.42, 0.5, 0.6, 1)
+sky_horizon_color = Color(0.66, 0.67, 0.69, 1)
+ground_bottom_color = Color(0.2, 0.17, 0.13, 1)
+ground_horizon_color = Color(0.66, 0.67, 0.69, 1)
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("ProceduralSkyMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 3
+tonemap_mode = 2
+ssao_enabled = true
+
+[sub_resource type="NavigationMesh" id="NavigationMesh_level"]
+geometry_parsed_geometry_type = 1
+geometry_collision_mask = 1
+cell_size = 0.1
+cell_height = 0.1
+agent_radius = 0.4
+agent_height = 1.8
+agent_max_climb = 0.3
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wall"]
+albedo_color = Color(0.76, 0.72, 0.62, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_floor"]
+albedo_color = Color(0.36, 0.4, 0.33, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_indoor"]
+albedo_color = Color(0.55, 0.5, 0.45, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_furniture"]
+albedo_color = Color(0.45, 0.33, 0.22, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_classdoor"]
+albedo_color = Color(0.42, 0.3, 0.2, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_paper"]
+albedo_color = Color(0.95, 0.95, 0.92, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_asphalt"]
+albedo_color = Color(0.22, 0.22, 0.24, 1)
+
+[node name="School" type="Node3D"]
+script = ExtResource("1_mission")
+navigation_settings = SubResource("NavigationMesh_level")
+location_name = "Ashford Elementary School"
+default_posture = 2
+tutorial = true
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.9, 0.5, 0)
+shadow_enabled = true
+
+[node name="Level" type="Node3D" parent="."]
+
+[node name="Grounds" type="CSGBox3D" parent="Level"]
+position = Vector3(0, -0.25, 0)
+use_collision = true
+size = Vector3(60, 0.5, 40)
+material = SubResource("StandardMaterial3D_floor")
+
+[node name="SchoolFloor" type="CSGBox3D" parent="Level"]
+position = Vector3(0, 0.01, 0)
+size = Vector3(28, 0.02, 18)
+material = SubResource("StandardMaterial3D_indoor")
+
+[node name="ParkingLot" type="Node3D" parent="Level"]
+
+[node name="Asphalt" type="CSGBox3D" parent="Level/ParkingLot"]
+position = Vector3(-22, 0.005, 0)
+size = Vector3(14, 0.01, 22)
+material = SubResource("StandardMaterial3D_asphalt")
+
+[node name="YourCar" type="Node3D" parent="Level/ParkingLot"]
+position = Vector3(-21.5, 0, 2.6)
+script = ExtResource("13_car")
+color = Color(0.5, 0.18, 0.15, 1)
+
+[node name="ParkedCar1" type="Node3D" parent="Level/ParkingLot"]
+position = Vector3(-21.5, 0, 6.2)
+script = ExtResource("13_car")
+color = Color(0.32, 0.38, 0.48, 1)
+
+[node name="ParkedCar2" type="Node3D" parent="Level/ParkingLot"]
+position = Vector3(-21.5, 0, -3.4)
+rotation = Vector3(0, 3.14159, 0)
+script = ExtResource("13_car")
+color = Color(0.55, 0.55, 0.52, 1)
+
+[node name="SroCruiser" type="Node3D" parent="Level/ParkingLot"]
+position = Vector3(-16.6, 0, 6.0)
+rotation = Vector3(0, 1.5708, 0)
+script = ExtResource("13_car")
+police = true
+length = 4.6
+
+[node name="ClassroomWing" type="Node3D" parent="Level"]
+
+[node name="WingFloor" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(20, 0.01, 0)
+size = Vector3(12, 0.02, 3)
+material = SubResource("StandardMaterial3D_indoor")
+
+[node name="WingEnd" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(26, 1.5, 0)
+use_collision = true
+size = Vector3(0.3, 3, 3.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Room1" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(17, 1.5, 4.5)
+use_collision = true
+size = Vector3(6, 3, 6)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Room1Door" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(17, 1.05, 1.46)
+size = Vector3(1.0, 2.1, 0.08)
+material = SubResource("StandardMaterial3D_classdoor")
+
+[node name="Room1Paper" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(17.2, 1.55, 1.41)
+size = Vector3(0.3, 0.4, 0.02)
+material = SubResource("StandardMaterial3D_paper")
+
+[node name="Room2" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(23, 1.5, 4.5)
+use_collision = true
+size = Vector3(6, 3, 6)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Room2Door" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(23, 1.05, 1.46)
+size = Vector3(1.0, 2.1, 0.08)
+material = SubResource("StandardMaterial3D_classdoor")
+
+[node name="Room2Paper" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(23.2, 1.55, 1.41)
+size = Vector3(0.3, 0.4, 0.02)
+material = SubResource("StandardMaterial3D_paper")
+
+[node name="Room3" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(17, 1.5, -4.5)
+use_collision = true
+size = Vector3(6, 3, 6)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Room3Door" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(17, 1.05, -1.46)
+size = Vector3(1.0, 2.1, 0.08)
+material = SubResource("StandardMaterial3D_classdoor")
+
+[node name="Room3Paper" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(17.2, 1.55, -1.41)
+size = Vector3(0.3, 0.4, 0.02)
+material = SubResource("StandardMaterial3D_paper")
+
+[node name="Room4" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(23, 1.5, -4.5)
+use_collision = true
+size = Vector3(6, 3, 6)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Room4Door" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(23, 1.05, -1.46)
+size = Vector3(1.0, 2.1, 0.08)
+material = SubResource("StandardMaterial3D_classdoor")
+
+[node name="Room4Paper" type="CSGBox3D" parent="Level/ClassroomWing"]
+position = Vector3(23.2, 1.55, -1.41)
+size = Vector3(0.3, 0.4, 0.02)
+material = SubResource("StandardMaterial3D_paper")
+
+[node name="Walls" type="Node3D" parent="Level"]
+
+[node name="Furniture" type="Node3D" parent="Level"]
+
+[node name="Rooms" type="Node3D" parent="Level"]
+
+[node name="Hall" type="Node3D" parent="Level/Rooms"]
+position = Vector3(0, 1.5, 0)
+script = ExtResource("9_room")
+size = Vector3(28, 3, 3)
+display_name = "Main hall"
+hallway = true
+
+[node name="Office" type="Node3D" parent="Level/Rooms"]
+position = Vector3(-10, 1.5, 5.25)
+script = ExtResource("9_room")
+size = Vector3(8, 3, 7.5)
+display_name = "Front office"
+
+[node name="Library" type="Node3D" parent="Level/Rooms"]
+position = Vector3(4, 1.5, 5.25)
+script = ExtResource("9_room")
+size = Vector3(20, 3, 7.5)
+display_name = "Library"
+
+[node name="Cafeteria" type="Node3D" parent="Level/Rooms"]
+position = Vector3(-7, 1.5, -5.25)
+script = ExtResource("9_room")
+size = Vector3(14, 3, 7.5)
+display_name = "Cafeteria"
+
+[node name="EastWing" type="Node3D" parent="Level/Rooms"]
+position = Vector3(20, 1.5, 0)
+script = ExtResource("9_room")
+size = Vector3(12, 3, 3)
+display_name = "Classroom wing"
+hallway = true
+
+[node name="Gym" type="Node3D" parent="Level/Rooms"]
+position = Vector3(7, 1.5, -5.25)
+script = ExtResource("9_room")
+size = Vector3(14, 3, 7.5)
+display_name = "Gym"
+
+[node name="Doorways" type="Node3D" parent="Level"]
+
+[node name="Entrance" type="Node3D" parent="Level/Doorways"]
+position = Vector3(-14, 0, 0)
+rotation = Vector3(0, 1.5708, 0)
+script = ExtResource("10_door")
+width = 3.0
+
+[node name="OfficeDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(-10, 0, 1.5)
+rotation = Vector3(0, 0, 0)
+script = ExtResource("10_door")
+width = 1.6
+
+[node name="LibraryDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(4, 0, 1.5)
+rotation = Vector3(0, 0, 0)
+script = ExtResource("10_door")
+width = 1.6
+
+[node name="CafeteriaDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(-7, 0, -1.5)
+rotation = Vector3(0, 0, 0)
+script = ExtResource("10_door")
+width = 1.6
+
+[node name="GymDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(7, 0, -1.5)
+rotation = Vector3(0, 0, 0)
+script = ExtResource("10_door")
+width = 1.6
+
+[node name="WingDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(14, 0, 0)
+rotation = Vector3(0, 1.5708, 0)
+script = ExtResource("10_door")
+width = 3.0
+
+[node name="CafeteriaGymDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(0, 0, -5)
+rotation = Vector3(0, 1.5708, 0)
+script = ExtResource("10_door")
+width = 1.6
+
+[node name="NorthOuter" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(0, 1.5, 9)
+use_collision = true
+size = Vector3(28.3, 3, 0.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="SouthOuter" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(0, 1.5, -9)
+use_collision = true
+size = Vector3(28.3, 3, 0.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="EastOuterN" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(14, 1.5, 5.25)
+use_collision = true
+size = Vector3(0.3, 3, 7.5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="EastOuterS" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(14, 1.5, -5.25)
+use_collision = true
+size = Vector3(0.3, 3, 7.5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="WestOuterN" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(-14, 1.5, 5.25)
+use_collision = true
+size = Vector3(0.3, 3, 7.5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="WestOuterS" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(-14, 1.5, -5.25)
+use_collision = true
+size = Vector3(0.3, 3, 7.5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="HallNorthA" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(-12.4, 1.5, 1.5)
+use_collision = true
+size = Vector3(3.2, 3, 0.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="HallNorthB" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(-3, 1.5, 1.5)
+use_collision = true
+size = Vector3(12.4, 3, 0.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="HallNorthC" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(9.4, 1.5, 1.5)
+use_collision = true
+size = Vector3(9.2, 3, 0.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="HallSouthA" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(-10.9, 1.5, -1.5)
+use_collision = true
+size = Vector3(6.2, 3, 0.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="HallSouthB" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(0, 1.5, -1.5)
+use_collision = true
+size = Vector3(12.4, 3, 0.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="HallSouthC" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(10.9, 1.5, -1.5)
+use_collision = true
+size = Vector3(6.2, 3, 0.3)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="OfficeLibraryWall" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(-6, 1.5, 5.25)
+use_collision = true
+size = Vector3(0.3, 3, 7.5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="CafeteriaGymWallS" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(0, 1.5, -7.4)
+use_collision = true
+size = Vector3(0.3, 3, 3.2)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="CafeteriaGymWallN" type="CSGBox3D" parent="Level/Walls"]
+position = Vector3(0, 1.5, -2.85)
+use_collision = true
+size = Vector3(0.3, 3, 2.7)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Shelf1" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(0.5, 1.0, 6.0)
+use_collision = true
+size = Vector3(0.5, 2.0, 4.0)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="Shelf2" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(5.0, 1.0, 6.5)
+use_collision = true
+size = Vector3(4.0, 2.0, 0.5)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="Shelf3" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(10.0, 1.0, 4.5)
+use_collision = true
+size = Vector3(0.5, 2.0, 4.0)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="OfficeDesk" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-10, 0.4, 6.0)
+use_collision = true
+size = Vector3(2.2, 0.8, 1.0)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="OfficeCabinets" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-7.0, 1.0, 8.3)
+use_collision = true
+size = Vector3(1.6, 2.0, 0.6)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="CafeTable1" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-10.5, 0.38, -5.0)
+use_collision = true
+size = Vector3(3.0, 0.75, 1.0)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="CafeTable2" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-4.5, 0.38, -5.0)
+use_collision = true
+size = Vector3(3.0, 0.75, 1.0)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="CafeTable3" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-7.5, 0.38, -7.5)
+use_collision = true
+size = Vector3(3.0, 0.75, 1.0)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="Bleachers" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(7.0, 0.6, -8.0)
+use_collision = true
+size = Vector3(10.0, 1.2, 1.2)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="Lockers" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-1.5, 1.0, 1.0)
+use_collision = true
+size = Vector3(3.0, 2.0, 0.4)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="SchoolOfficer" type="Node3D" parent="."]
+position = Vector3(-16.3, 0, 3.15)
+rotation = Vector3(0, -1.2, 0)
+script = ExtResource("12_figure")
+preset = 3
+pose = 1
+
+[node name="OperatorSpawns" type="Node3D" parent="."]
+
+[node name="ParkingLot" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-21.8, 0, 0.95)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="SecondShooter" type="Marker3D" parent="."]
+position = Vector3(24.5, 0, 0)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="HostileSpawns" type="Node3D" parent="."]
+
+[node name="Library" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(8.0, 0, 7.0)
+rotation = Vector3(0, 0.63, 0)
+
+[node name="Gym" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(10.0, 0, -5.0)
+rotation = Vector3(0, 2.44, 0)
+
+[node name="Cafeteria" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-3.0, 0, -7.0)
+rotation = Vector3(0, 2.51, 0)
+
+[node name="Route" type="Node3D" parent="."]
+
+[node name="Units" type="Node3D" parent="."]
+
+[node name="SquadCoordinator" type="Node" parent="."]
+script = ExtResource("2_squad")
+
+[node name="SquadCommand" type="Node3D" parent="."]
+script = ExtResource("4_command")
+
+[node name="ClearanceMap" type="Node" parent="."]
+script = ExtResource("5_clearance")
+
+[node name="CqbCoordinator" type="Node" parent="."]
+script = ExtResource("11_cqb")
+
+[node name="TutorialDirector" type="Node" parent="."]
+script = ExtResource("7_tutorial")
+
+[node name="CameraRig" parent="." instance=ExtResource("3_rig")]
+
+[node name="UI" type="CanvasLayer" parent="."]
+process_mode = 3
+
+[node name="StatusLabel" type="Label" parent="UI"]
+unique_name_in_owner = true
+offset_left = 16.0
+offset_top = 12.0
+offset_right = 1300.0
+offset_bottom = 120.0
+theme_override_font_sizes/font_size = 18
+
+[node name="SkipButton" type="Button" parent="UI"]
+unique_name_in_owner = true
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -200.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = 56.0
+grow_horizontal = 0
+text = "Skip tutorial"
+
+[node name="DialogBox" parent="UI" instance=ExtResource("8_dialog")]
+unique_name_in_owner = true
+
+[node name="ResultPanel" type="PanelContainer" parent="UI"]
+unique_name_in_owner = true
+visible = false
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="ResultLabel" type="Label" parent="UI/ResultPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ReturnButton" type="Button" parent="UI/ResultPanel"]
+unique_name_in_owner = true
+layout_mode = 2

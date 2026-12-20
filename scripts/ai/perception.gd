@@ -18,6 +18,8 @@ class Contact:
 	var last_sighted := -1000.0
 	var last_position := Vector3.ZERO
 	var visible := false
+	## The gun was already on the spot when he came into view.
+	var expected := false
 
 
 @export var view_distance := 30.0
@@ -32,12 +34,29 @@ class Contact:
 
 ## A contact out of sight for less than this keeps its reaction time on reacquire.
 const REACQUIRE_GRACE := 0.6
+## Reaction time left when he steps into an angle being held (this close to
+## where the gun points), worst Tactics to best, and the share of it before starting to turn.
+const EXPECTED_MIN := 0.9
+const EXPECTED_MAX := 0.5
+const EXPECTED_DEGREES := 12.0
+const NOTICED := 0.4
+## best_target() is worked out this often (s), and what weighs in it (m).
+const TARGET_INTERVAL := 0.05
+const STICK := 2.5
+const AIMED_AT_US := 2.0
+const BLOCKED_LINE := 6.0
+const TAKEN := 4.0
 
 var contacts := {}  # Unit -> Contact
 ## Nearest unchecked space in sight (operators only, from ClearanceMap).
 var has_threat := false
 var threat_point := Vector3.ZERO
+## The angle this operator is covering (AngleWatch), or INF.
+var angle_point := Vector3.INF
 
+var _target: Unit
+var _target_time := -1.0
+var _was_ready := false
 var _scan_timer := 0.0
 var _clearance_timer := 0.0
 var _clearance: ClearanceMap
@@ -57,6 +76,11 @@ func _physics_process(delta: float) -> void:
 	if _scan_timer <= 0.0:
 		_scan_timer = scan_interval
 		_scan()
+	# Act the moment it has sunk in, not at the next scheduled thought.
+	var ready := noticed() != null
+	if ready and not _was_ready:
+		unit.brain.think_now()
+	_was_ready = ready
 	if unit.team == Unit.Team.OPERATORS:
 		_clearance_timer -= delta
 		if _clearance_timer <= 0.0:
@@ -73,6 +97,7 @@ func _scan_clearance() -> void:
 	has_threat = point != Vector3.INF
 	if has_threat:
 		threat_point = point
+	angle_point = _clearance.angles.pick(unit, point)
 
 
 func _scan() -> void:
@@ -90,6 +115,7 @@ func _scan() -> void:
 				# Lost from view only a moment ago: still recognised, no new reaction delay.
 				if now - contact.last_sighted > REACQUIRE_GRACE:
 					contact.first_seen = now
+					contact.expected = unit.is_facing(other.global_position, EXPECTED_DEGREES)
 					contact_spotted.emit(other)
 			contact.last_seen = now
 			contact.last_sighted = now
@@ -98,7 +124,9 @@ func _scan() -> void:
 			contact.visible = false
 	for other: Unit in contacts.keys():
 		var contact: Contact = contacts[other]
-		if not is_instance_valid(other) or other.is_dead or now - contact.last_seen > memory_duration:
+		# Out of the "units" group: dead, cuffed or gone.
+		if not is_instance_valid(other) or other.is_dead or not other.is_in_group(&"units") \
+				or now - contact.last_seen > memory_duration:
 			contacts.erase(other)
 
 
@@ -138,18 +166,81 @@ func forget(enemy: Unit) -> void:
 	contacts.erase(enemy)
 
 
-## The nearest visible enemy this unit has had time to react to.
+## The enemy to shoot: in sight for longer than it takes this unit to react.
+## Nearest first, but whoever is on their feet before whoever is down, a target
+## already being aimed at before a marginally better one (swapping costs the
+## aim), and one that's pointing a gun this way sooner. Tactics adds teamwork:
+## leave a target a teammate has if there's another, and prefer one with no
+## teammate in the line of fire.
 func best_target() -> Unit:
-	var best: Unit = null
-	var best_distance := INF
-	var reaction := unit.data.reaction_time()
+	if unit.time - _target_time < TARGET_INTERVAL and is_instance_valid(_target) and _target.is_threat() \
+			and contacts.has(_target) and contacts[_target].visible:
+		return _target
+	_target_time = unit.time
+	var ready: Array[Unit] = []
 	for contact: Contact in contacts.values():
-		if not contact.visible or contact.unit.is_dead or unit.time - contact.first_seen < reaction:
-			continue
-		var distance := unit.global_position.distance_squared_to(contact.unit.global_position)
-		if distance < best_distance:
-			best = contact.unit
-			best_distance = distance
+		if contact.visible and contact.unit.is_threat() and unit.time - contact.first_seen >= reaction_to(contact):
+			ready.append(contact.unit)
+	# A hostile doesn't waste rounds on someone on the floor while he knows of
+	# others still up. (Operators do keep shooting until he stops being a threat.)
+	if unit.team == Unit.Team.HOSTILES and contacts.values().any(func(c: Contact) -> bool:
+			return is_instance_valid(c.unit) and c.unit.is_threat() and not c.unit.is_down()):
+		ready = ready.filter(func(enemy: Unit) -> bool: return not enemy.is_down())
+	var best: Unit = null
+	var best_cost := INF
+	for enemy in ready:
+		var cost := _target_cost(enemy) if ready.size() > 1 else 0.0
+		if cost < best_cost:
+			best = enemy
+			best_cost = cost
+	_target = best
+	return best
+
+
+func is_targeting(enemy: Unit) -> bool:
+	return _target == enemy
+
+
+## Enough teammates have this enemy already (AngleWatch.is_spoken_for).
+func leaves_to_others(enemy: Unit, at: Vector3) -> bool:
+	return unit.team == Unit.Team.OPERATORS and _clearance != null and _clearance.angles.is_spoken_for(unit, enemy, at)
+
+
+## Metres, adjusted: lower is better.
+func _target_cost(enemy: Unit) -> float:
+	var cost := unit.global_position.distance_to(enemy.global_position)
+	if enemy.is_down():
+		cost += 100.0
+	if enemy == _target:
+		cost -= STICK
+	if enemy.is_facing(unit.global_position, 20.0):
+		cost -= AIMED_AT_US
+	var teamwork := unit.data.tactics / 100.0
+	if unit.weapon.friend_in_line(enemy.global_position):
+		cost += BLOCKED_LINE * teamwork
+	for mate in unit.teammates():
+		if mate.perception._target == enemy:
+			cost += TAKEN * teamwork
+	return cost
+
+
+## Seconds from an enemy coming into view to being able to act on him. Less if
+## the gun was already pointing there: that's what holding an angle is for.
+func reaction_to(contact: Contact) -> float:
+	return unit.data.reaction_time() * unit.status.slowness() * (lerpf(EXPECTED_MIN, EXPECTED_MAX, unit.data.tactics / 100.0) if contact.expected else 1.0)
+
+
+## Someone has come into view and it's sinking in: time to turn to him, though
+## not yet to shoot.
+func noticed() -> Unit:
+	var best: Unit = null
+	var nearest := INF
+	for contact: Contact in contacts.values():
+		if contact.visible and contact.unit.is_threat() and unit.time - contact.first_seen >= reaction_to(contact) * NOTICED:
+			var distance := unit.global_position.distance_squared_to(contact.unit.global_position)
+			if distance < nearest:
+				best = contact.unit
+				nearest = distance
 	return best
 
 
@@ -165,9 +256,10 @@ func nearest_visible_enemy() -> Unit:
 	return best
 
 
+## An armed threat in sight (a fugitive who isn't fighting doesn't count).
 func has_visible_enemy() -> bool:
 	for contact: Contact in contacts.values():
-		if contact.visible:
+		if contact.visible and contact.unit.is_threat():
 			return true
 	return false
 

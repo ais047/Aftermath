@@ -1,0 +1,470 @@
+[gd_scene load_steps=23 format=3]
+
+[ext_resource type="Script" path="res://scenes/mission/mission.gd" id="1_mission"]
+[ext_resource type="Script" path="res://scripts/ai/squad_coordinator.gd" id="2_squad"]
+[ext_resource type="PackedScene" path="res://scenes/camera/camera_rig.tscn" id="3_rig"]
+[ext_resource type="Script" path="res://scenes/mission/squad_command.gd" id="4_command"]
+[ext_resource type="Script" path="res://scripts/ai/clearance_map.gd" id="5_clearance"]
+[ext_resource type="Script" path="res://scripts/ai/clearance_zone.gd" id="6_zone"]
+[ext_resource type="Script" path="res://scripts/level/room.gd" id="9_room"]
+[ext_resource type="Script" path="res://scripts/level/doorway.gd" id="10_door"]
+[ext_resource type="Script" path="res://scripts/ai/cqb_coordinator.gd" id="11_cqb"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
+sky_top_color = Color(0.38, 0.45, 0.55, 1)
+sky_horizon_color = Color(0.64, 0.65, 0.67, 1)
+ground_bottom_color = Color(0.2, 0.17, 0.13, 1)
+ground_horizon_color = Color(0.64, 0.65, 0.67, 1)
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("ProceduralSkyMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 3
+tonemap_mode = 2
+ssao_enabled = true
+
+[sub_resource type="NavigationMesh" id="NavigationMesh_level"]
+geometry_parsed_geometry_type = 1
+geometry_collision_mask = 1
+cell_size = 0.1
+cell_height = 0.1
+agent_radius = 0.4
+agent_height = 1.8
+agent_max_climb = 0.3
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wall"]
+albedo_color = Color(0.58, 0.55, 0.5, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_furniture"]
+albedo_color = Color(0.42, 0.34, 0.27, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_floor"]
+albedo_color = Color(0.3, 0.33, 0.29, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wood"]
+albedo_color = Color(0.49, 0.4, 0.31, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tile"]
+albedo_color = Color(0.43, 0.51, 0.51, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_linen"]
+albedo_color = Color(0.68, 0.66, 0.56, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_fabric"]
+albedo_color = Color(0.21, 0.33, 0.36, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_paving"]
+albedo_color = Color(0.42, 0.43, 0.41, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_metal"]
+albedo_color = Color(0.22, 0.25, 0.26, 1)
+
+[node name="Mission" type="Node3D"]
+script = ExtResource("1_mission")
+navigation_settings = SubResource("NavigationMesh_level")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.9, 0.5, 0)
+shadow_enabled = true
+
+[node name="Level" type="Node3D" parent="."]
+
+[node name="Building" type="Node3D" parent="Level"]
+
+[node name="Ground" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(0, -0.25, 0)
+use_collision = true
+size = Vector3(48, 0.5, 40)
+material = SubResource("StandardMaterial3D_floor")
+
+[node name="LoungeFloor" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(-7, 0.01, 0)
+use_collision = true
+size = Vector3(6, 0.02, 5)
+material = SubResource("StandardMaterial3D_wood")
+
+[node name="GalleyFloor" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(-1.5, 0.01, 0)
+use_collision = true
+size = Vector3(5, 0.02, 5)
+material = SubResource("StandardMaterial3D_tile")
+
+[node name="WashroomFloor" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(2.75, 0.01, 0)
+use_collision = true
+size = Vector3(3.5, 0.02, 5)
+material = SubResource("StandardMaterial3D_tile")
+
+[node name="BedroomFloor" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(7.25, 0.01, 0)
+use_collision = true
+size = Vector3(5.5, 0.02, 5)
+material = SubResource("StandardMaterial3D_wood")
+
+[node name="Front0" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(-8.31, 1.5, 2.5)
+use_collision = true
+size = Vector3(3.62, 3, 0.24)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Front1" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(2.61, 1.5, 2.5)
+use_collision = true
+size = Vector3(15.02, 3, 0.24)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Rear0" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(-2.435, 1.5, -2.5)
+use_collision = true
+size = Vector3(15.37, 3, 0.24)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Rear1" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(8.435, 1.5, -2.5)
+use_collision = true
+size = Vector3(3.37, 3, 0.24)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="West0" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(-10, 1.5, 0)
+use_collision = true
+size = Vector3(0.24, 3, 5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="East0" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(10, 1.5, 0)
+use_collision = true
+size = Vector3(0.24, 3, 5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Galley0" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(-4, 1.5, -1.25)
+use_collision = true
+size = Vector3(0.24, 3, 2.5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Galley1" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(-4, 1.5, 2.05)
+use_collision = true
+size = Vector3(0.24, 3, 0.9)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Laundry0" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(1, 1.5, -1.25)
+use_collision = true
+size = Vector3(0.24, 3, 2.5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Laundry1" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(1, 1.5, 2.05)
+use_collision = true
+size = Vector3(0.24, 3, 0.9)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Bedroom0" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(4.5, 1.5, -1.25)
+use_collision = true
+size = Vector3(0.24, 3, 2.5)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Bedroom1" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(4.5, 1.5, 2.05)
+use_collision = true
+size = Vector3(0.24, 3, 0.9)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="Pad" type="CSGBox3D" parent="Level/Building"]
+position = Vector3(-5.7, 0.01, 4.25)
+use_collision = true
+size = Vector3(5, 0.02, 3.5)
+material = SubResource("StandardMaterial3D_paving")
+
+[node name="Furniture" type="Node3D" parent="Level"]
+
+[node name="Sofa" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-7.72, 0.69, -0.74)
+use_collision = true
+size = Vector3(0.86, 1.38, 3.1)
+material = SubResource("StandardMaterial3D_fabric")
+
+[node name="TV" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-5.7, 0.5, -2)
+use_collision = true
+size = Vector3(2, 1, 0.65)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="BreakfastBar" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-1.6, 0.68, -0.48)
+use_collision = true
+size = Vector3(2.8, 1.36, 0.66)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="Washer" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(1.7, 0.75, -0.54)
+use_collision = true
+size = Vector3(1, 1.5, 0.84)
+material = SubResource("StandardMaterial3D_linen")
+
+[node name="Shower" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(3.98, 1, -1.34)
+use_collision = true
+size = Vector3(0.76, 2, 1.96)
+material = SubResource("StandardMaterial3D_fabric")
+
+[node name="Bed" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(8.79, 0.29, -1.08)
+use_collision = true
+size = Vector3(1.8, 0.58, 2.2)
+material = SubResource("StandardMaterial3D_linen")
+
+[node name="BedThrow" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(8.79, 0.61, -0.43)
+use_collision = true
+size = Vector3(1.81, 0.06, 0.7)
+material = SubResource("StandardMaterial3D_fabric")
+
+[node name="BedPillow" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(8.79, 0.645, -1.82)
+use_collision = true
+size = Vector3(1.36, 0.13, 0.46)
+material = SubResource("StandardMaterial3D_linen")
+
+[node name="Dresser" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(7.51, 0.85, 0.02)
+use_collision = true
+size = Vector3(0.68, 1.7, 1.84)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="Scrap" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-10, 0.675, 5)
+use_collision = true
+size = Vector3(2.4, 1.35, 1)
+material = SubResource("StandardMaterial3D_metal")
+
+[node name="Crate" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-11, 0.47, 6.2)
+use_collision = true
+size = Vector3(1, 0.94, 1)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="WorkBench" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(3, 0.55, -5)
+use_collision = true
+size = Vector3(3, 1.1, 1)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="Tank" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(11.4, 0.9, -4)
+use_collision = true
+size = Vector3(3.2, 1.8, 1.4)
+material = SubResource("StandardMaterial3D_linen")
+
+[node name="PrivacyFence" type="CSGBox3D" parent="Level/Furniture"]
+position = Vector3(-6, 0.95, -6)
+use_collision = true
+size = Vector3(10, 1.9, 0.18)
+material = SubResource("StandardMaterial3D_furniture")
+
+[node name="Rooms" type="Node3D" parent="Level"]
+
+[node name="Lounge" type="Node3D" parent="Level/Rooms"]
+position = Vector3(-7, 1.5, 0)
+script = ExtResource("9_room")
+size = Vector3(6, 3, 5)
+display_name = "Lounge"
+hallway = false
+
+[node name="Galley" type="Node3D" parent="Level/Rooms"]
+position = Vector3(-1.5, 1.5, 0)
+script = ExtResource("9_room")
+size = Vector3(5, 3, 5)
+display_name = "Galley"
+hallway = false
+
+[node name="Washroom" type="Node3D" parent="Level/Rooms"]
+position = Vector3(2.75, 1.5, 0)
+script = ExtResource("9_room")
+size = Vector3(3.5, 3, 5)
+display_name = "Washroom"
+hallway = false
+
+[node name="Bedroom" type="Node3D" parent="Level/Rooms"]
+position = Vector3(7.25, 1.5, 0)
+script = ExtResource("9_room")
+size = Vector3(5.5, 3, 5)
+display_name = "Bedroom"
+hallway = false
+
+[node name="Doorways" type="Node3D" parent="Level"]
+
+[node name="FrontDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(-5.7, 0, 2.5)
+rotation = Vector3(0, 0, 0)
+script = ExtResource("10_door")
+width = 1.6
+door = 1
+
+[node name="BackDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(6, 0, -2.5)
+rotation = Vector3(0, 0, 0)
+script = ExtResource("10_door")
+width = 1.5
+door = 1
+
+[node name="GalleyDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(-4, 0, 0.8)
+rotation = Vector3(0, 1.5708, 0)
+script = ExtResource("10_door")
+width = 1.6
+door = 0
+
+[node name="LaundryDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(1, 0, 0.8)
+rotation = Vector3(0, 1.5708, 0)
+script = ExtResource("10_door")
+width = 1.6
+door = 1
+
+[node name="BedroomDoor" type="Node3D" parent="Level/Doorways"]
+position = Vector3(4.5, 0, 0.8)
+rotation = Vector3(0, 1.5708, 0)
+script = ExtResource("10_door")
+width = 1.6
+door = 1
+
+[node name="OperatorSpawns" type="Node3D" parent="."]
+
+[node name="Spawn1" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-6.3, 0, 6.5)
+
+[node name="Spawn2" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-5.1, 0, 6.5)
+
+[node name="Spawn3" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-6.3, 0, 7.7)
+
+[node name="Spawn4" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-5.1, 0, 7.7)
+
+[node name="HostileSpawns" type="Node3D" parent="."]
+
+[node name="Sofa" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-9, 0, -0.85)
+rotation = Vector3(0, -1.57, 0)
+metadata/hide = true
+
+[node name="Bar" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-1.5, 0, -1.6)
+rotation = Vector3(0, 3.14159, 0)
+metadata/hide = true
+
+[node name="Laundry" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(2.39, 0, -1.73)
+rotation = Vector3(0, 3.14159, 0)
+metadata/hide = true
+
+[node name="Dresser" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(8.9, 0, 0.86)
+rotation = Vector3(0, 1.57, 0)
+metadata/hide = true
+
+[node name="Entry" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-6, 0, -0.7)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="Bedside" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(6.3, 0, -1)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="Route" type="Node3D" parent="."]
+
+[node name="Point1" type="Marker3D" parent="Route"]
+position = Vector3(-5.7, 0, 0.95)
+
+[node name="Point2" type="Marker3D" parent="Route"]
+position = Vector3(-8.85, 0, 1.53)
+
+[node name="Point3" type="Marker3D" parent="Route"]
+position = Vector3(-5.7, 0, 0.95)
+
+[node name="Point4" type="Marker3D" parent="Route"]
+position = Vector3(-1.4, 0, 0.92)
+
+[node name="Point5" type="Marker3D" parent="Route"]
+position = Vector3(2.8, 0, 0.92)
+
+[node name="Point6" type="Marker3D" parent="Route"]
+position = Vector3(6, 0, 0.92)
+
+[node name="Point7" type="Marker3D" parent="Route"]
+position = Vector3(6.15, 0, -1.25)
+
+[node name="Units" type="Node3D" parent="."]
+
+[node name="SquadCoordinator" type="Node" parent="."]
+script = ExtResource("2_squad")
+
+[node name="SquadCommand" type="Node3D" parent="."]
+script = ExtResource("4_command")
+
+[node name="ClearanceMap" type="Node" parent="."]
+script = ExtResource("5_clearance")
+
+[node name="CqbCoordinator" type="Node" parent="."]
+script = ExtResource("11_cqb")
+
+[node name="CameraRig" parent="." instance=ExtResource("3_rig")]
+
+[node name="UI" type="CanvasLayer" parent="."]
+process_mode = 3
+
+[node name="StatusLabel" type="Label" parent="UI"]
+unique_name_in_owner = true
+offset_left = 16.0
+offset_top = 12.0
+offset_right = 900.0
+offset_bottom = 70.0
+theme_override_font_sizes/font_size = 20
+
+[node name="ResultPanel" type="PanelContainer" parent="UI"]
+unique_name_in_owner = true
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -260.0
+offset_top = -150.0
+offset_right = 260.0
+offset_bottom = 150.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="UI/ResultPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 24
+
+[node name="VBox" type="VBoxContainer" parent="UI/ResultPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="ResultLabel" type="Label" parent="UI/ResultPanel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 20
+autowrap_mode = 3
+
+[node name="ReturnButton" type="Button" parent="UI/ResultPanel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Return to base"

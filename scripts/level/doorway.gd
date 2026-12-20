@@ -7,10 +7,13 @@ extends Node3D
 
 @export var width := 1.4
 ## A door in the opening. CLOSED opens with the handle; LOCKED must be
-## breached (see Breach). Built after the navmesh bake (build_door).
+## breached (see Breach); OPEN starts swung open toward `open_side`. Built
+## after the navmesh bake (build_door).
 @export var door := DoorKind.NONE
+## Which side an OPEN door is swung to: +1 the +Z side, -1 the -Z side.
+@export var open_side := -1.0
 
-enum DoorKind { NONE, CLOSED, LOCKED }
+enum DoorKind { NONE, CLOSED, LOCKED, OPEN }
 
 ## The door, once built.
 var door_node: Door
@@ -50,6 +53,8 @@ func build_door() -> void:
 	door_node.doorway = self
 	door_node.locked = door == DoorKind.LOCKED
 	add_child(door_node)
+	if door == DoorKind.OPEN:
+		door_node.set_open(open_side)
 
 
 func has_closed_door() -> bool:
@@ -66,9 +71,11 @@ func crossing_side(a: Vector3, b: Vector3) -> float:
 	var n := normal()
 	var da := (a - global_position).dot(n)
 	var db := (b - global_position).dot(n)
-	if da * db >= 0.0:
+	# Half-open: a path point exactly on the door line must count for one of
+	# the two segments that meet there, not neither.
+	if (da < 0.0) == (db < 0.0):
 		return 0.0
 	var at := a + (b - a) * (da / (da - db))
 	if absf((at - global_position).dot(tangent())) > width * 0.5 + 0.2:
 		return 0.0
-	return signf(db)
+	return 1.0 if da < 0.0 else -1.0

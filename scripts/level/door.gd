@@ -20,6 +20,12 @@ const DOUBLE_WIDTH := 1.7
 const WOOD := Color(0.42, 0.29, 0.2)
 const LINTEL := Color(0.83, 0.8, 0.74)
 const OPEN_ANGLE := PI * 0.5 * 0.95
+## Opened by someone, a leaf swings as far back as it has room to, ideally
+## flat against the wall, so people hooking round it don't walk through it.
+const SWING_ANGLES := [PI * 0.96, PI * 0.75, OPEN_ANGLE]
+## The hinge moves this far out of the wall's middle, so the leaf ends up in
+## front of the wall and not inside it.
+const HINGE_OUT := 0.2
 
 var doorway: Doorway
 var locked := false
@@ -97,8 +103,40 @@ func open(from: Vector3, method := Breach.Method.OPEN) -> void:
 	var duration := 0.45 if method == Breach.Method.OPEN else 0.15
 	var tween := create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	for i in _hinges.size():
-		tween.tween_property(_hinges[i], ^"rotation:y", _swing_signs[i] * toward * OPEN_ANGLE, duration)
+		var angle := _room_to_swing(i, toward)
+		tween.tween_property(_hinges[i], ^"rotation:y", _swing_signs[i] * toward * angle, duration)
+		if angle > OPEN_ANGLE:
+			tween.tween_property(_hinges[i], ^"position:z", toward * HINGE_OUT, duration)
 	opened.emit(method)
+
+
+## The widest of SWING_ANGLES at which leaf `i` hits no wall or furniture.
+func _room_to_swing(i: int, toward: float) -> float:
+	var hinge := _hinges[i]
+	# From the hinge along the closed leaf, in the door's own space.
+	var along := Vector3(-signf(hinge.position.x), 0.0, 0.0)
+	var length := (doorway.width if doorway else 1.4) / _hinges.size()
+	var space := get_world_3d().direct_space_state
+	for angle: float in SWING_ANGLES:
+		var clear := true
+		var pivot := hinge.position + Vector3(0.0, 0.0, toward * HINGE_OUT)
+		var tip := pivot + along.rotated(Vector3.UP, _swing_signs[i] * toward * angle) * length
+		for height: float in [0.3, 1.1]:
+			var lift := Vector3.UP * height
+			var ray := PhysicsRayQueryParameters3D.create(to_global(pivot + lift), to_global(tip + lift), 1)
+			clear = clear and space.intersect_ray(ray).is_empty()
+		if clear:
+			return angle
+	return OPEN_ANGLE
+
+
+## Starts the mission already open, swung toward the `side` of the doorway
+## (+1 the +Z side, -1 the -Z side): e.g. pushed open by someone running out.
+func set_open(side: float) -> void:
+	is_open = true
+	_body.collision_layer = 0
+	for i in _hinges.size():
+		_hinges[i].rotation.y = _swing_signs[i] * side * OPEN_ANGLE
 
 
 ## Blown in by a breaching charge: the leaves fly into the room and are gone.

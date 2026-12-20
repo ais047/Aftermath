@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Runs the headless checks and says which failed: ./run.sh check [name]
+# With a name, only the checks starting with it (door, entry, stack...). Uses a
+# throwaway save folder, so your own saves and settings are left alone.
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export GODOT="${GODOT:-godot4}"
+OUT="$(mktemp -d)"
+export OUT XDG_DATA_HOME="$OUT/data"
+trap 'rm -rf "$OUT"' EXIT
+
+list() {
+	local m
+	for m in quiet picked blown loud raid rush single askquiet nopick notools hard arrest menu school_quiet school_hard school_auto; do
+		echo "door_$m door_test -- $m"
+	done
+	for m in 2 3 4; do echo "entry_$m entry_test -- $m"; done
+	for m in "loud 60" "quiet 60" "rush 60" "loud 60 0 early"; do echo "flow_${m// /_} flow_test -- $m"; done
+	for m in file wall moving lead; do echo "stack_$m stack_test -- $m"; done
+	for m in contact mind save fog nerve wound wound_mission phone team; do echo "$m ${m}_test"; done
+	echo "officer officer_test -- play"
+}
+
+run_one() {
+	local name=$1 script=$2 log="$OUT/$1.log"
+	shift 2
+	timeout 280 "$GODOT" --headless --fixed-fps 60 -s "tools/$script.gd" "$@" >"$log" 2>&1
+	local code=$?
+	if [[ $code == 124 ]] || grep -qE "FAILED|WRONG|SCRIPT ERROR|TIMEOUT|STUCK" "$log" \
+			|| ! grep -qE "OK|finished|^(DOOR|FLOW|ENTRY|CONTACT|STACK|MIND|OFFICER|PHONE|LEG|Composure)" "$log"; then
+		echo "FAILED  $name"
+		grep -E "FAILED|WRONG|SCRIPT ERROR|TIMEOUT|STUCK" "$log" | head -5 | cut -c1-300 | sed 's/^/        /'
+	else
+		echo "ok      $name"
+	fi
+}
+export -f run_one
+
+list | grep "^${1:-}" | xargs -P "${JOBS:-6}" -L 1 bash -c 'run_one "$@"' _ | tee "$OUT/summary"
+failed=$(grep -c "^FAILED" "$OUT/summary")
+echo "$(grep -cE "^(ok|FAILED) " "$OUT/summary") checks, $failed failed"
+[[ $failed == 0 ]]

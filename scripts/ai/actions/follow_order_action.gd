@@ -15,6 +15,18 @@ const STUCK_REPATH_TIME := 1.5
 ## Re-plans before giving up on this waypoint.
 const MAX_REPATHS := 2
 
+## Limit detours to a single forward bound at a time.
+const BOUND_RADIUS := 4.0
+const BOUND_INTERVAL := 1.5
+const CORNER_RANGE := 1.9
+const CORNER_TIME := 0.42
+
+var _holding := false
+var _detour := false
+var _next_bound := 0.0
+var _last_corner := Vector3.INF
+var _slice_until := 0.0
+var _across := Vector3.ZERO
 var _target := Vector3.INF
 var _stuck_time := 0.0
 var _repaths := 0
@@ -30,6 +42,9 @@ func score() -> float:
 
 
 func enter() -> void:
+	_holding = false
+	_detour = false
+	label = "Move"
 	_target = unit.order_position
 	_stuck_time = 0.0
 	_repaths = 0
@@ -41,20 +56,89 @@ func tick(delta: float) -> void:
 		return
 	if unit.order_position != _target:
 		enter()
-	if unit.has_arrived() or _is_stuck(delta):
+	var door := unit.fire_team.holding(unit) if unit.fire_team else null
+	if door:
+		unit.stop()
+		_holding = true
+		label = "Hold angle"
+		unit.look_at_point(door.global_position)
+		return
+	if unit.fire_team and unit.fire_team.covering(unit) and _exposed():
+		unit.stop()
+		_holding = true
+		label = "Cover team"
+		_watch_sector()
+		return
+	if _holding or (_detour and (unit.has_arrived() or unit.time >= _next_bound)):
+		_holding = false
+		_detour = false
+		unit.go_to(_target)
+	_stay_protected()
+	if not _detour and (unit.has_arrived() or _is_stuck(delta)):
 		unit.complete_order()
 		return
-	unit.watch_threats()
+	if not _slice_corner():
+		_watch_sector()
+
+
+func _exposed() -> bool:
+	if unit.is_under_fire() or unit.perception.has_threat:
+		return true
+	return unit.order_position.distance_to(unit.global_position) > BOUND_RADIUS and unit.room_at() == null
+
+
+func _watch_sector() -> void:
+	if unit.perception.angle_point != Vector3.INF or unit.perception.latest_unseen_contact():
+		unit.watch_threats()
+	elif unit.following and unit.is_trained() and not unit.order_facings.is_empty():
+		unit.look_at_point(unit.global_position + unit.order_facings[0])
+	else:
+		unit.clear_look()
+
+
+func _stay_protected() -> void:
+	label = "Bound" if _detour else "Move"
+	if unit.posture == Posture.Kind.ACTIVE_THREAT or not unit.is_trained():
+		return
+	if unit.time < _next_bound or not unit.is_under_fire() or unit.nerve.source == Vector3.INF:
+		return
+	_next_bound = unit.time + BOUND_INTERVAL
+	var threats: Array[Vector3] = [unit.nerve.source]
+	var spot := Cover.find(unit, threats, BOUND_RADIUS, _target)
+	if not spot.is_empty():
+		_detour = true
+		unit.go_to(spot.point)
+
+
+## Slow at a sharp nav path turn and sweep the new sector before rounding it.
+func _slice_corner() -> bool:
+	if unit.posture == Posture.Kind.ACTIVE_THREAT or not unit.is_trained():
+		return false
+	if unit.time < _slice_until:
+		label = "Check corner"
+		unit.look_at_point(_last_corner + _across)
+		unit.tempo_override = 0.35
+		return true
+	unit.tempo_override = 0.0
+	var path := unit.nav_agent.get_current_navigation_path()
+	var i := unit.nav_agent.get_current_navigation_path_index()
+	if i < 0 or i + 1 >= path.size() or unit.global_position.distance_to(path[i]) > CORNER_RANGE:
+		return false
+	var next := (path[i+1] - path[i]).normalized()
+	if path[i].distance_to(_last_corner) > 1.0 and next.dot((path[i]-unit.global_position).normalized()) < 0.7:
+		_last_corner = path[i]
+		_across = next * CORNER_RANGE
+		_slice_until = unit.time + CORNER_TIME * (0.5 if unit.posture == Posture.Kind.DYNAMIC else 1.0)
+	return false
 
 
 func exit() -> void:
-	unit.stop()
-	unit.clear_look()
+	let_go()
 
 
 func _is_stuck(delta: float) -> bool:
-	# Standing at a door while it's opened isn't being stuck.
-	if not unit.door_job.is_empty():
+	# Standing at a door while it's opened, or while reloading, isn't being stuck.
+	if not unit.door_job.is_empty() or unit.is_waiting_on_weapon():
 		_stuck_time = 0.0
 		return false
 	if unit.get_real_velocity().length() < STUCK_SPEED:

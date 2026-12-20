@@ -12,17 +12,35 @@ extends Node
 ## has claimed is skipped while there are others to cover.
 
 signal point_cleared(remaining: int)
+## An enemy got into a room that had been cleared: it has to be done again.
+signal room_reopened(room: Room, enemy: Unit)
 
 const SIGHT_MASK := 1
 ## Points sit about where a crouched suspect's head would be, so space
 ## behind furniture stays unchecked until someone gets an angle on it.
 const POINT_HEIGHT := 0.75
+## Navmesh this far above a zone's floor is a furniture top, not floor.
+const FLOOR_TOLERANCE := 0.25
 ## Another operator's claimed point covers this radius.
 const CLAIM_RADIUS := 2.5
 ## Threats further than this are ignored for aiming.
 const THREAT_RANGE := 14.0
 
+## A room at least this checked is called clear.
+const ROOM_CLEAR := 0.9
+## An enemy out of everyone's sight this long (s) is somewhere in the room he
+## was last seen or heard in.
+const LOST_AFTER := 1.5
+## The same room isn't reopened again within this long (s).
+const REOPEN_INTERVAL := 15.0
+const LOST_CHECK := 0.25
+## A cleared room nobody has been in for this long (s) may have company again.
+const STALE_AFTER := 12.0
+
 @export var spacing := 1.0
+
+## Who covers which door, corner or lost enemy.
+var angles := AngleWatch.new(self)
 
 var _points := PackedVector3Array()
 var _cleared := PackedByteArray()
@@ -33,6 +51,12 @@ var _point_room := PackedInt32Array()
 var _rooms: Array[Room] = []
 var _room_total := PackedInt32Array()
 var _room_remaining := PackedInt32Array()
+## When one of ours was last in each room, and when it was last reopened.
+var _room_visited := PackedFloat32Array()
+var _room_reopened := PackedFloat32Array()
+var _time := 0.0
+var _lost_timer := 0.0
+var _lost_handled := {}  # enemy Unit -> last_seen already dealt with
 
 
 func _ready() -> void:
@@ -42,6 +66,9 @@ func _ready() -> void:
 ## Samples points. Call once the navigation map has synced.
 func build(map: RID) -> void:
 	_points.clear()
+	var space := get_viewport().find_world_3d().direct_space_state
+	var inside := PhysicsPointQueryParameters3D.new()
+	inside.collision_mask = SIGHT_MASK
 	for node in get_tree().get_nodes_in_group(&"clearance_zone"):
 		var box: AABB = (node as ClearanceZone).get_aabb()
 		var x := box.position.x + spacing * 0.5
@@ -50,8 +77,15 @@ func build(map: RID) -> void:
 			while z < box.end.z:
 				var sample := Vector3(x, box.position.y + 0.5, z)
 				var on_mesh := NavigationServer3D.map_get_closest_point(map, sample)
-				if Vector2(on_mesh.x - x, on_mesh.z - z).length() < spacing * 0.5:
-					_points.append(Vector3(x, on_mesh.y + POINT_HEIGHT, z))
+				var point := Vector3(x, on_mesh.y + POINT_HEIGHT, z)
+				inside.position = point
+				# Next to the navmesh, and not inside furniture (nobody can
+				# ever see a point inside a shelf, so it could never clear).
+				# (On the floor: the navmesh also covers table and counter tops.)
+				if Vector2(on_mesh.x - x, on_mesh.z - z).length() < spacing * 0.5 \
+						and on_mesh.y - box.position.y < FLOOR_TOLERANCE \
+						and space.intersect_point(inside, 1).is_empty():
+					_points.append(point)
 				z += spacing
 			x += spacing
 	_cleared.resize(_points.size())
@@ -69,6 +103,62 @@ func build(map: RID) -> void:
 		if room:
 			_room_total[_point_room[i]] += 1
 	_room_remaining = _room_total.duplicate()
+	_room_visited.resize(_rooms.size())
+	_room_visited.fill(0.0)
+	_room_reopened.resize(_rooms.size())
+	_room_reopened.fill(-INF)
+
+
+func _physics_process(delta: float) -> void:
+	_time += delta
+	_lost_timer -= delta
+	if _lost_timer <= 0.0:
+		_lost_timer = LOST_CHECK
+		_check_lost()
+
+
+## Reopens the cleared room an enemy was last known to be in, once nobody has
+## eyes on him. Goes only by what the squad has seen or heard.
+func _check_lost() -> void:
+	var latest := {}  # enemy -> Perception.Contact
+	var in_sight := {}
+	var now := 0.0
+	for unit: Unit in get_tree().get_nodes_in_group(&"units"):
+		if unit.team != Unit.Team.OPERATORS or unit.is_dead:
+			continue
+		now = maxf(now, unit.time)
+		for contact: Perception.Contact in unit.perception.contacts.values():
+			if not is_instance_valid(contact.unit) or not contact.unit.is_threat():
+				continue
+			if contact.visible:
+				in_sight[contact.unit] = true
+			if not latest.has(contact.unit) or contact.last_seen > latest[contact.unit].last_seen:
+				latest[contact.unit] = contact
+	for enemy: Unit in latest:
+		var contact: Perception.Contact = latest[enemy]
+		if in_sight.has(enemy) or now - contact.last_seen < LOST_AFTER or contact.last_seen <= _lost_handled.get(enemy, -INF):
+			continue
+		_lost_handled[enemy] = contact.last_seen
+		var room := Room.find_at(_rooms, contact.last_position)
+		if room and is_clear(room) and _time - _room_reopened[_rooms.find(room)] > REOPEN_INTERVAL:
+			_reopen(room, enemy)
+
+
+func _reopen(room: Room, enemy: Unit) -> void:
+	var index := _rooms.find(room)
+	_room_reopened[index] = _time
+	for i in _points.size():
+		if _point_room[i] == index and _cleared[i]:
+			_cleared[i] = 0
+			_remaining += 1
+			_room_remaining[index] += 1
+	room_reopened.emit(room, enemy)
+
+
+## Cleared, but left alone long enough that someone could have slipped back in.
+func is_stale(room: Room) -> bool:
+	var index := _rooms.find(room)
+	return index >= 0 and is_clear(room) and _time - _room_visited[index] > STALE_AFTER
 
 
 func remaining() -> int:
@@ -87,6 +177,29 @@ func room_progress(room: Room) -> float:
 	return 1.0 - float(_room_remaining[index]) / _room_total[index]
 
 
+## Checked well enough to call it clear.
+func is_clear(room: Room) -> bool:
+	return room_progress(room) >= ROOM_CLEAR
+
+
+## Fraction of the part of a room within `radius` of `center` that's been
+## checked, 0–1 (a hallway cleared near where the player clicked). Counts
+## as clear if there are no points there.
+func area_progress(room: Room, center: Vector3, radius: float) -> float:
+	var room_index := _rooms.find(room)
+	var total := 0
+	var seen := 0
+	var radius_sq := radius * radius
+	for i in _points.size():
+		if _point_room[i] != room_index:
+			continue
+		if Vector2(_points[i].x - center.x, _points[i].z - center.z).length_squared() > radius_sq:
+			continue
+		total += 1
+		seen += _cleared[i]
+	return float(seen) / total if total > 0 else 1.0
+
+
 ## Fraction of the building checked, 0–1.
 func progress() -> float:
 	return 1.0 - float(_remaining) / _points.size() if not _points.is_empty() else 1.0
@@ -95,6 +208,9 @@ func progress() -> float:
 ## Clears what the unit can see and returns its nearest threat point, or
 ## Vector3.INF if there is none in range.
 func scan(unit: Unit) -> Vector3:
+	var here := _rooms.find(Room.find_at(_rooms, unit.global_position))
+	if here >= 0:
+		_room_visited[here] = _time
 	if _remaining == 0:
 		_claims.erase(unit)
 		return Vector3.INF
@@ -147,17 +263,22 @@ func scan(unit: Unit) -> Vector3:
 
 ## The unchecked point in a room nearest to `from` (flat distance), skipping
 ## points within `spacing_from` of any in `avoid` (where squadmates are
-## already headed) and indices in `skip`. Returns the index, or -1.
-func nearest_unchecked(room: Room, from: Vector3, avoid: Array[Vector3], skip: Array[int], spacing_from := 2.0) -> int:
+## already headed) and indices in `skip`. With `area_radius` > 0, only points
+## within that distance of `area_center`. Returns the index, or -1.
+func nearest_unchecked(room: Room, from: Vector3, avoid: Array[Vector3], skip: Array[int], spacing_from := 2.0,
+		area_center := Vector3.ZERO, area_radius := 0.0) -> int:
 	var room_index := _rooms.find(room)
 	if room_index < 0:
 		return -1
 	var best := -1
 	var best_distance := INF
+	var area_sq := area_radius * area_radius
 	for i in _points.size():
 		if _cleared[i] or _point_room[i] != room_index or i in skip:
 			continue
 		var point := _points[i]
+		if area_radius > 0.0 and Vector2(point.x - area_center.x, point.z - area_center.z).length_squared() > area_sq:
+			continue
 		var taken := false
 		for other in avoid:
 			if Vector2(other.x - point.x, other.z - point.z).length() < spacing_from:
@@ -172,6 +293,39 @@ func nearest_unchecked(room: Room, from: Vector3, avoid: Array[Vector3], skip: A
 	return best
 
 
+## Dead space: unseen floor of `room` the unit has no line to, nearest first, in
+## patches of about CLAIM_RADIUS: { index, point, size }. Only what's within
+## `reach` (m), not in `skip`, and with `area_radius` > 0 that close to
+## `area_center`.
+func dead_space(unit: Unit, room: Room, reach := INF, skip: Array[int] = [], area_center := Vector3.ZERO, area_radius := 0.0) -> Array[Dictionary]:
+	var patches: Array[Dictionary] = []
+	var room_index := _rooms.find(room)
+	if room_index < 0 or _room_remaining[room_index] == 0:
+		return patches
+	var here := unit.global_position
+	var eye := unit.eye_position()
+	var near: Array[int] = []
+	for i in _points.size():
+		if _cleared[i] or _point_room[i] != room_index or i in skip or _points[i].distance_to(here) > reach:
+			continue
+		if area_radius > 0.0 and Vector2(_points[i].x - area_center.x, _points[i].z - area_center.z).length() > area_radius:
+			continue
+		if not unit.perception.has_line_of_sight(eye, _points[i]):
+			near.append(i)
+	near.sort_custom(func(a: int, b: int) -> bool:
+		return _points[a].distance_squared_to(here) < _points[b].distance_squared_to(here))
+	for i in near:
+		var known := false
+		for patch in patches:
+			if (patch.point as Vector3).distance_to(_points[i]) < CLAIM_RADIUS:
+				patch.size += 1
+				known = true
+				break
+		if not known:
+			patches.append({index = i, point = _points[i], size = 1})
+	return patches
+
+
 func point_at(index: int) -> Vector3:
 	return _points[index]
 
@@ -181,6 +335,7 @@ func is_cleared(index: int) -> bool:
 
 
 func release(unit: Unit) -> void:
+	angles.release(unit)
 	_claims.erase(unit)
 
 

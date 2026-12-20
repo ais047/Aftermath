@@ -1,0 +1,18 @@
+// Baked models: texture alpha 0.2 marks the part the game recolours (skin on
+// people, paint on cars); 0 would lose its colour in Godot's importer. Everything else keeps its baked colour.
+shader_type spatial;
+render_mode cull_disabled;
+
+uniform sampler2D albedo : source_color, filter_linear_mipmap;
+// The colour wanted and the one baked in. Their ratio is taken here because
+// Compatibility and Forward+ hand shaders colours in different spaces.
+uniform float detail_bias = 0.0;
+uniform vec3 color : source_color = vec3(1.0);
+uniform vec3 base : source_color = vec3(1.0);
+uniform float roughness = 0.85;
+
+void fragment() {
+	vec4 texel = texture(albedo, UV, detail_bias);
+	ALBEDO = mix(min(texel.rgb * color / base, vec3(1.0)), texel.rgb, clamp((texel.a - 0.2) / 0.8, 0.0, 1.0));
+	ROUGHNESS = roughness;
+}

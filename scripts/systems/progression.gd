@@ -11,7 +11,7 @@ const TIERS := [
 		location = "Ashford, a small town",
 		reputation = 0,
 		roster_cap = 6,
-		unlocks = [&"pistol", &"smg", &"shotgun", &"soft_armor", &"flashbang"],
+		unlocks = [&"pistol", &"smg", &"shotgun", &"soft_armor", &"flashbang", &"lockpick", &"haligan"],
 	},
 	{
 		name = "County-Licensed Contractor",
@@ -53,8 +53,9 @@ static func tier_info(tier: int) -> Dictionary:
 	return TIERS[clampi(tier, 0, TIERS.size() - 1)]
 
 
+## The highest tier in the game for now (Chapters.LAST).
 static func max_tier() -> int:
-	return TIERS.size() - 1
+	return Chapters.LIST[Chapters.LAST].top_tier
 
 
 static func tier_for_reputation(reputation: int) -> int:
@@ -62,7 +63,7 @@ static func tier_for_reputation(reputation: int) -> int:
 	for i in TIERS.size():
 		if reputation >= TIERS[i].reputation:
 			tier = i
-	return tier
+	return mini(tier, max_tier())
 
 
 ## Reputation needed for the next tier, or -1 at the top.

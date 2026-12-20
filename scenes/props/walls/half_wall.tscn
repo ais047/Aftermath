@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/block.tres" id="block"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("block")
+size = Vector3(3, 1.1, 0.24)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(3, 1.1, 0.24)
+
+[node name="half_wall" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(3, 0.24)
+placement = 0
+clearance = 1.2
+cover = 1
+room_kinds = PackedStringArray("building")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.55, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.55, 0)
+shape = SubResource("c0")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(2.26, 0, 0)

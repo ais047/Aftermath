@@ -55,6 +55,20 @@ func make_team(units: Array[Unit]) -> FireTeam:
 	return team
 
 
+## These operators join someone's team, in file right behind them. Returns the
+## team.
+func stack_on(units: Array[Unit], target: Unit) -> FireTeam:
+	var team := target.fire_team if target.fire_team else make_team([target] as Array[Unit])
+	var place := 0
+	for member in members:
+		if member in units and member != target and not member.is_dead:
+			team.fall_in(member, target, place)
+			place += 1
+	teams = teams.filter(func(t: FireTeam) -> bool: return not t.members.is_empty())
+	team.form_up()
+	return team
+
+
 ## Takes these operators out of their teams; empty teams are dropped.
 func ungroup(units: Array[Unit]) -> void:
 	for unit in units:

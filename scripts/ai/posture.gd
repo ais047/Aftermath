@@ -3,13 +3,26 @@ class_name Posture
 ## player still decides where units go; posture decides how.
 ##
 ## - DELIBERATE: methodical. Slow down near unchecked space, stack on doors,
-##   wait for the team, take a beat before entry. Warrants, fugitives.
+##   wait for the team, take a beat before entry. Quiet until something goes
+##   loud (CqbCoordinator.is_quiet). Warrants, fugitives.
 ## - DYNAMIC: fast and aggressive. Brief stack, quick entry. Raids, rescues.
 ## - ACTIVE_THREAT: lives are being lost right now. No stacking, no
 ##   room-by-room clearing: sprint to the threat, accept the risk, and move
-##   to the sound of gunfire when not ordered elsewhere.
+##   to the sound of gunfire when not ordered elsewhere. A rush order
+##   (Approach.RUSH) puts one unit in this tempo until it gets there.
 
 enum Kind { DELIBERATE, DYNAMIC, ACTIVE_THREAT }
+
+## How the player wants a door or an order done. AUTO leaves it to the
+## mission's tempo and the situation. The others set the tempo for that order:
+## QUIET moves like Deliberate, BREACH like Dynamic, RUSH like Active threat.
+enum Approach { AUTO, QUIET, BREACH, RUSH }
+
+const APPROACH_KIND := {
+	Approach.QUIET: Kind.DELIBERATE,
+	Approach.BREACH: Kind.DYNAMIC,
+	Approach.RUSH: Kind.ACTIVE_THREAT,
+}
 
 const SETTINGS := {
 	Kind.DELIBERATE: {
@@ -48,6 +61,7 @@ const SETTINGS := {
 	Kind.ACTIVE_THREAT: {
 		name = "Active threat",
 		summary = "Lives at stake: no stacking, sprint to the threat, follow the gunfire.",
+		## Unit.rush_pace() sets the real pace; this is for a room sweep.
 		cautious_speed = 1.15,
 		open_speed = 1.15,
 		stack = false,

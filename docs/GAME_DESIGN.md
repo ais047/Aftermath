@@ -23,30 +23,108 @@ A fictional world close to our own. The player runs a **private, freelance polic
 
 **You: John Shooter.** Plain, orthodox, says what he means. A former special forces operator who went on to work for the **NIA** (National Intelligence Agency, this world's CIA and NSA in one). Six months ago you got out of all of it to live a slow life with your family in the small town of Ashford.
 
-**Ray Dalton**, your advisor. Your former team sergeant, first-name basis, Southern and laid back ("Well, I'll be damned"). Since leaving the military he's been running a training program in marksmanship and tactics; he once offered the county training at a discount and got turned down. He sees you on the news, you vent about the cop who shot you, and the two of you decide to start the company together. Ray is on the roster from day one: an older, steady operator (level 4) you can deploy. He's never killed: a lethal hit puts him out for 3 missions instead.
+**Ray Dalton**, your advisor. Your former team sergeant, first-name basis, Southern and laid back ("Well, I'll be damned"). Since leaving the military he's been running a training program in marksmanship and tactics; he once offered the county training at a discount and got turned down. He sees you on the news, you vent about the cop who shot you, and the two of you decide to start the company together. Ray doesn't operate (his knees are done); he runs the people, training and gear side and isn't on the roster.
+
+**Lena Park** *(planned, not in the game yet; name is a placeholder)*. Korean-American. Took Ray's place as team sergeant on your old NIA team when he eased out, and ran it after you left. The best close-quarters shooter you ever led, and she knows it: confident, dry, unflappable. Striking, and the camera loves her, so once the company gets press she becomes its public face. A named recruit: she comes looking for work once the company has a name worth joining (a reputation tier, TBD), at a premium salary, with high fixed stats. Her character model can use the female figure in `UnitModel`.
 
 **Voices.** Story text is written in the characters' voices: John short and by the book, Ray drawling and loose, Kemp panicky, the sheriff media-speak. The bottom dialogue bar is for storytelling; anyone yelling commands on scene (John at the entrance, Kemp, the deputies) shouts in a bubble over their own model (`StoryText.SHOUT`).
 
-**How it starts (the prologue / tutorial).** Your wife asks you to pick your daughter, Ashley, up from school. You're already in the Ashford Elementary parking lot when the shots start. You have only your concealed-carry pistol: no armor, no rifle. Two shooters with handguns are in the building. You only find the second after the first is down: fresh gunfire from the classroom wing, where locked doors with paper over the windows say the kids are sheltering (never shown). County units are fifteen minutes out, the town's sheriff (Madison Pryce, a 34-year-old political newcomer who won on slogans and social media) has never done a day of law enforcement (no patrol, no arrests, never cleared a room), and the school resource officer (Officer Kemp) runs out of the building when the shooting starts, drops behind his cruiser (on screen, trembling) and won't go back in. You hear him call it in on your police scanner. When you reach the front entrance, you tell him to stack up on you and go in together; he refuses (County's coming, "we hold the perimeter", he has a family) and you go in alone. You get hurt but you can't lose this one: it's story-safe. Systems are taught the first time they come up (gunfire, contact, being hit, the first room, the first kill), each with time frozen. Afterwards the last gunman surrenders, hands on his head, and you hold him at gunpoint. County deputies come in with rifles up, yelling, and you yell back who you are. It's secured, but everyone is still wound tight, and Kemp walks in behind them, sees a man with a gun and fires: the round goes through your shoulder. You'll be able to work, but never operate again, which is why you command from then on. An after-action card compares your time inside with County's fifteen minutes. The story plays while you're still in your car; when it ends, you open the door and step out. **This is the only mission where your own character is on the ground**, and the only time a unit has every stat at 100. Afterwards your face is on every channel, Ray calls, and the company is founded: you name it, and from then on you command from the base. A new campaign offers to **skip the prologue**; a short recap of the school then plays before the founding.
+**How it starts (the prologue / tutorial).** Your wife asks you to pick your daughter, Ashley, up from school. You're already in the Ashford Elementary parking lot when the shots start. You have only your concealed-carry pistol: no armor, no rifle. Two shooters with handguns are in the building, and Officer Kemp says so on the radio and to your face. You only find the second after the first is down: fresh gunfire from the classroom wing, where locked doors with paper over the windows say the kids are sheltering (never shown). County units are fifteen minutes out, the town's sheriff (Madison Pryce, a 34-year-old political newcomer who won on slogans and social media) has never done a day of law enforcement (no patrol, no arrests, never cleared a room), and the school resource officer (Officer Kemp) runs out of the building when the shooting starts, drops behind his cruiser (on screen, trembling) and won't go back in. You hear him call it in on your police scanner. The first thing you do is run to him and ask him to clear it with you, whatever order you gave; he refuses (County's coming, he has a family) and you go in alone. It happens live, in about ten seconds, and shots going off inside end the argument. They keep going off while you wait at his cruiser: you don't go in until the player says so. Nothing in the prologue runs ahead of the player. You get hurt but you can't lose this one: it's story-safe. Systems are taught the first time they come up (gunfire, contact, being hit, doors, the first room, the first kill), each with time frozen. Afterwards the last gunman surrenders, hands on his head, and you hold him at gunpoint. County deputies come in with rifles up, yelling, and you yell back who you are. It's secured, but everyone is still wound tight, and Kemp walks in behind them, sees a man with a gun and fires: the round goes through your shoulder. You'll be able to work, but never operate again, which is why you command from then on. An after-action card compares your time inside with County's fifteen minutes. The story plays while you're still in your car; when it ends, you open the door and step out. **This is the only mission where your own character is on the ground**, and the only time a unit has every stat at 100. Afterwards your face is on every channel, Ray calls, and the company is founded: you name it, and from then on you command from the base. A new campaign offers to **skip the prologue**; a short recap of the school then plays before the founding.
 
 **Who does what.** You were the officer in charge of an NIA team; Ray was your team sergeant, and the old split holds. You bring the **contracts** through your agency contacts, and you explain budgets, payroll over the term, reputation and renewal. Ray brings the **people, training and equipment**, and he explains the roster, salaries, training, the armory and the command model.
+
+**The school.** Laid out like a real elementary school: the front entrance (left standing open: Kemp ran out through it) onto the main hall, with the front office (reception counter, a locked principal's office), the library (reading tables and chairs, shelf rows), restrooms (stalls) and a locked teachers' lounge on one side, the cafeteria (bench tables, a kitchen behind it) and the gym (bleachers) on the other, and fire doors to the classroom wing. Interior doors are closed; locked ones get kicked in. Furniture blocks sight, so rooms have to be walked to be cleared.
 
 **Handling the subject.** The school is treated with restraint: no students appear (the classrooms are locked down), the shooters are in the halls, library, cafeteria and gym, and the story beats focus on the response and the relief. Content like this has drawn storefront and age-rating scrutiny for other games, so keep it in mind for release.
 
 Enemies are called **Gunman** in the school, **Suspect** on contracts and **Hostiles** in generic UI. Story text lives in `scripts/story/story_text.gd`.
 
+## Story mode
+
+The campaign has a story spine: a run of chapters, each built around a contract that teaches one kind of work, before the open-ended contract loop takes over. This section is the scaffold; chapters get filled in as they're designed. Each chapter opens with a short scene at the base (`StoryText.CHAPTER_2` and so on; the text is basic for now). Chapter 2 opens after the first completed contract, and chapters 3, 4 and 5 on reaching the state, federal and Tier 1 standings. **For now the game stops at Chapter 2** (user decision; `Chapters.LAST`): only the Chapter 1 and 2 contracts are offered, the company tops out as a County-Licensed Contractor, and the contract loop carries on there. Chapters 3–5 exist as contracts and scenes but stay out until then. Status per chapter: **built**, **designed** (written here in detail, not in the game), **outlined** (story beat and kind of work only), or **idea**.
+
+### Chapter 0: The school (prologue) · built
+The school shooting tutorial (see How it starts, above). John alone, a pistol, two gunmen. It teaches selecting, moving, pausing, rooms, doors and gunfights, and ends with Kemp's shot and the founding of the company.
+
+### Chapter 1: Bounty hunting · built (basic)
+**The contract.** The company's first job: fugitive recovery. Bail jumpers and people with outstanding warrants that the town can't or won't chase. It's the only work a brand-new outfit gets trusted with. The contract is Fugitive Recovery, for Harlow County Bail Bonds (placeholder client).
+
+**What a mission is.** Usually **one subject** in a building (a house, a trailer, a motel room block, a small business). Someone with a warrant, not a killer. The work is **finding him and bringing him in**, not winning a firefight:
+- **Search.** He hides: closets, behind furniture, a back bedroom, the bathroom (the existing hidden-suspect and room-sweep systems). Clearing thoroughly matters more than clearing fast. Deliberate tempo.
+- **Tense, not deadly.** He rarely shoots. Expect standoffs instead: he's found and doesn't comply right away, yells, reaches for something, holds a knife or an unloaded gun, barricades a door. Operators hold at gunpoint and give commands. Firing on someone who wasn't a threat costs reputation.
+- **The takedown.** Found and cornered, he either **complies** (hands up, on his knees; an operator moves in and cuffs him) or **runs** (out a back door or a window, through the yard). A runner has to be chased down and tackled. If he gets away, the mission fails.
+- **Win:** the subject in custody, alive. Killing him is a failure unless he really did open fire.
+
+**How stats show.** Tactics: how thoroughly they search (which corners get checked). Composure: holding fire in a standoff instead of escalating, and the command presence that gets compliance. Mobility: catching a runner. Reflexes: reacting when he goes for something. Aim matters least here, which is the point: a different kind of operator shines.
+
+**In the game now (basic version):**
+- One subject, at a hide spot. The first operator to see him yells a challenge, and a beat later he decides: **surrender** (30–75% by the squad's best Composure in sight, more if he's just been flashed), **fight** (10%) or **run**.
+- Operators never fire on him unless he fights. A fighter may give up when hit.
+- The two nearest operators chase a runner. Mobility gets them into reach and Cardio keeps them there. **Grappling** and Strength decide the tackle; Grappling sets how fast the cuffs go on.
+- A runner bursts for the nearest way out your people aren't holding, then keeps going, slowing as he runs out of breath. He's gone, and the mission fails, if he gets 10 m clear outside, if nobody sees or hears him for 6 seconds, or if one pursuer still hasn't got him after 45 seconds (with a team on him, he gives up, out of breath).
+- **Bring a team.** With a teammate close by, tackles stick and he should always be caught. Alone he can wriggle free and bolt again, so a solo arrest depends on skill. Someone with good Strength, Cardio and Grappling should get most runners alone, around 70% (user decision). Measured: about 50% for a rookie, 65% average, 80% at 70 in all three, and over 95% for an elite.
+- A suspect left alone with his hands up may bolt.
+- In custody wins. Killing one who chose to fight also counts as a win.
+
+**Maps:** Bail jumper is a family house, Missed court date a trailer, Skip trace a four-unit motel block (`scenes/mission/maps/`, generated by `tools/maps/build.py`).
+
+**Still to build:** standoffs (reaching for something, knives, barricades) with Composure deciding who holds fire, windows to climb out of, and a debrief.
+
+### Chapter 2: Raids with the locals · built (basic)
+**Story.** Sheriff Madison Pryce is removed: the school response was the start, but it's a corruption scandal that ends her (what exactly is TBD). Her replacement is a working cop who wants the department fixed and knows it can't do dynamic entries on its own, so they bring the company in. Kemp's fate could land here too.
+**The work.** Basic raids alongside the local police: drug houses, gang hangouts, warrant hits on people who will fight. The first real gunfights since the school. Dynamic tempo, multiple hostiles, flashbangs and breaching start to matter.
+**Contracts.** County Narcotics Task Force, Regional Gang Suppression.
+**Maps:** a drug house, a farmhouse and barn, a gang bar and a chop shop. Narcotics: Drug house raid (drug house), Stash house entry (chop shop), Dealer arrest (gang bar), Lab takedown (farmhouse). Gangs: Safehouse raid (farmhouse), Armory seizure (chop shop), Leadership arrest (drug house), Clubhouse entry (gang bar).
+**Needs.** Possibly friendly police units on the map (a cordon, or a local team that follows your lead), and raid-sized maps: houses with several hostiles, a yard, outbuildings.
+
+### Chapter 3: State recognition · outlined
+**Story.** The county work gets noticed. The state brings the company on with its first large contract, and the company moves to the state capital.
+**The work.** Bigger and harder targets: organized crime raids, state fugitives who shoot back, first hostage situations. Larger teams and buildings, two-team entries.
+**Contracts.** Hostage Response Standby, State Fugitive Apprehension, Organized Crime Raids.
+**Needs.** Hostages and civilians on the map (don't shoot them), multi-team timed entries, larger procedural buildings.
+
+### Chapter 4: Federal money · outlined
+**Story.** Federal contracts: real budgets, real gear, and real politics. The company moves to the federal capital. John's old NIA contacts start to matter again.
+**The work.** Counter-terrorism: armored, trained hostiles, compounds and multi-building targets, high stakes. The best kit unlocks.
+**Contracts.** Domestic Counter-Terrorism.
+**Needs.** Compound and multi-building maps, tougher hostile AI (hostiles who use cover and coordinate), heavier gear.
+
+### Chapter 5: Black ops · outlined
+**Story.** The Langley front (Langley Fruit & Novelty Importers, LLC) comes calling. Deniable work: no badges, no press, no backup. The end of the story spine; the open-ended contract loop carries on from here at Tier 1.
+**The work.** Classified direct action: night raids, high-value targets, elite hostiles.
+**Contracts.** Classified Direct Action. "Tier 1" here means special-operations Tier 1, the level of units like DEVGRU or Delta Force: the company now works at that level, for the CIA's front.
+**Needs.** Night or low-light missions, capture-or-kill objectives, the toughest hostiles.
+
 ## Commanding a mission
 
 - **The player decides where; the AI decides how.** Select operators and right-click to send them somewhere; Shift+right-click queues waypoints, so you can plan a route like in Door Kickers. Planned paths are drawn on the floor. Orders can be given while paused.
-- Each operator's AI handles the rest, based on Door Kickers and real CQB practice: aim at unchecked space (doorways, corners, the far side of a room), slice the pie on approach, split sectors with squadmates, keep moving while shooting rather than freezing in a doorway, react, reload and investigate.
-- **Rooms are orders.** Right-click inside a room to clear it: the team goes to its door, stacks, breaches, enters and holds the room once it's clear. The room under the cursor is outlined with its name and how much of it has been seen. Right-click a hallway or outside (or Ctrl+right-click anywhere) to just move there.
+- Each operator's AI handles the rest, based on Door Kickers and real CQB practice: aim at unchecked space (doorways, corners, the far side of a room), slice the pie on approach, split sectors with squadmates, keep moving through a doorway while shooting rather than freezing in it, stop for aimed shots elsewhere, never shoot past a squadmate (step aside for a clear line, dip the muzzle rather than sweep them), react and investigate.
+- **Weapon handling.** Out of rounds at close range, an operator draws the pistol instead of reloading (faster; the rifle goes on the sling). In a lull they sling the pistol and top off the rifle, and the stack tops off before a door is opened: nobody goes through a door mid-reload. Caught with the weapon down and a threat in sight, they back into the nearest cover to reload, kneeling behind low cover. Out of contact they hold position until the weapon is up. Suspects reload in cover too, and duck after being hit before coming back out.
+- **Stack up on someone.** Point at a teammate who isn't selected and they light up; right-click and your selection files in right behind them and moves as their team from then on (U takes them out again). Anyone else who lights up, like Officer Kemp, is walked up to.
+- **Doors are orders.** Right-click a door to go in through that one. The team walks round the building if it has to, rather than through rooms nobody has cleared. How depends on the Quiet / Loud switch, and the label on the door says what they'll do:
+  - **Go in quietly** (Quiet): they try the handle. Unlocked, they just open it. Locked, whoever carries a lockpick picks it. No flashbang. If nobody brought one, they call it out and go in loud.
+  - **Stack and breach** (Loud): they try the handle. Unlocked, they kick it in. Locked, it takes a breaching tool. Then a flashbang, and in. A quiet entry turns into this if it's found out halfway.
+  - **Rush in:** Loud, with lives at stake and the way open. No stacking. On a closed door one click lines up on it, so there's time to change your mind; two clicks rush.
+- **One Quiet / Loud switch** at the bottom of the screen (click it or press X) covers every door and room until you change it. It starts on Quiet for Deliberate jobs and Loud otherwise. Switching also changes what the selected operators are already doing.
+  - **Quiet** stays quiet even with shooting elsewhere, until someone sees or shoots at the team.
+  - **Loud** smashes the door in, then a flashbang. Everyone nearby hears it.
+- **Right-click twice to run there.** At any tempo, the selected operators run straight to the exact spot: no stacking, no clearing the room. On a door they rush in through it, shouldering it open. Quick, and riskier.
+- **Nobody trusts a door.** Operators keep a gun on wherever trouble could come from: doors into rooms nobody has checked (open or shut), blind corners, unseen floor, and the spot where an enemy ducked away. They do it on the move too, and split the angles between them; a file passing a door to an unchecked room leaves someone holding it until everyone's past. Tactics sets how far ahead they notice and how well they split it up. Shot at by someone they can't see, they turn to the shooter first.
+- **Not everyone on one man.** When an enemy shows himself, untrained squads all swing round to him. From Tactics 50 up, two or three take him, or go after him, and the rest keep covering the other angles. Anyone he's aiming or shooting at fights back regardless.
+- **Worst first.** A room is cleared from the most dangerous dead angle to the least: the one where somebody could step out with a shot soonest. Low Tactics just goes for the nearest. While one goes to check, another holds the angle for him if the team can spare him.
+- **Who does what.** The first two in the stack work the door and the clearing. Everyone behind covers: other doors, dead angles and the rear. With only two there's nobody to spare, so they just stack, breach and clear.
+- **Violence of action.** Going in loud, the front two look down the fatal funnel, then split to the two near corners, one mirroring the other, fast and close together. Enemies behind a door that's smashed in are startled for a moment. Fired on at the door, the point man decides: the steady push on while they have the momentum; the shaken, or a team being cut up, back off and try again.
+- **Shaking it off.** A flash, a hit or a shock leaves a small tag over someone (FLASHED, HIT, STARTLED) that fades as he recovers. Until then he aims worse, reacts later and moves slower. Composure and experience shorten it.
+- **Rooms are orders.** Right-click inside a room to clear it: the team goes to its door, stacks, breaches, enters, then sweeps the room, moving to every spot nobody has seen yet (behind shelves, tables, counters) until it's seen as thoroughly as their Tactics demand, and holds there facing the likeliest danger (a doorway to somewhere unchecked). This works at every tempo; at Active threat there's no stack, they just go in and sweep. The room under the cursor is outlined; the fog shows what has been cleared. Right-click a hallway to clear the stretch around the click (a ring shows how far): they go there, clear enough of it (60–90% by Tactics), and hold their guns on the most likely danger, usually the nearest door to an unchecked room. Right-click outside, or Ctrl+right-click anywhere, to just move there.
 - **Fire teams.** Operators are grouped into teams (Alpha, Bravo...). The squad starts as one team. A team moves in file behind its point man, followers covering alternate sides and the last man the rear, and stacks and enters rooms together. Select some operators and press G to make them a team, U to take them out. Split the squad to clear two rooms at once.
 - **The camera follows the selection** until you pan away. In the prologue that's you.
-- **Fog of war.** What your operators can see right now is clear, what they've seen is dimmed, and buildings you haven't been in are dark. Hostiles show only while someone has line of sight to them. Gunfire from the dark leaves a red ring where it was heard.
+- **Fog of war.** Full colour is what your operators are looking at right now: the cone they face, cut off by walls, plus a couple of metres round them. Cleared ground nobody is watching is gray; rooms nobody has seen are solid black, with no hint of their furniture, walls, doors or names. Hostiles show only while in view, and leave a red "?" where they were last seen. Gunfire from the dark leaves a red ring where it was heard.
+- **Focus lines.** A thin, faint green line from each operator's eyes to what they're focused on. Deliberately subtle: thick lines, outlines and tinted cones were too much.
+- **Cleared isn't safe.** A hostile who knows the squad is there but can't see them may slip off to another room, cleared or not, and wait there with his gun on the door. If the squad saw or heard him go into a cleared room, it goes very dark, someone calls it, and it has to be cleared again. If nobody did, you get no warning, so leave a gun on the way back. With nothing worse to cover, operators keep an eye on doors to rooms everyone has left.
 - Controls:
   - **Selecting:** click selects an operator's whole team (Alt-click for just them); Shift adds. 1–0 select an operator by number (twice for their team), and Tab selects all. The squad bar at the bottom left shows each operator's number, team, activity and health; click a row to select them.
   - **Teams:** G groups the selection into a team, U ungroups it.
-  - **Orders:** right-click a room to clear it, a hallway to move there. Ctrl+right-click moves to the exact spot and Shift+right-click queues a waypoint. Backspace removes the last waypoint.
+  - **Orders:** right-click a door to go in through it (X switches between quiet and loud), a teammate to stack up on them, a room to clear it, a hallway to clear the stretch around the click. Ctrl+right-click moves to the exact spot and Shift+right-click queues a waypoint. Backspace removes the last waypoint.
   - **Clock and camera:** Space pauses. WASD or a middle-mouse drag pans the camera.
 
 ## Pillars
@@ -94,7 +172,7 @@ Sign contract ($)  ──►  Base: recruit, train, equip  ──►  Mission (A
 
 | Tier | Company standing | Based in | Reputation | Roster cap | Unlocks |
 |---|---|---|---|---|---|
-| 0 | Local Contractor | Ashford, a small town | 0 | 6 | Pistol, SMG, shotgun, soft armor, flashbang |
+| 0 | Local Contractor | Ashford, a small town | 0 | 6 | Pistol, SMG, shotgun, soft armor, flashbang, lockpick set, Haligan tool |
 | 1 | County-Licensed Contractor | Harlow County seat | 100 | 8 | Carbine |
 | 2 | State-Certified Contractor | The state capital | 300 | 10 | Plate carrier, breaching charge |
 | 3 | Federal Contractor | The federal capital | 700 | 12 | — |
@@ -104,7 +182,7 @@ Sign contract ($)  ──►  Base: recruit, train, equip  ──►  Mission (A
 
 | Tier | Contract | Agency | Budget | Missions | Threat |
 |---|---|---|---|---|---|
-| 0 | Warrant Service Support | Ashford Police Department | $3,000 | 3 | Low |
+| 0 | Fugitive Recovery | Harlow County Bail Bonds | $3,000 | 3 | Low |
 | 0 | County Narcotics Task Force | Harlow County Sheriff's Office | $4,500 | 4 | Low |
 | 1 | Regional Gang Suppression | Harlow County Sheriff's Office | $7,000 | 4 | Moderate |
 | 1 | Hostage Response Standby | Regional Emergency Management Office | $8,000 | 3 | Moderate |
@@ -115,53 +193,73 @@ Sign contract ($)  ──►  Base: recruit, train, equip  ──►  Mission (A
 
 Hostiles are geared to match the threat level: pistols and no armor on small-town jobs, SMGs and shotguns in the middle tiers, carbines and plate carriers at the top.
 
-*Later:* mission types with distinct objectives per contract (hostage rescue, warrant service, raids), contracts offered for a limited time, rival units, and a bigger base after each relocation.
+*Later:* mission types with distinct objectives per contract (fugitive recovery with arrests, see Story mode; hostage rescue; raids), contracts offered for a limited time, rival units, and a bigger base after each relocation.
 
 ## Operators
 
-Each operator has five stats from 0 to 100. Each one maps directly onto AI behaviour:
+Each operator has eight stats from 0 to 100. Each one maps directly onto AI behaviour:
 
 | Stat | What it does in a mission |
 |---|---|
 | **Aim** | Hit chance with any weapon. |
-| **Reflexes** | Delay between first seeing a threat and being able to act on it. |
-| **Mobility** | Move speed, and how much carried weight slows them down. |
-| **Composure** | How much accuracy they keep while being shot at. |
-| **Tactics** | How often the AI re-thinks, and how thoroughly and quickly a team clears a room (the squad's average sets how much of the room must be seen, from 80% to 100%, and how long they dominate before moving). |
+| **Reflexes** | Delay between first seeing a threat and being able to act on it, and how fast they draw the pistol when the rifle runs dry. |
+| **Mobility** | Top speed. |
+| **Strength** | How much carried weight slows them down, how fast they pry a door open (or force it without tools), and holding a suspect down. |
+| **Cardio** | How long they keep up the pace chasing a runner. |
+| **Composure** | How much accuracy they keep while being shot at, and how badly they fumble a reload under fire. |
+| **Tactics** | How often the AI re-thinks, and how thoroughly and quickly a team clears a room (the squad's average sets how much of the room must be seen, from 80% to 100%, and how long they dominate before moving), how full a magazine they top off at, and how far they'll go for cover to reload (a poorly trained one reloads standing in the open). |
+| **Grappling** | Whether a tackle on a runner lands (his Grappling counts against it), and how fast the cuffs go on. |
+
+The base shows each stat as a bar with a grade (Weak, Green, Solid, Strong, Elite), what it does on hover, and what they add up to: best and weakest stat, how often they'd manage an arrest alone, reaction time and door kicks. In a mission, hovering over someone on the squad bar shows the same.
 
 Progress: level, XP, missions and kills. Status is **Ready**, **Injured** (out for N missions) or **KIA** (permanent).
 
 ## Recruitment
 
-A new company starts with Ray only. On the first visit to the base, Ray walks you through the roster, recruiting, training, equipment and the squad (each part of the screen is highlighted as he talks), then the objectives are to hire your first operator and sign the first contract. Only warrant service is open at first; other contracts need one completed contract term (`ContractData.required_completed`).
+A new company has nobody on the roster: hiring is mandatory before the first job (Start mission stays disabled until someone can deploy). On the first visit to the base, Ray walks you through the roster, recruiting, training, equipment and the squad (each part of the screen is highlighted as he talks), then the objectives are to hire your first operator and sign the first contract. Only fugitive recovery is open at first; other contracts need one completed contract term (`ContractData.required_completed`).
 
 There is always one recruit candidate on offer. Their cost scales with their stats. Hiring them generates a new candidate. A higher-tier unit attracts better candidates. Fallen operators stay on the roster as a record but don't count toward the roster cap.
-*Later:* a pool of candidates, traits (e.g. "Steady", "Hothead"), and recruit quality that improves with base progression.
+*Later:* named recruits: story characters with fixed stats and personality, and trade-offs against generic recruits (cost, salary, what they're good and bad at). Lena Park is the first planned. Also a pool of candidates, traits (e.g. "Steady", "Hothead"), and recruit quality that improves with base progression.
 
 ## Training
 
-Pay a fixed cost to raise one stat. The gain gets smaller as a stat gets higher. Levelling up also gives random stat points.
-*Later:* training takes time (missions or days), training facilities, and specialisations.
+Pay to put an operator through a drill. Gains get smaller as a stat gets higher. Levelling up also gives random stat points.
+
+| Drill | Cost | Trains |
+|---|---|---|
+| PT | $300 | Cardio, Strength and Mobility |
+| Jiu-jitsu | $300 | Grappling, some Strength and Composure |
+| Flat range | $300 | Aim, some Reflexes |
+| MOUT house: tape on the floor | $300 | Tactics (footwork only) |
+| MOUT house: plywood shoot house ($2,500 to build) | $400 | More Tactics, some Reflexes |
+| MOUT house: full house ($8,000, County-Licensed) | $500 | Most Tactics, Reflexes and Composure |
+
+**Rehearsal house.** With the full MOUT house, the company can build a 1:1 mockup of the next raid for 15% of the contract's budget (at least $1,500). It's playable: the raid's own map, role players and marking rounds, as many runs as you like, with no injuries, XP, pay or reputation. Role players pick their own spots, so it teaches the layout, not where the hostiles are. Operators who ran it get +20 Tactics and +10 Reflexes on the real mission and move faster through unchecked space. It's torn down afterwards.
+
+*Later:* training takes time (missions or days), visible training areas, and specialisations.
 
 ## Equipment
 
 Slots: **Primary**, **Secondary**, **Armor**, **Utility** (multiple).
+- **Names:** no real gun names. Guns based on a real one get a parody name (the starting pistol, a Glock 19 lookalike, is the **Cluck 19**); the SMG, shotgun and carbine have generic names for now.
 - Weapons trade off damage, fire rate, accuracy, range, magazine size, reload time and *ready time* (how fast the weapon comes onto a new target; short guns are faster).
-- Armor reduces damage taken but adds weight.
+- Armor takes the sting out of chest hits, and nothing else, but adds weight.
 - Weight slows the operator down.
 - Each operator has a default kit. At deployment a **per-run copy** is taken, so what's used up or lost in a mission doesn't change the default.
 - The armory holds unlocked item types (unlimited stock for now). New items unlock with each tier.
 
-**Utility in use.** Utility is used up in the mission and restocked for the next. The hub's "Change Utility" button cycles kits: none, a flashbang, two flashbangs, a breaching charge, or a flashbang and a charge, limited to what the armory has unlocked.
+**Utility in use.** Utility is used up in the mission and restocked for the next. The hub's "Change Utility" button cycles kits: none, a flashbang, two flashbangs, a breaching charge, or a pair out of flashbang, charge, lockpick and Haligan, limited to what the armory has unlocked.
 - **Flashbang:** before entering a room, number two (or whoever has one) throws it in, and the team goes in on the bang. Anyone in the room facing it is stunned for a few seconds: they crouch, can't shoot and must re-acquire targets. Composure shortens a stun. The team throwing it looks away. Not used at Active threat tempo.
 - **Breaching charge:** the surest way through a locked door. It's slow to set, blows the door in and stuns whoever is right behind it.
 - **Shotgun:** anyone carrying one can shoot a lock open: quick and loud.
+- **Lockpick set:** needed to open a locked door quietly. It isn't used up.
+- **Haligan tool:** pries a locked door open loudly. Always works; Strength decides how fast. Heavy, and not used up. New recruits arrive with a lockpick or a Haligan, whichever the company has fewer of.
 
 *Later:* buying and unlocking items, limited stock, attachments, more utility (frags, door wedges, mirrors).
 
 ## Missions
 
-- **Doors.** Doorways can have doors: closed or locked. A closed door blocks movement and sight. An operator tries the handle first; an unlocked door opens quietly. A locked one is breached with the best tool the team has. At Deliberate and Dynamic tempo that's a charge, then a shotgun, then a kick; at Active threat, speed comes first: shotgun, kick, then charge. Kicks may take a few tries (Mobility decides the odds). Every breach but a quiet open is heard through the building, so hostiles may come to see what it was. Hostiles have the keys and simply open doors.
+- **Doors.** Doorways can have doors: closed or locked. A closed door blocks movement and sight. Operators always try the handle first. Unlocked, they open it, or kick it in when going loud. Locked and quiet, it's picked: silent, 3 to 7 seconds depending on Tactics, and someone needs a lockpick. Locked and loud, it takes a tool: a charge, then a Haligan, then a shotgun; at Active threat speed comes first: shotgun, Haligan, charge. A team with no tools at all can still kick at it until it gives, which takes a while. Every breach but a quiet open or a picked lock is heard through the building, so hostiles may come to see what it was. Hostiles have the keys and simply open doors.
 - **Maps will be procedurally generated**: random buildings with rooms, doors and hostile positions, with layouts that fit the contract (a small-town house for warrant service, a compound or warehouse at higher tiers). For now every mission uses one hand-built test building.
 - Missions come from the active contract, which sets their name, hostile skill, hostile gear and hostile count.
 - Objective for now: eliminate all hostiles. *Later:* hostage rescue, defuse, intel grab, time limits.
@@ -172,7 +270,7 @@ Slots: **Primary**, **Secondary**, **Armor**, **Utility** (multiple).
 Three layers (technical detail in [ARCHITECTURE.md](ARCHITECTURE.md)):
 
 1. **Perception:** each unit has a vision cone and line of sight, plus close-range awareness. It remembers where it last saw each enemy.
-2. **Unit brain (utility AI):** each unit scores its possible actions (hold, follow order, engage, reload, investigate) and does the best one. Its stats affect both the scores and the timings.
+2. **Unit brain (utility AI):** each unit scores its possible actions (hold, follow order, engage, take cover, investigate) and does the best one. Its stats affect both the scores and the timings.
 3. **Squad coordinator:** moves the squad through the map as a team, gives each member a position, and shares contacts between members.
 
 4. **Clearance:** the squad shares a map of which parts of the building have been checked. Each operator aims at the nearest unchecked space in its line of sight, skipping space a squadmate already covers. This gives pie-slicing on approach and sector splitting (built).
@@ -187,18 +285,59 @@ The AI knows what's at stake. Each contract sets the tempo of its missions, and 
 |---|---|---|
 | Deliberate | Warrants, fugitives | Slows right down near unchecked space, waits for the whole stack (up to 6 s), pauses before entry, 0.6 s between operators entering. |
 | Dynamic | Raids, rescues, most work | Brief stack (up to 2 s), fast entry 0.35 s apart, normal speed. |
-| Active threat | The school tutorial (later: active-shooter contracts) | Lives are being lost now. No stacking, no room-by-room clearing. Everyone sprints, accepting worse accuracy on the move. If you give no order, operators move toward contacts and the last gunfire on their own. |
+| Active threat | The school tutorial (later: active-shooter contracts) | Lives are being lost now. No stacking, no room-by-room clearing. Everyone sprints (Cardio decides how fast), reloads on the run, shoulders through unlocked doors and gives each room a fast look. Close to a known gunman they slow to a fast walk so they can shoot. If you give no order, operators move toward contacts and the last gunfire on their own (except you in the prologue, who waits to be told). A door the player asks to be done quietly or breached is still stacked on. |
 
 Moving costs accuracy, and moving faster costs more, so the tempo is a visible trade-off: speed against safety.
 
 **Active shooters** (school hostiles) don't hold posts or hunt the police. They walk room to room and fire every few seconds. The shots are heard and never shown, and a "Shots fired: <room>" alert tells the player where. They fight only who they see. The responders have to find them.
 
-Planned AI growth, roughly in order:
-- Stronger sector discipline: entry order, priority to the most dangerous uncleared area, not crossing a squadmate's line of fire.
-- Using cover and suppression.
-- Using utility (flash before entry, breach locked doors).
-- Morale and panic, driven by composure. (Started: active shooters may break and run when hit, more often the lower their composure. Suppression and flinch already make composure matter in every firefight.)
-- Tactics stat unlocking smarter actions, so a veteran squad clears rooms visibly better.
+### Experience under fire
+
+Gunfire, close passes, flashes, hits, losing a teammate and being isolated under fire build stress. Composure steadies everyone. Veterans recover sooner and react less to familiar noise. Being hit still causes a visible stagger and serious wounds slow movement. Nearby steady teammates help.
+
+**They think for themselves.** Your orders say where; each operator judges what's best for the spot he's in, then goes back to the order. Composure, experience, stress and wounds decide how bold he is; Tactics and experience decide how good his judgment is.
+
+| Situation | Operators choose between |
+|---|---|
+| Panicking (orders don't count) | Get in cover, run, freeze, shoot wildly |
+| Pinned down | Fight back, get in cover |
+| Shot at on the way to the door | Go in, hold here |
+| Badly hurt or outnumbered in a fight | Fight, fall back |
+| Rattled in a fight | Fight, get to cover shooting |
+| Teammate down close by | Cover him, carry on |
+| Shot at from out of sight | Hold here, carry on |
+| Shaken and going in alone | Wait for someone, carry on |
+
+With lives at stake, on a rush, or with teammates already in the fight, they press on. Hostiles decide the same way with their own goals: hurt, outgunned or panicking they may also give up, and when they know you're there they come looking, lie in wait or slip away.
+
+**Hit but not out.** Guns hit hard, and where a round lands matters. Better Aim means more headshots.
+
+| Hit | What it does |
+|---|---|
+| Head | Dead, straight away (in training: Out) |
+| Chest | The most damage; the only place armor helps. Slower and shakier afterwards |
+| Arm | The support arm hangs. A long gun is hard to aim one-handed, so they go for the pistol; reloads drag |
+| Leg | A limp and no sprinting. Most likely to take them off their feet |
+
+How someone takes it depends on toughness: Composure, plus experience. The tough mostly fight on. Others are knocked down for a second or two. Some freak out and just lie there: a suspect who does is finished and gets cuffed on the floor (active shooters and role players get back up); an operator lies there shouting for several seconds, sooner up with a steady teammate near, then carries on with the wound. Every wound makes the next harder to take.
+
+The squad bar shows **Rattled** when aim suffers and the operator hesitates, **Pinned** when they duck into cover, and **Broken** when they call out and pull back. Pinned and broken together can interrupt an order for about three seconds. Operators then rally and resume. Guards may withdraw, panic-fire or surrender for arrest. Active shooters flee. Fighting fugitives can give up. John stays steady during the prologue.
+
+### Movement and clearing
+
+Experienced teams spread out, cover open crossings in turns, watch the rear and check bends and open doors. A team taking fire at an entry pulls back and tries again with a flashbang if available. Operators prioritize unchecked areas near reported enemies and openings. Dynamic shortens the pauses. Active threat keeps pushing. Professional guards hold approaches and cover a partner investigating a report.
+
+## Who you're up against
+
+Each map has its own kind of hostile, with their own clothes, guns and nerve: dealers in the drug house (pistols and SMGs, quick to break), bikers in the gang bar (shotguns and SMGs, steady), mechanics in the chop shop (shotguns and pistols), farmhands at the farmhouse (mostly shotguns).
+
+Training is against role players. In the MOUT test house and in rehearsals everyone carries the same guns in trainer blue, firing paint. Paint shows who hit what, and someone hit too often drops and plays dead until it's over. Role players don't give up halfway; they fight until they're out.
+
+## Title page and saves
+
+The game opens on a title page: continue, new game, load, save, settings, the MOUT test house, quit. There are three save slots and an autosave. Saving happens at the base, not during missions.
+
+The MOUT test house is a practice run outside the campaign, against 1–3 role players, for checking how units look and behave. It is separate from the company's own MOUT house upgrade.
 
 ## Open questions
 

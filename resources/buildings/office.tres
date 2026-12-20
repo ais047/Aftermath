@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+[ext_resource type="Script" path="res://scripts/level/building_data.gd" id="1"]
+[resource]
+script = ExtResource("1")
+wall_style = "brick"
+inside = "drywall"
+rooms = Array[Dictionary]([{"name":"Reception", "kind":"reception", "rect":Rect2(-7,0,14,6), "hallway":false},
+{"name":"Office", "kind":"office", "rect":Rect2(-7,-6,7,6), "hallway":false},
+{"name":"Office east", "kind":"office", "rect":Rect2(0,-6,7,6), "hallway":false}])
+openings = Array[Dictionary]([{"position":Vector2(0,6), "width":1.8, "kind":1, "vertical":false},
+{"position":Vector2(-3,0), "width":1.6, "kind":1, "vertical":false},
+{"position":Vector2(3,0), "width":1.6, "kind":1, "vertical":false},
+{"position":Vector2(4,-6), "width":1.6, "kind":1, "vertical":false}])

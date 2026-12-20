@@ -8,6 +8,7 @@ id = &"classified_direct_action"
 display_name = "Classified Direct Action"
 agency = "Langley Fruit & Novelty Importers, LLC"
 description = "A small family business that imports fruit and novelty items, and occasionally needs very specific people removed from very specific buildings overseas. Payment arrives in unmarked envelopes. Do not ask about the fruit."
+chapter = 5
 required_tier = 4
 budget = 35000
 mission_count = 3

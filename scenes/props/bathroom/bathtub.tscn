@@ -1,0 +1,43 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/chalk.tres" id="chalk"]
+
+[ext_resource type="Material" path="res://assets/materials/siding.tres" id="siding"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("chalk")
+size = Vector3(1.9, 0.62, 0.9)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("siding")
+size = Vector3(1.68, 0.02, 0.69)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(1.9, 0.62, 0.9)
+
+[node name="bathtub" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1.9, 0.9)
+placement = 0
+clearance = 1.2
+cover = 0
+room_kinds = PackedStringArray("bathroom", "laundry")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.31, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.63, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.31, 0)
+shape = SubResource("c0")

@@ -1,0 +1,541 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/building_builder.gd" id="kit_build"]
+[ext_resource type="Resource" path="res://resources/buildings/l_house.tres" id="kit_l_house"]
+[ext_resource type="Resource" path="res://resources/buildings/shed.tres" id="kit_shed"]
+[ext_resource type="PackedScene" path="res://scenes/props/fences/wood_panel.tscn" id="kit_wood_panel"]
+[ext_resource type="PackedScene" path="res://scenes/props/living/sofa.tscn" id="kit_sofa"]
+[ext_resource type="PackedScene" path="res://scenes/props/living/bookcase.tscn" id="kit_bookcase"]
+[ext_resource type="PackedScene" path="res://scenes/props/living/rug.tscn" id="kit_rug"]
+[ext_resource type="PackedScene" path="res://scenes/props/clutter/papers.tscn" id="kit_papers"]
+[ext_resource type="PackedScene" path="res://scenes/props/stash/grow_table.tscn" id="kit_grow_table"]
+[ext_resource type="PackedScene" path="res://scenes/props/stash/stacked_boxes.tscn" id="kit_stacked_boxes"]
+[ext_resource type="PackedScene" path="res://scenes/props/stash/cook_table.tscn" id="kit_cook_table"]
+[ext_resource type="PackedScene" path="res://scenes/props/bedroom/dresser.tscn" id="kit_dresser"]
+[ext_resource type="PackedScene" path="res://scenes/props/bedroom/double_bed.tscn" id="kit_double_bed"]
+[ext_resource type="PackedScene" path="res://scenes/props/bedroom/wardrobe.tscn" id="kit_wardrobe"]
+[ext_resource type="PackedScene" path="res://scenes/props/bathroom/bathtub.tscn" id="kit_bathtub"]
+[ext_resource type="PackedScene" path="res://scenes/props/business/safe.tscn" id="kit_safe"]
+[ext_resource type="PackedScene" path="res://scenes/props/yard/crate.tscn" id="kit_crate"]
+[ext_resource type="PackedScene" path="res://scenes/props/workshop/parts_shelf.tscn" id="kit_parts_shelf"]
+[ext_resource type="PackedScene" path="res://scenes/props/workshop/tool_chest.tscn" id="kit_tool_chest"]
+[ext_resource type="PackedScene" path="res://scenes/props/yard/dumpster.tscn" id="kit_dumpster"]
+[ext_resource type="PackedScene" path="res://scenes/props/plants/dead_tree.tscn" id="kit_dead_tree"]
+[ext_resource type="Resource" path="res://resources/hostiles/dealers.tres" id="kit_hostiles"]
+[ext_resource type="Script" path="res://scenes/mission/mission.gd" id="1_mission"]
+[ext_resource type="Script" path="res://scripts/ai/squad_coordinator.gd" id="2_squad"]
+[ext_resource type="PackedScene" path="res://scenes/camera/camera_rig.tscn" id="3_rig"]
+[ext_resource type="Script" path="res://scenes/mission/squad_command.gd" id="4_command"]
+[ext_resource type="Script" path="res://scripts/ai/clearance_map.gd" id="5_clearance"]
+[ext_resource type="Script" path="res://scripts/ai/clearance_zone.gd" id="6_zone"]
+[ext_resource type="Script" path="res://scripts/level/room.gd" id="9_room"]
+[ext_resource type="Script" path="res://scripts/level/doorway.gd" id="10_door"]
+[ext_resource type="Script" path="res://scripts/ai/cqb_coordinator.gd" id="11_cqb"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
+sky_top_color = Color(0.38, 0.45, 0.55, 1)
+sky_horizon_color = Color(0.64, 0.65, 0.67, 1)
+ground_bottom_color = Color(0.2, 0.17, 0.13, 1)
+ground_horizon_color = Color(0.64, 0.65, 0.67, 1)
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("ProceduralSkyMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 3
+tonemap_mode = 2
+ssao_enabled = true
+
+[sub_resource type="NavigationMesh" id="NavigationMesh_level"]
+geometry_parsed_geometry_type = 1
+geometry_collision_mask = 1
+cell_size = 0.1
+cell_height = 0.1
+agent_radius = 0.4
+agent_height = 1.8
+agent_max_climb = 0.3
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wall"]
+albedo_color = Color(0.58, 0.55, 0.5, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_furniture"]
+albedo_color = Color(0.42, 0.34, 0.27, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_floor"]
+albedo_color = Color(0.3, 0.33, 0.29, 1)
+
+[node name="Mission" type="Node3D"]
+script = ExtResource("1_mission")
+hostile_type = ExtResource("kit_hostiles")
+navigation_settings = SubResource("NavigationMesh_level")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.9, 0.5, 0)
+shadow_enabled = true
+
+[node name="Level" type="Node3D" parent="."]
+
+[node name="Ground" type="CSGBox3D" parent="Level"]
+size = Vector3(78,0.4,54)
+position = Vector3(6,-0.2,0)
+use_collision = true
+material = SubResource("StandardMaterial3D_floor")
+
+[node name="l_house1" parent="Level" type="Node3D"]
+position = Vector3(0,0,0)
+rotation = Vector3(0,0.000000,0)
+script = ExtResource("kit_build")
+plan = ExtResource("kit_l_house")
+
+[node name="shed2" parent="Level" type="Node3D"]
+position = Vector3(20,0,-4)
+rotation = Vector3(0,0.000000,0)
+script = ExtResource("kit_build")
+plan = ExtResource("kit_shed")
+
+[node name="wood_panel3" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-12,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel4" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-12,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel5" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-9,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel6" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-9,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel7" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-6,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel8" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-3,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel9" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(0,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel10" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(0,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel11" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(3,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel12" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(3,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel13" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(6,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel14" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(6,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel15" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(9,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel16" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(9,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel17" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(12,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel18" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(15,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel19" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(15,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel20" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(18,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel21" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(18,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel22" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(21,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel23" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(21,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel24" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(24,0,12)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel25" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(24,0,-14)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wood_panel26" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-13.5,0,-12)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="wood_panel27" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-13.5,0,-9)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="wood_panel28" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-13.5,0,-6)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="wood_panel29" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-13.5,0,-3)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="wood_panel30" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-13.5,0,0)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="wood_panel31" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-13.5,0,3)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="wood_panel32" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-13.5,0,6)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="wood_panel33" parent="Level" instance=ExtResource("kit_wood_panel")]
+position = Vector3(-13.5,0,9)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="sofa34" parent="Level" instance=ExtResource("kit_sofa")]
+position = Vector3(-7,0,4)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="bookcase35" parent="Level" instance=ExtResource("kit_bookcase")]
+position = Vector3(-1.4,0,2.6)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="rug36" parent="Level" instance=ExtResource("kit_rug")]
+position = Vector3(-4,0,4.5)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="papers37" parent="Level" instance=ExtResource("kit_papers")]
+position = Vector3(-6,0,6)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="grow_table38" parent="Level" instance=ExtResource("kit_grow_table")]
+position = Vector3(5.5,0,4.9)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="stacked_boxes39" parent="Level" instance=ExtResource("kit_stacked_boxes")]
+position = Vector3(1.4,0,6.65)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="cook_table40" parent="Level" instance=ExtResource("kit_cook_table")]
+position = Vector3(1.6,0,2)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="dresser41" parent="Level" instance=ExtResource("kit_dresser")]
+position = Vector3(-7.7,0,-5)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="double_bed42" parent="Level" instance=ExtResource("kit_double_bed")]
+position = Vector3(-8.4,0,-8.45)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="wardrobe43" parent="Level" instance=ExtResource("kit_wardrobe")]
+position = Vector3(-3.5,0,-7)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="bathtub44" parent="Level" instance=ExtResource("kit_bathtub")]
+position = Vector3(-1,0,-9)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="stacked_boxes45" parent="Level" instance=ExtResource("kit_stacked_boxes")]
+position = Vector3(6,0,-6)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="safe46" parent="Level" instance=ExtResource("kit_safe")]
+position = Vector3(2,0,-6.5)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="crate47" parent="Level" instance=ExtResource("kit_crate")]
+position = Vector3(17.5,0,-1.1)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="parts_shelf48" parent="Level" instance=ExtResource("kit_parts_shelf")]
+position = Vector3(22,0,-5)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="tool_chest49" parent="Level" instance=ExtResource("kit_tool_chest")]
+position = Vector3(18,0,-7)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="dumpster50" parent="Level" instance=ExtResource("kit_dumpster")]
+position = Vector3(11,0,6)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="dead_tree51" parent="Level" instance=ExtResource("kit_dead_tree")]
+position = Vector3(-11,0,-7)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="OperatorSpawns" type="Node3D" parent="."]
+
+[node name="Point0" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-4.65,0,15)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point1" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-3.35,0,15)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point2" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-4.65,0,16.3)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point3" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-3.35,0,16.3)
+rotation = Vector3(0,0.000000,0)
+
+[node name="HostileSpawns" type="Node3D" parent="."]
+
+[node name="Point0" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-7,0,2.7)
+rotation = Vector3(0,3.141593,0)
+metadata/hide = true
+
+[node name="Point1" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-2,0,6)
+rotation = Vector3(0,1.570796,0)
+
+[node name="Point2" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(6.95,0,4.5)
+rotation = Vector3(0,1.570796,0)
+metadata/hide = true
+
+[node name="Point3" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(3,0,-6)
+rotation = Vector3(0,3.141593,0)
+
+[node name="Point4" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-7.7,0,-6.25)
+rotation = Vector3(0,3.141593,0)
+metadata/hide = true
+
+[node name="Point5" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-7,0,-0.5)
+rotation = Vector3(0,-1.570796,0)
+
+[node name="Point6" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(17,0,-3)
+rotation = Vector3(0,3.141593,0)
+
+[node name="Point7" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(22.9,0,-6.8)
+rotation = Vector3(0,3.141593,0)
+
+[node name="Point8" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(5,0,2.2)
+rotation = Vector3(0,1.570796,0)
+
+[node name="Route" type="Node3D" parent="."]
+
+[node name="Point0" type="Marker3D" parent="Route"]
+position = Vector3(-4,0,5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point1" type="Marker3D" parent="Route"]
+position = Vector3(3,0,4)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point2" type="Marker3D" parent="Route"]
+position = Vector3(4.5,0,2.4)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point3" type="Marker3D" parent="Route"]
+position = Vector3(6.8,0,2.4)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point4" type="Marker3D" parent="Route"]
+position = Vector3(3,0,2.4)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point5" type="Marker3D" parent="Route"]
+position = Vector3(3,0,-0.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point6" type="Marker3D" parent="Route"]
+position = Vector3(3,0,-5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point7" type="Marker3D" parent="Route"]
+position = Vector3(3,0,-0.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point8" type="Marker3D" parent="Route"]
+position = Vector3(-1,0,-0.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point9" type="Marker3D" parent="Route"]
+position = Vector3(-1,0,-6)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point10" type="Marker3D" parent="Route"]
+position = Vector3(-1,0,-0.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point11" type="Marker3D" parent="Route"]
+position = Vector3(-5,0,-0.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point12" type="Marker3D" parent="Route"]
+position = Vector3(-5,0,-7)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point13" type="Marker3D" parent="Route"]
+position = Vector3(-5,0,-0.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point14" type="Marker3D" parent="Route"]
+position = Vector3(11,0,-0.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point15" type="Marker3D" parent="Route"]
+position = Vector3(20,0,2)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point16" type="Marker3D" parent="Route"]
+position = Vector3(20,0,-3)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point17" type="Marker3D" parent="Route"]
+position = Vector3(20,0,-6)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Units" type="Node3D" parent="."]
+
+[node name="SquadCoordinator" type="Node" parent="."]
+script = ExtResource("2_squad")
+
+[node name="SquadCommand" type="Node3D" parent="."]
+script = ExtResource("4_command")
+
+[node name="ClearanceMap" type="Node" parent="."]
+script = ExtResource("5_clearance")
+
+[node name="CqbCoordinator" type="Node" parent="."]
+script = ExtResource("11_cqb")
+
+[node name="CameraRig" parent="." instance=ExtResource("3_rig")]
+
+[node name="UI" type="CanvasLayer" parent="."]
+process_mode = 3
+
+[node name="StatusLabel" type="Label" parent="UI"]
+unique_name_in_owner = true
+offset_left = 16.0
+offset_top = 12.0
+offset_right = 900.0
+offset_bottom = 70.0
+theme_override_font_sizes/font_size = 20
+
+[node name="ResultPanel" type="PanelContainer" parent="UI"]
+unique_name_in_owner = true
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -260.0
+offset_top = -150.0
+offset_right = 260.0
+offset_bottom = 150.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="UI/ResultPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 24
+
+[node name="VBox" type="VBoxContainer" parent="UI/ResultPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="ResultLabel" type="Label" parent="UI/ResultPanel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 20
+autowrap_mode = 3
+
+[node name="ReturnButton" type="Button" parent="UI/ResultPanel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Return to base"

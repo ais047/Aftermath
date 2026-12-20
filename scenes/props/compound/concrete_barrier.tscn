@@ -1,0 +1,81 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/block.tres" id="block"]
+
+[ext_resource type="Material" path="res://assets/materials/gold.tres" id="gold"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("block")
+size = Vector3(3, 0.46, 0.8)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("block")
+size = Vector3(3, 0.7, 0.38)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("gold")
+size = Vector3(0.2, 0.03, 0.38)
+
+[sub_resource type="BoxMesh" id="m3"]
+material = ExtResource("gold")
+size = Vector3(0.2, 0.03, 0.38)
+
+[sub_resource type="BoxMesh" id="m4"]
+material = ExtResource("gold")
+size = Vector3(0.2, 0.03, 0.38)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(3, 0.46, 0.8)
+
+[sub_resource type="BoxShape3D" id="c1"]
+size = Vector3(3, 1.16, 0.38)
+
+[node name="concrete_barrier" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(3, 0.8)
+placement = 3
+clearance = 0.8
+cover = 1
+room_kinds = PackedStringArray("compound", "yard")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.23, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.81, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+metadata/paint = true
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(-1, 1.175, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.175, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+
+[node name="Part4" type="MeshInstance3D" parent="."]
+position = Vector3(1, 1.175, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m4")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.23, 0)
+shape = SubResource("c0")
+
+[node name="Body1" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.58, 0)
+shape = SubResource("c1")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(0, 0, 1.16)

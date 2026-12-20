@@ -12,7 +12,7 @@ extends AIAction
 ## How far a unit will look for cover comes from Tactics: a poorly trained
 ## one reloads standing in the open.
 
-const SCORE := 0.95
+const SCORE := 1.0
 ## Search radius by Tactics (metres of path).
 const RADIUS_LOW_TACTICS := 1.5
 const RADIUS_HIGH_TACTICS := 4.5
@@ -37,7 +37,7 @@ func _init(p_unit: Unit) -> void:
 
 
 func score() -> float:
-	if unit.is_stunned() or unit.crouching and not _crouched_here:
+	if not unit.is_threat() or unit.is_stunned() or unit.is_down() or unit.crouching and not _crouched_here:
 		return 0.0
 	if not _wants_cover():
 		_spot = {}

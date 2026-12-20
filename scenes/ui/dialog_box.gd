@@ -5,7 +5,7 @@ extends Control
 ##
 ## - narration (no speaker): a centred caption
 ## - a character: name plate with a portrait badge in their colour
-## - "phone": a phone screen with chat bubbles (yours on the right)
+## - "phone": texts on John's phone (Phone)
 ## - "radio": green radio chatter with a channel header
 ##
 ## Space, Enter or a click finishes the line, then advances. Esc skips the
@@ -48,9 +48,9 @@ var _portrait_label: Label
 var _name_label: Label
 var _text_label: RichTextLabel
 var _advance_hint: Label
-var _phone: PanelContainer
-var _phone_header: Label
-var _phone_list: VBoxContainer
+var _phone: Phone
+## Who the texts in this scene are with.
+var _phone_contact := ""
 var _radio_header: Label
 var _blink := 0.0
 
@@ -71,6 +71,11 @@ func play(lines: Array) -> void:
 	_skip = false
 	show()
 	_phone.hide()
+	_phone_contact = ""
+	for line: Array in lines:
+		if line.size() > 2 and line[2] == StoryText.PHONE and line[0] != StoryText.PLAYER:
+			_phone_contact = line[0]
+			break
 	_set_line_visible(false)
 	await _bars(true)
 	for line: Array in lines:
@@ -194,47 +199,15 @@ func _type(label: RichTextLabel) -> void:
 
 
 func _phone_message(speaker: String, text: String) -> void:
-	var outgoing := speaker == StoryText.PLAYER
+	_typing = true
+	var hurried := func() -> bool: return not _typing or _skip
 	if not _phone.visible:
-		for child in _phone_list.get_children():
-			child.queue_free()
-		_phone_header.text = speaker if not outgoing else "Messages"
-		_phone.show()
-	if not outgoing:
-		var dots := _bubble("•  •  •", false)
-		var waited := 0.0
-		while waited < 0.7 and not _skip:
-			await get_tree().process_frame
-			waited += get_process_delta_time()
-		dots.queue_free()
-	var bubble := _bubble(text, outgoing)
-	var label: RichTextLabel = bubble.get_child(0).get_child(0)
-	await _type(label)
-
-
-func _bubble(text: String, outgoing: bool) -> Control:
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_END if outgoing else BoxContainer.ALIGNMENT_BEGIN
-	var panel := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.2, 0.45, 0.95) if outgoing else Color(0.27, 0.28, 0.31)
-	style.set_corner_radius_all(16)
-	style.content_margin_left = 14
-	style.content_margin_right = 14
-	style.content_margin_top = 9
-	style.content_margin_bottom = 9
-	panel.add_theme_stylebox_override(&"panel", style)
-	var label := RichTextLabel.new()
-	label.bbcode_enabled = true
-	label.fit_content = true
-	label.custom_minimum_size.x = 250
-	label.add_theme_font_size_override(&"normal_font_size", 22)
-	label.add_theme_font_size_override(&"italics_font_size", 22)
-	label.text = text
-	panel.add_child(label)
-	row.add_child(panel)
-	_phone_list.add_child(row)
-	return row
+		await _phone.open(_phone_contact)
+	if speaker == StoryText.PLAYER:
+		await _phone.send(text, hurried)
+	else:
+		await _phone.receive(text, hurried)
+	_typing = false
 
 
 func _bars(on: bool) -> void:
@@ -344,43 +317,6 @@ func _build() -> void:
 
 
 func _build_phone(parent: Control) -> void:
-	_phone = PanelContainer.new()
-	_phone.custom_minimum_size = Vector2(400, 0)
-	_phone.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_phone.offset_left = -200
-	_phone.offset_right = 200
-	_phone.offset_top = -190
-	_phone.offset_bottom = 190
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = Color(0.07, 0.07, 0.08, 0.97)
-	frame.border_color = Color(0.25, 0.25, 0.27)
-	frame.set_border_width_all(6)
-	frame.set_corner_radius_all(34)
-	frame.content_margin_left = 22
-	frame.content_margin_right = 22
-	frame.content_margin_top = 20
-	frame.content_margin_bottom = 26
-	_phone.add_theme_stylebox_override(&"panel", frame)
+	_phone = Phone.new()
 	parent.add_child(_phone)
-	var inner := VBoxContainer.new()
-	inner.add_theme_constant_override(&"separation", 14)
-	_phone.add_child(inner)
-	var status := Label.new()
-	status.text = "3:02 PM"
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.add_theme_font_size_override(&"font_size", 15)
-	status.add_theme_color_override(&"font_color", Color(1, 1, 1, 0.55))
-	inner.add_child(status)
-	_phone_header = Label.new()
-	_phone_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_phone_header.add_theme_font_size_override(&"font_size", 21)
-	inner.add_child(_phone_header)
-	var rule := ColorRect.new()
-	rule.custom_minimum_size.y = 1
-	rule.color = Color(1, 1, 1, 0.12)
-	inner.add_child(rule)
-	_phone_list = VBoxContainer.new()
-	_phone_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_phone_list.add_theme_constant_override(&"separation", 10)
-	inner.add_child(_phone_list)
-	_phone.hide()
+	_phone.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)

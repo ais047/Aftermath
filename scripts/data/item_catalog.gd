@@ -10,6 +10,8 @@ const ITEMS := [
 	preload("res://resources/items/plate_carrier.tres"),
 	preload("res://resources/items/flashbang.tres"),
 	preload("res://resources/items/breaching_charge.tres"),
+	preload("res://resources/items/lockpick.tres"),
+	preload("res://resources/items/haligan.tres"),
 ]
 
 

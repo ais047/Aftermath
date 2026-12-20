@@ -5,30 +5,69 @@ extends CharacterBody3D
 ## Perception, shooting in WeaponHandler.
 
 signal died(unit: Unit, killer: Unit)
+## A suspect surrendered, ran, fought, was cuffed or got away.
+signal custody_changed(unit: Unit)
+## A fugitive slipped a tackle.
+signal broke_free
 
 enum Team { OPERATORS, HOSTILES }
 ## How a hostile behaves when it can't see anyone. GUARD holds its post;
-## ACTIVE_SHOOTER moves between rooms firing (heard, never shown).
-enum HostileRole { GUARD, ACTIVE_SHOOTER }
+## ACTIVE_SHOOTER moves between rooms firing (heard, never shown);
+## FUGITIVE hides, and when found surrenders, runs or (rarely) fights
+## (FugitiveAction).
+enum HostileRole { GUARD, ACTIVE_SHOOTER, FUGITIVE }
+## A fugitive's situation. Only FIGHTING makes one a threat: operators don't
+## shoot someone who is running or has given up.
+enum Custody { FREE, SURRENDERED, FLEEING, FIGHTING, IN_CUSTODY, ESCAPED }
 
 const BASE_SPEED := 4.0
 const EYE_HEIGHT := 1.5
 ## Eye height crouched behind cover: low furniture hides the unit, and it
 ## can't see over it either.
 const CROUCH_EYE_HEIGHT := 0.95
+const DOWN_EYE_HEIGHT := 0.45
+## Tactics from which they work as a team: bounds, held doors, split angles.
+const TRAINED := 50
 const UNDER_FIRE_WINDOW := 1.5
+## Rushing pace in the open, from the worst Cardio to the best.
+const SPRINT_MIN := 1.15
+const SPRINT_MAX := 1.5
+## This close to a known enemy a rush slows to a fast walk, weapon up.
+const RUSH_CLOSE := 5.0
+const RUSH_CLOSE_PACE := 0.95
+## Reloading on the run instead of stopping.
+const RUSH_RELOAD_PACE := 0.65
+## Seconds to shoulder through an unlocked door, or find it's locked, at a run.
+const RUSH_DOOR_TIME := 0.12
+## Close enough to be handed a tool (m).
+const TOOL_REACH := 3.5
 const TEAM_COLORS := {
 	Team.OPERATORS: Color(0.25, 0.5, 0.85),
 	Team.HOSTILES: Color(0.8, 0.25, 0.2),
 }
+## Teammates closer than this (m) shuffle apart; standing ones put up with a
+## little less, so a stack doesn't fidget.
+const ELBOW_ROOM := 0.65
+const ELBOW_ROOM_STANDING := 0.6
+## This much too close (m) is a full push.
+const ELBOW_PRESS := 0.3
+## How fast they step aside, and the most it slows someone behind a teammate
+## going the same way (share of their pace).
+const STEP_ASIDE := 1.8
+const FILE_BRAKE := 0.6
+## Caught on a corner this long (s): plan the path again from here.
+const SNAG_TIME := 0.3
 const LAYER_WORLD := 1
 const LAYER_OPERATORS := 2
 const LAYER_HOSTILES := 4
 
 @export var team := Team.OPERATORS
 @export var hostile_role := HostileRole.GUARD
-## Mission tempo (see Posture). Set by the mission before spawning.
-@export var posture := Posture.Kind.DYNAMIC
+## Mission tempo (see Posture). Set by the mission before spawning. An order
+## with an approach of its own overrides it until it's done.
+@export var posture := Posture.Kind.DYNAMIC:
+	get:
+		return Posture.APPROACH_KIND.get(approach, posture)
 @export var turn_speed := 10.0
 @export var show_debug := true
 
@@ -48,10 +87,14 @@ signal damaged(amount: float, source: Unit)
 var min_health := 0.0
 ## Out of play: hidden, not thinking, not seen or heard (see set_dormant).
 var dormant := false
+## Has run a 1:1 mockup of this raid: less wary of what's round the corner.
+var rehearsed := false
+## Fugitives and surrendered guards.
+var custody := Custody.FREE
 
-## Seconds of panic left after breaking under fire, and where it came from.
-var panic_until := -1000.0
-var panic_source := Vector3.ZERO
+var nerve := Nerve.new()
+## Where they've been hit (see Wounds).
+var wounds := Wounds.new()
 ## Last time a shot hit or passed close by: suppression (see is_under_fire).
 var last_shot_at_time := -1000.0
 
@@ -80,6 +123,20 @@ var following := false
 ## The room a "clear this room" order is for: the unit stays at its point of
 ## domination once the entry into it is done (CqbCoordinator).
 var order_room: Room
+## For a hallway order: clear only around this point (INF: the whole room).
+var order_area := Vector3.INF
+## The doorway the player picked to go in through, until the entry starts.
+var order_door: Doorway
+## How the player wants the current order done (Posture.Approach).
+var approach := Posture.Approach.AUTO
+## Ordered to rush (double right-click): sprint, no stacking, straight in.
+var rushing: bool:
+	get:
+		return approach == Posture.Approach.RUSH
+## Story: only goes where it's told, never to the gunfire by itself.
+var orders_only := false
+## Story: an active shooter who stays put and silent until the scene needs him.
+var staged := false
 ## Number on the squad bar and the 1–0 keys (operators only; 0 = none).
 var squad_number := 0
 
@@ -87,8 +144,15 @@ var squad_number := 0
 ## "check" (trying the handle), "open" or "breach". Empty when not.
 var door_job: Dictionary = {}
 var _door_scan := 0.0
+var _snagged := 0.0
 ## Stunned by a flashbang or charge until this time (see stun).
 var stunned_until := -1000.0
+## Flashed, hit, startled: passing effects still wearing off.
+var status := Status.new()
+var _status_label: Label3D
+## Where the last shot at this unit came from.
+var _shot_from := Vector3.INF
+var _shot_by: Unit
 ## Hiding crouched behind cover (suspects placed at hide spots): doesn't
 ## leave the spot to investigate, and stands up only if it has to move.
 var crouching := false:
@@ -107,6 +171,11 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var model: UnitModel
 ## Civilian clothes instead of a uniform (the player in the prologue).
 var plain_clothes := false
+## What a hostile may look like (HostileTypeData.looks); empty for anyone.
+var looks: Array[String] = []
+## Blue gun and paint rounds. Enough hits and they're out: they play dead where
+## they are.
+var training := false
 @onready var nav_agent: NavigationAgent3D = $NavigationAgent3D
 @onready var perception: Perception = $Perception
 @onready var weapon: WeaponHandler = $WeaponHandler
@@ -129,19 +198,31 @@ func _ready() -> void:
 		loadout = ItemCatalog.starter_loadout()
 	add_to_group(&"units")
 	collision_layer = LAYER_OPERATORS if team == Team.OPERATORS else LAYER_HOSTILES
-	collision_mask = LAYER_WORLD | LAYER_OPERATORS | LAYER_HOSTILES
+	# Teammates aren't solid to each other: one standing in a doorway would
+	# hold up everyone behind. They make room instead (_make_room).
+	collision_mask = LAYER_WORLD | (LAYER_HOSTILES if team == Team.OPERATORS else LAYER_OPERATORS)
 	_build_model()
 	debug_label.visible = show_debug
+	_make_status_label()
 	if team == Team.HOSTILES and hostile_role == HostileRole.GUARD:
 		# Guards only react to fighting close by; they don't leave posts for distant shots.
 		perception.hearing_range = 12.0
 	weapon.setup(loadout.primary, loadout.secondary)
 	weapon.weapon_changed.connect(model.show_weapon)
+	nerve.setup(data)
 	brain.setup()
 
 
 func _physics_process(delta: float) -> void:
 	time += delta
+	nerve.update(self, delta)
+	status.recover(delta, nerve.supported)
+	_update_status_label()
+	if wounds.recover(delta, nerve.supported):
+		brain.think_now()
+	# A hit rocks the body back. A near miss only dips the shoulders.
+	visual.rotation.x = -0.38 * nerve.stagger / Nerve.STAGGER
+	visual.position.y = -0.22 * nerve.hesitate / Nerve.DUCK
 	var horizontal := Vector3.ZERO
 	if not door_job.is_empty():
 		_work_door(delta)
@@ -160,24 +241,101 @@ func _physics_process(delta: float) -> void:
 		else:
 			var to_next := nav_agent.get_next_path_position() - global_position
 			to_next.y = 0.0
+			# Off the navmesh (a hide spot tucked behind furniture): step back
+			# onto it first, or the path never gets going.
+			var onto := floor_beside() - global_position
+			onto.y = 0.0
+			if onto.length_squared() > 0.3 * 0.3:
+				to_next = onto
 			if to_next.length_squared() > 0.0001:
 				horizontal = to_next.normalized() * move_speed()
+	if nerve.stagger > 0.0 or nerve.hesitate > 0.0 or is_down():
+		horizontal = Vector3.ZERO
+	else:
+		horizontal = _make_room(horizontal)
 	velocity.x = horizontal.x
 	velocity.z = horizontal.z
 	velocity.y = 0.0 if is_on_floor() else velocity.y - _gravity * delta
 	move_and_slide()
-	_update_facing(delta, horizontal)
+	if _moving and is_on_wall() and horizontal.length() > 0.5 and get_real_velocity().length() < horizontal.length() * 0.3:
+		_snagged += delta
+		if _snagged > SNAG_TIME:
+			_snagged = 0.0
+			nav_agent.target_position = nav_agent.target_position
+	else:
+		_snagged = 0.0
+	_update_facing(delta, horizontal if _moving else Vector3.ZERO)
 	if show_debug:
 		# Just who it is; what they're doing is on the squad bar.
 		debug_label.text = data.callsign if squad_number == 0 else "%d %s" % [squad_number % 10, data.callsign]
+		if Mind.show and brain.mind and brain.mind.reason:
+			debug_label.text += "\n" + brain.mind.reason
+
+
+## A small tag above the name. As its child it's hidden whenever the name is.
+func _make_status_label() -> void:
+	_status_label = Label3D.new()
+	_status_label.position.y = 0.28
+	_status_label.pixel_size = debug_label.pixel_size
+	_status_label.billboard = debug_label.billboard
+	_status_label.no_depth_test = true
+	_status_label.font_size = 18
+	_status_label.outline_size = 6
+	debug_label.add_child(_status_label)
+
+
+func _update_status_label() -> void:
+	var kind := status.worst()
+	if is_dead or kind < 0:
+		_status_label.text = ""
+		return
+	_status_label.text = Status.NAMES[kind]
+	var fade := 0.35 + 0.65 * status.strength(kind as Status.Kind)
+	_status_label.modulate = Color(Status.COLORS[kind], fade)
+	_status_label.outline_modulate = Color(0.0, 0.0, 0.0, fade)
+
+
+## Adjusts a step so teammates don't end up inside each other. Someone walking
+## goes round and is never stopped; someone standing is nudged out of the way.
+func _make_room(step: Vector3) -> Vector3:
+	var walking := step.length_squared() > 0.01
+	var ahead := step.normalized()
+	var reach := ELBOW_ROOM if walking else ELBOW_ROOM_STANDING
+	var push := Vector3.ZERO
+	var brake := 0.0
+	for other in teammates():
+		var away := global_position - other.global_position
+		away.y = 0.0
+		var gap := away.length()
+		if gap >= reach:
+			continue
+		# Right on top of each other: any direction, opposite for each.
+		away = away / gap if gap > 0.01 else Vector3.RIGHT * (1.0 if get_index() > other.get_index() else -1.0)
+		var press := minf((reach - gap) / ELBOW_PRESS, 1.0)
+		if walking and away.dot(ahead) < 0.0:
+			if other.velocity.dot(ahead) > 0.5:
+				# In file: ease off rather than walk into their back.
+				brake = maxf(brake, press)
+			# Past them on the side there's already more room (right if neither).
+			var side := away - ahead * away.dot(ahead)
+			away = side.normalized() if side.length() > 0.05 else ahead.cross(Vector3.UP)
+		push += away * press
+	if push == Vector3.ZERO:
+		return step
+	push = push.limit_length(1.0) * STEP_ASIDE
+	if not walking:
+		return push
+	return (step * (1.0 - brake * FILE_BRAKE) + push).limit_length(step.length())
 
 
 # --- Movement and facing --------------------------------------------------------
 
 func move_speed() -> float:
 	var skill := lerpf(0.8, 1.2, data.mobility / 100.0)
-	var burden := clampf(1.0 - loadout.total_weight() * 0.02 * lerpf(1.2, 0.6, data.mobility / 100.0), 0.5, 1.0)
-	return BASE_SPEED * skill * burden * tempo()
+	var burden := clampf(1.0 - loadout.total_weight() * 0.02 * lerpf(1.2, 0.6, data.strength / 100.0), 0.5, 1.0)
+	var wounded := health < max_health * Nerve.WOUND_THRESHOLD and min_health <= 0.0
+	var hurt := minf(Nerve.WOUND_PACE if wounded else 1.0, wounds.pace())
+	return BASE_SPEED * skill * burden * tempo() * hurt * (status.pace() if min_health <= 0.0 else 1.0)
 
 
 ## Speed multiplier from the situation: an entry task's pace, or the
@@ -185,10 +343,38 @@ func move_speed() -> float:
 func tempo() -> float:
 	if tempo_override > 0.0:
 		return tempo_override
+	if is_waiting_on_weapon():
+		return 0.0
 	if not cqb_task.is_empty():
 		return cqb_task.speed
+	if posture == Posture.Kind.ACTIVE_THREAT:
+		return rush_pace()
 	var settings := Posture.settings(posture)
-	return settings.cautious_speed if perception.has_threat else settings.open_speed
+	if not perception.has_threat:
+		return settings.open_speed
+	return lerpf(settings.cautious_speed, settings.open_speed, 0.5) if rehearsed else settings.cautious_speed
+
+
+## Sprint to the trouble, then slow enough to shoot on the last few metres.
+func rush_pace() -> float:
+	if weapon.is_busy():
+		return RUSH_RELOAD_PACE
+	var contact := perception.latest_unseen_contact()
+	if perception.has_visible_enemy() or (contact and global_position.distance_to(contact.last_position) < RUSH_CLOSE):
+		return RUSH_CLOSE_PACE
+	# Nobody sprints on a shot leg.
+	return 1.0 if wounds.legs else lerpf(SPRINT_MIN, SPRINT_MAX, data.cardio / 100.0)
+
+
+## Reloading or changing weapons with nothing in sight: hold where you are
+## rather than walk into unchecked space with the weapon down. A push
+## through a doorway doesn't stop (never freeze in the fatal funnel), and
+## actions that set tempo_override (cover, a fight on the move) keep going.
+## A rush doesn't stop either: it reloads on the run.
+func is_waiting_on_weapon() -> bool:
+	if not weapon.is_busy() or perception.has_visible_enemy() or posture == Posture.Kind.ACTIVE_THREAT:
+		return false
+	return cqb_task.is_empty() or cqb_task.kind in ["stack", "clear"]
 
 
 func go_to(point: Vector3) -> void:
@@ -197,6 +383,31 @@ func go_to(point: Vector3) -> void:
 		door_job = {}
 	nav_agent.target_position = point
 	_moving = true
+
+
+## The nearest walkable floor this unit can step straight out to: its own
+## position, unless it is tucked behind furniture off the navmesh. The plain
+## closest navmesh point can be on the far side of a wall.
+func floor_beside() -> Vector3:
+	var map := nav_agent.get_navigation_map()
+	var closest := NavigationServer3D.map_get_closest_point(map, global_position)
+	if Vector2(closest.x - global_position.x, closest.z - global_position.z).length() <= 0.3:
+		return closest
+	var best := closest
+	var best_distance := INF
+	var knee := Vector3.UP * 0.4
+	for ring in [0.8, 1.4, 2.0, 2.6]:
+		for i in 16:
+			var offset := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / 16.0) * float(ring)
+			var point := NavigationServer3D.map_get_closest_point(map, global_position + offset)
+			var distance := Vector2(point.x - global_position.x, point.z - global_position.z).length()
+			if distance < best_distance and perception.has_line_of_sight(
+					global_position + knee, Vector3(point.x, global_position.y, point.z) + knee):
+				best = point
+				best_distance = distance
+		if best_distance < INF:
+			break
+	return best
 
 
 func stop() -> void:
@@ -245,6 +456,8 @@ func _update_facing(delta: float, horizontal: Vector3) -> void:
 	var direction: Vector3
 	if not door_job.is_empty():
 		direction = (door_job.door as Door).global_position - global_position
+	elif _is_turning_to_fire():
+		direction = _shot_from - global_position
 	elif _has_look_target:
 		direction = _look_target - global_position
 	elif horizontal.length_squared() > 0.01:
@@ -258,6 +471,15 @@ func _update_facing(delta: float, horizontal: Vector3) -> void:
 	visual.rotation.y = lerp_angle(visual.rotation.y, yaw, 1.0 - exp(-turn_speed * delta))
 
 
+## Being shot at by someone he can't see comes before whatever he was covering,
+## however far off it is. Not for those who have lost it.
+func _is_turning_to_fire() -> bool:
+	if is_instance_valid(_shot_by) and perception.leaves_to_others(_shot_by, _shot_from):
+		return false
+	return _shot_from != Vector3.INF and is_under_fire() and min_health <= 0.0 and not orders_only and is_threat() \
+			and not is_down() and not is_stunned() and not brain.current is PanicAction and not perception.has_visible_enemy()
+
+
 # --- Orders ---------------------------------------------------------------------
 
 ## Sends the unit to a point. queued adds it after the existing orders instead
@@ -269,6 +491,9 @@ func give_order(point: Vector3, facing_direction := Vector3.ZERO, queued := fals
 		orders.clear()
 		order_facings.clear()
 		order_room = null
+		order_area = Vector3.INF
+		order_door = null
+		approach = Posture.Approach.AUTO
 		# A new order from the player overrides any room entry in progress.
 		cqb_task = {}
 	if facing_direction == Vector3.ZERO:
@@ -284,6 +509,9 @@ func follow_team() -> void:
 	order_facings.clear()
 	cqb_task = {}
 	order_room = null
+	order_area = Vector3.INF
+	order_door = null
+	approach = Posture.Approach.AUTO
 	following = true
 
 
@@ -298,8 +526,16 @@ func follow_point(point: Vector3, facing_direction: Vector3) -> void:
 func clear_orders() -> void:
 	orders.clear()
 	order_facings.clear()
+	order_door = null
+	approach = Posture.Approach.AUTO
 	cqb_task = {}
 	stop()
+
+
+## Drops the order it's on and moves to the next one, if any.
+func remove_first_order() -> void:
+	orders.pop_front()
+	order_facings.pop_front()
 
 
 ## Removes the last queued waypoint (undo). Stops if none are left.
@@ -309,6 +545,8 @@ func remove_last_order() -> void:
 	orders.pop_back()
 	order_facings.pop_back()
 	if orders.is_empty():
+		order_door = null
+		approach = Posture.Approach.AUTO
 		cqb_task = {}
 		stop()
 
@@ -320,12 +558,22 @@ func complete_order() -> void:
 	orders.pop_front()
 	var facing_direction: Vector3 = order_facings.pop_front()
 	if orders.is_empty():
+		# A follower reaches a point on the trail all the time: FireTeam ends
+		# its rush when the whole team is there.
+		if not following:
+			approach = Posture.Approach.AUTO
 		stop()
 		face_direction(facing_direction)
 
 
 ## What the unit is doing, for the squad bar: its action, or the door job.
 func activity() -> String:
+	if is_down():
+		return "Freaking out" if wounds.freaked else "Knocked down"
+	if nerve.stagger > 0:
+		return "Staggered"
+	if nerve.stage != Nerve.Stage.STEADY:
+		return "%s · %s" % [Nerve.LABELS[nerve.stage], brain.current_label()]
 	if not door_job.is_empty():
 		return Breach.LABELS[door_job.method] if door_job.stage != "check" else "Check door"
 	var doing := brain.current_label()
@@ -379,16 +627,22 @@ func _door_in_path() -> Door:
 func _team_on_door(door: Door) -> bool:
 	if team != Team.OPERATORS:
 		return false
+	# Off the entry to make an arrest or check a contact: don't wait for a
+	# stack that may be standing here for the same reason.
+	if brain.current is ApprehendAction or brain.current is InvestigateAction:
+		return false
 	var cqb := get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
 	return cqb != null and cqb.is_handling(door.doorway)
 
 
 func _start_door_job(door: Door) -> void:
-	# Hostiles have the keys; operators try the handle before deciding.
-	if team == Team.HOSTILES or not door.locked:
+	# Hostiles have the keys; operators always try the handle before deciding.
+	if team == Team.HOSTILES:
 		door_job = {door = door, method = Breach.Method.OPEN, left = Breach.WORK_TIME[Breach.Method.OPEN], stage = "open"}
 	else:
 		door_job = {door = door, method = Breach.Method.OPEN, left = Breach.CHECK_TIME, stage = "check"}
+	if team == Team.OPERATORS and posture == Posture.Kind.ACTIVE_THREAT:
+		door_job.left = RUSH_DOOR_TIME
 
 
 func _work_door(delta: float) -> void:
@@ -401,15 +655,35 @@ func _work_door(delta: float) -> void:
 		return
 	match door_job.stage:
 		"check":
-			var choice := Breach.choose([self] as Array[Unit], posture)
-			door_job.method = choice[1]
 			door_job.stage = "breach"
-			door_job.left = Breach.WORK_TIME[door_job.method]
+			if door.locked:
+				var alone: Array[Unit] = [self]
+				door_job.method = Breach.force(alone, _keeping_quiet(), posture)[1]
+				if door_job.method == Breach.Method.KICK and _tool_beside(UtilityData.Kind.HALIGAN):
+					door_job.method = Breach.Method.PRY
+				door_job.left = Breach.work_time(self, door_job.method)
+			else:
+				door_job.method = Breach.Method.KICK if approach == Posture.Approach.BREACH else Breach.Method.OPEN
+				door_job.left = RUSH_DOOR_TIME if posture == Posture.Kind.ACTIVE_THREAT \
+						else Breach.WORK_TIME[door_job.method] - Breach.CHECK_TIME
 		_:
 			if Breach.perform(self, door, door_job.method):
 				door_job = {}
 			else:
 				door_job.left = Breach.WORK_TIME[door_job.method]
+
+
+## A teammate at his elbow has one to pass him.
+func _tool_beside(kind: UtilityData.Kind) -> bool:
+	return teammates().any(func(other: Unit) -> bool:
+		return other.global_position.distance_to(global_position) < TOOL_REACH and Breach.has_utility(other, kind))
+
+
+func _keeping_quiet() -> bool:
+	if approach != Posture.Approach.AUTO:
+		return approach == Posture.Approach.QUIET
+	var cqb := get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	return cqb != null and cqb.is_quiet()
 
 
 # --- Stun -----------------------------------------------------------------------
@@ -419,8 +693,10 @@ func _work_door(delta: float) -> void:
 func stun(seconds: float) -> void:
 	if is_dead:
 		return
+	feel(Nerve.Event.FLASH)
 	var duration := seconds * lerpf(1.3, 0.6, data.composure / 100.0)
 	stunned_until = maxf(stunned_until, time + duration)
+	status.add(Status.Kind.FLASHED, data, duration)
 	brain.think_now()
 
 
@@ -428,11 +704,11 @@ func is_stunned() -> bool:
 	return time < stunned_until
 
 
-## Aim at what most needs watching when not shooting: the nearest unchecked
-## space in sight (see ClearanceMap), else a known enemy's last position.
+## Aim at what most needs watching when not shooting: for operators the angle
+## they're covering (AngleWatch), else a known enemy's last position.
 func watch_threats() -> void:
-	if perception.has_threat:
-		look_at_point(perception.threat_point)
+	if perception.angle_point != Vector3.INF:
+		look_at_point(perception.angle_point)
 		return
 	var contact := perception.latest_unseen_contact()
 	if contact and global_position.distance_to(contact.last_position) < 12.0:
@@ -443,12 +719,94 @@ func watch_threats() -> void:
 
 # --- Combat ---------------------------------------------------------------------
 
+## Everyone on `side` who is still in play, except this unit.
+func others_on(side: Team) -> Array[Unit]:
+	var result: Array[Unit] = []
+	for node in get_tree().get_nodes_in_group(&"units"):
+		var other := node as Unit
+		if other and other != self and other.team == side and not other.is_dead:
+			result.append(other)
+	return result
+
+
+func teammates() -> Array[Unit]:
+	return others_on(team)
+
+
+func is_trained() -> bool:
+	return data.tactics >= TRAINED
+
+
+## The room a point is in, or the one this unit is in. Null outside.
+func room_at(point := Vector3.INF) -> Room:
+	return Room.find_at(get_tree().get_nodes_in_group(&"rooms"), global_position if point == Vector3.INF else point)
+
+
 func eye_position() -> Vector3:
+	if is_down():
+		return global_position + Vector3.UP * DOWN_EYE_HEIGHT
 	return global_position + Vector3.UP * (CROUCH_EYE_HEIGHT if crouching else EYE_HEIGHT)
 
 
 func is_enemy(other: Unit) -> bool:
 	return other.team != team
+
+
+## A surrendered guard is safe to approach for cuffing.
+func is_threat() -> bool:
+	return in_play() and (custody == Custody.FIGHTING or (custody == Custody.FREE and hostile_role != HostileRole.FUGITIVE))
+
+
+## Still to be dealt with: alive, and not cuffed or gone.
+func in_play() -> bool:
+	return not is_dead and custody != Custody.IN_CUSTODY and custody != Custody.ESCAPED
+
+
+# --- Fugitives ------------------------------------------------------------------
+
+func set_custody(value: Custody) -> void:
+	if custody == value or is_dead:
+		return
+	custody = value
+	# Whatever he was yelling a moment ago no longer fits.
+	if value in [Custody.SURRENDERED, Custody.IN_CUSTODY]:
+		get_tree().call_group(&"speech", &"hush", self)
+	match value:
+		Custody.SURRENDERED:
+			stop()
+			nerve.stagger = 0.0
+			nerve.hesitate = 0.0
+			if hostile_role == HostileRole.GUARD:
+				# A guard can kneel in a doorway while others still need to cross.
+				collision_layer = 0
+				collision_mask = LAYER_WORLD
+			crouching = false
+			model.pose = UnitModel.Pose.SURRENDER
+		Custody.FLEEING, Custody.FIGHTING:
+			crouching = false
+			model.pose = UnitModel.Pose.STAND
+		Custody.IN_CUSTODY:
+			stop()
+			model.pose = UnitModel.Pose.SURRENDER
+			# Out of the fight: nobody targets, hears or chases him now.
+			remove_from_group(&"units")
+			collision_layer = 0
+			collision_mask = LAYER_WORLD
+			brain.stop_thinking()
+			debug_label.text = "%s\nIn custody" % data.callsign
+			status.clear()
+			_update_status_label()
+			set_physics_process(false)
+		Custody.ESCAPED:
+			set_dormant(true)
+	custody_changed.emit(self)
+	brain.think_now()
+
+
+## Yells a line, shown over the unit for a few seconds. SpeechLayer keeps the
+## bubbles apart and the important ones in front.
+func shout(text: String, priority := SpeechLayer.Priority.COMMAND, seconds := 2.5) -> void:
+	get_tree().call_group(&"speech", &"say", self, text, TEAM_COLORS[team].lightened(0.55), priority, seconds)
 
 
 ## Hit or near-missed recently. Composure decides how much this costs in
@@ -457,20 +815,34 @@ func is_under_fire() -> bool:
 	return time - last_shot_at_time < UNDER_FIRE_WINDOW
 
 
+func is_shooting_at(enemy: Unit) -> bool:
+	return brain.current is EngageAction and perception.is_targeting(enemy)
+
+
+
 ## A shot at this unit, hit or miss: suppresses it, and lets it hear where
 ## the shot came from.
-func notice_shot(source: Unit) -> void:
+func notice_shot(source: Unit, missed := true) -> void:
+	if missed:
+		feel(Nerve.Event.MISS, source)
 	last_shot_at_time = time
-	if source and not is_dead:
+	if source and not is_dead and is_enemy(source):
+		_shot_from = source.global_position
+		_shot_by = source
 		perception.report_contact(source, source.global_position)
 
 
-func apply_damage(amount: float, source: Unit) -> void:
+## Shot by `source` with a round worth `amount`, landing on `zone`.
+func take_hit(amount: float, zone: Wounds.Zone, source: Unit) -> void:
 	if is_dead:
 		return
-	var protection := loadout.armor.protection if loadout.armor else 0.0
-	var taken := amount * (1.0 - protection)
-	if min_health > 0.0:
+	var story_safe := min_health > 0.0
+	if story_safe and zone == Wounds.Zone.HEAD:
+		zone = Wounds.Zone.CHEST
+	var taken := Wounds.damage(amount, zone, loadout.armor.protection if loadout.armor else 0.0)
+	if zone == Wounds.Zone.HEAD:
+		taken = maxf(taken, health)
+	if story_safe:
 		taken = minf(taken, maxf(health - min_health, 0.0))
 	health -= taken
 	damaged.emit(taken, source)
@@ -478,11 +850,41 @@ func apply_damage(amount: float, source: Unit) -> void:
 	last_shot_at_time = time
 	# A hit throws off your aim: re-acquire before the next shot.
 	weapon.flinch()
-	_check_panic(source)
+	feel(Nerve.Event.HIT, source)
 	if source:
 		perception.report_contact(source, source.global_position)
 	if health <= 0.0:
 		die(source)
+	elif not story_safe and not dormant and custody != Custody.SURRENDERED:
+		status.add(Status.Kind.HIT, data)
+		var was_down := is_down()
+		if wounds.add(zone, taken, data, nerve.supported):
+			_go_down()
+		elif not was_down:
+			shout(Wounds.CRIES[zone], SpeechLayer.Priority.DANGER, 1.5)
+
+
+## Off their feet. A suspect who has lost it is done fighting, unless he's an
+## active shooter or only playing one.
+func _go_down() -> void:
+	door_job = {}
+	if wounds.freaked and team == Team.HOSTILES and hostile_role != HostileRole.ACTIVE_SHOOTER and not training:
+		shout("I'm hit! Don't shoot!", SpeechLayer.Priority.SUSPECT)
+		set_custody(Custody.SURRENDERED)
+		model.pose = UnitModel.Pose.HURT
+		return
+	shout("I'm hit! I'm hit!" if wounds.freaked else "I'm down!", SpeechLayer.Priority.DANGER, 1.5)
+	brain.think_now()
+
+
+## On the floor from a wound: can't move or shoot.
+func is_down() -> bool:
+	return wounds.is_down()
+
+
+## Can't or won't take part in what the squad is doing right now.
+func is_unavailable() -> bool:
+	return is_down() or brain.mind.defies_orders()
 
 
 func _build_model() -> void:
@@ -531,20 +933,16 @@ func set_dormant(value: bool) -> void:
 		collision_layer = LAYER_OPERATORS if team == Team.OPERATORS else LAYER_HOSTILES
 
 
-func is_panicking() -> bool:
-	return time < panic_until
-
-
-## Active shooters may break when hit: the lower their composure, the likelier.
-func _check_panic(source: Unit) -> void:
-	if hostile_role != HostileRole.ACTIVE_SHOOTER or source == null or is_panicking() or health <= 0.0:
-		return
-	if randf() < 0.6 * (1.0 - data.composure / 100.0):
-		panic_until = time + randf_range(2.5, 4.0)
-		panic_source = source.global_position
+## Dormant actors, noncombatants and the story-safe player keep their scripted behaviour.
+func feel(event: Nerve.Event, source: Unit = null) -> void:
+	if min_health <= 0.0 and not dormant and is_threat():
+		nerve.add(event, source.eye_position() if source else Vector3.INF)
 
 
 func die(killer: Unit) -> void:
+	for friend in teammates():
+		if friend.perception.can_see(self):
+			friend.feel(Nerve.Event.LOSS, killer)
 	is_dead = true
 	health = 0.0
 	stop()
@@ -553,10 +951,13 @@ func die(killer: Unit) -> void:
 	collision_layer = 0
 	collision_mask = LAYER_WORLD
 	set_physics_process(false)
-	visual.rotation.x = -PI / 2.0
-	visual.position.y = 0.14
+	visual.rotation.x = 0.0
+	visual.position.y = 0.0
+	model.go_down(killer == null or facing().dot(killer.global_position - global_position) >= 0.0)
 	$TeamDisc.hide()
-	debug_label.text = "%s\nKIA" % data.callsign
+	debug_label.text = "%s\n%s" % [data.callsign, "Out" if training else "KIA"]
+	status.clear()
+	_update_status_label()
 	if killer:
 		killer.kills += 1
 	died.emit(self, killer)

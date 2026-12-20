@@ -1,0 +1,121 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/ash.tres" id="ash"]
+
+[ext_resource type="Material" path="res://assets/materials/leaf.tres" id="leaf"]
+
+[ext_resource type="Material" path="res://assets/materials/oak.tres" id="oak"]
+
+[ext_resource type="Material" path="res://assets/materials/pine.tres" id="pine"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("oak")
+size = Vector3(0.14, 2.2, 0.14)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("oak")
+size = Vector3(0.14, 2.2, 0.14)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("pine")
+size = Vector3(0.38, 1.3, 0.09)
+
+[sub_resource type="BoxMesh" id="m3"]
+material = ExtResource("leaf")
+size = Vector3(0.38, 1.3, 0.09)
+
+[sub_resource type="BoxMesh" id="m4"]
+material = ExtResource("ash")
+size = Vector3(0.38, 1.3, 0.09)
+
+[sub_resource type="BoxMesh" id="m5"]
+material = ExtResource("pine")
+size = Vector3(0.38, 1.3, 0.09)
+
+[sub_resource type="BoxMesh" id="m6"]
+material = ExtResource("leaf")
+size = Vector3(0.38, 1.3, 0.09)
+
+[sub_resource type="BoxMesh" id="m7"]
+material = ExtResource("ash")
+size = Vector3(0.38, 1.3, 0.09)
+
+[sub_resource type="BoxMesh" id="m8"]
+material = ExtResource("pine")
+size = Vector3(0.38, 1.3, 0.09)
+
+[sub_resource type="BoxMesh" id="m9"]
+material = ExtResource("leaf")
+size = Vector3(0.38, 1.3, 0.09)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(3, 0.5, 0.14)
+
+[node name="camouflage_net" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(3, 0.26)
+placement = 3
+clearance = 0.8
+cover = 0
+room_kinds = PackedStringArray("compound", "yard")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(-1.43, 1.1, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(1.43, 1.1, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(-1.29, 1.545, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+metadata/paint = true
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(-0.92, 1.495, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+
+[node name="Part4" type="MeshInstance3D" parent="."]
+position = Vector3(-0.55, 1.445, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m4")
+
+[node name="Part5" type="MeshInstance3D" parent="."]
+position = Vector3(-0.18, 1.395, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m5")
+metadata/paint = true
+
+[node name="Part6" type="MeshInstance3D" parent="."]
+position = Vector3(0.19, 1.395, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m6")
+
+[node name="Part7" type="MeshInstance3D" parent="."]
+position = Vector3(0.56, 1.445, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m7")
+
+[node name="Part8" type="MeshInstance3D" parent="."]
+position = Vector3(0.93, 1.495, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m8")
+metadata/paint = true
+
+[node name="Part9" type="MeshInstance3D" parent="."]
+position = Vector3(1.3, 1.545, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m9")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.25, 0)
+shape = SubResource("c0")

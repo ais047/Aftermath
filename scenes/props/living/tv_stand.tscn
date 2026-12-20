@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="PackedScene" path="res://assets/models/props/tv_stand.glb" id="model"]
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(1.7, 0.55, 0.5)
+
+[sub_resource type="BoxShape3D" id="c1"]
+size = Vector3(1.36, 1.23, 0.1)
+
+[node name="tv_stand" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1.7, 0.5)
+placement = 0
+clearance = 1.2
+cover = 1
+room_kinds = PackedStringArray("living", "lounge")
+
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(1.7, 0, 0, 0, 1.23, 0, 0, 0, 0.535, 0, 0, -0.0175)
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.275, 0)
+shape = SubResource("c0")
+
+[node name="Body1" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.615, 0)
+shape = SubResource("c1")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(1.61, 0, 0)

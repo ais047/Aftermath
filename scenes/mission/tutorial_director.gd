@@ -5,9 +5,13 @@ extends Node
 ## 1. Story, with you still in your car; the officer flees the building.
 ## 2. You step out. Lessons with time frozen: camera, select, move, route, go.
 ## 3. The hunt. Things are taught the first time they happen (time freezes
-##    for each): the entrance scene with the officer, gunfire, contact, being
-##    hit, a room, the locked classrooms, the first kill. The second gunman
-##    stays out of play until the first is down.
+##    for each): gunfire, contact, being hit, a room, the locked classrooms,
+##    the first kill. First, though, you run to the officer behind his cruiser
+##    and ask him to go in with you. That plays live, until shots inside end
+##    it. They keep going off until you're told to move in: you never go
+##    anywhere by yourself here. The gunmen stay put and silent until their
+##    cue (Unit.staged), and the second stays out of play until the first is
+##    down.
 ## 4. The aftermath: you kneel with your hands on your head, County comes in
 ##    with rifles up, and Kemp, last in and shaking, shoots you. Then a
 ##    debrief card, then the base.
@@ -17,12 +21,18 @@ extends Node
 ## ending to it.
 
 const HUB_SCENE := "res://scenes/hub/hub.tscn"
-## Where the move lesson points: just outside the school's front doors.
+## Just inside the school's front doors: where you head after the officer.
 const DOORS := Vector3(-13.0, 0.0, 0.0)
-## Getting this close to the entrance (the only way in) plays the scene where
-## you try to take the officer in with you.
-const ENTRANCE := Vector3(-14.0, 0.0, 0.0)
-const ENTRANCE_TRIGGER := 4.0
+## How far from the officer you stop to talk, and how close counts as there.
+const TALK_DISTANCE := 1.4
+const TALK_REACH := 0.7
+## Never stuck on the way to him: talk from wherever you are after this long.
+const TALK_RUN_LIMIT := 12.0
+## Seconds between shots inside while you wait to be told to move in.
+const SHOTS_MIN := 3.0
+const SHOTS_MAX := 5.5
+## What an order is besides its points.
+const KEPT_WITH_ORDERS: Array[StringName] = [&"order_room", &"order_area", &"order_door", &"approach"]
 ## Where the officer is when the shooting starts: deep in the main hall.
 const OFFICER_START := Vector3(-4.0, 0.0, 0.3)
 ## County's ETA in the story, for the debrief.
@@ -47,6 +57,9 @@ var _focus_tween: Tween
 var _officer: UnitModel
 var _officer_cover: Transform3D
 var _officer_move: Tween
+## Where you talk to him, and an order to move in given before he's done.
+var _talk_at := Vector3.ZERO
+var _plan := {}
 
 ## The second gunman, held out of play until the first is down.
 var _second_shooter: Unit
@@ -54,9 +67,6 @@ var _second_shooter: Unit
 ## The outro's figures: County deputies, and where each (and Kemp) ends up.
 var _deputies: Array[UnitModel] = []
 var _walks := {}  # UnitModel -> {tween, end, face}
-## The shouted line over someone's head, if any (cleared on the next line).
-var _bubble: Label3D
-
 ## Things that have happened and haven't been taught yet.
 var _pending := {}
 ## Things already taught (each only once).
@@ -106,6 +116,8 @@ func _run() -> void:
 	you.damaged.connect(_on_you_damaged)
 	for hostile: Unit in mission.hostiles:
 		hostile.damaged.connect(_on_hostile_damaged)
+		hostile.staged = true
+	you.orders_only = true
 	_hold_back_second_shooter()
 
 	# Story, with time frozen and you still in the car. No fog for the story:
@@ -143,18 +155,25 @@ func _run() -> void:
 		func() -> bool: return not squad.selected.is_empty(), over)
 	_remove_marker(arrow)
 
-	var ring := _ground_marker(DOORS, "Right-click here")
-	await objectives.task("Get to the doors",
-		"%s the ground to move there. You pick [i]where[/i]; your training handles [i]how[/i]." % k.call("Right-click"),
+	_officer.set_meta(SquadCommand.PERSON_NAME, "Officer Kemp")
+	_officer.add_to_group(SquadCommand.PEOPLE)
+	arrow = _label_marker(_officer, "▼", Vector3(0, 2.2, 0), Color(1.0, 0.85, 0.4))
+	await objectives.task("Get to the officer",
+		"He's armed, and two is better than one. %s Officer Kemp to run over to him. Point at someone and they light up if you can go to them." % k.call("Right-click"),
 		func() -> bool: return you.has_order, over)
-	_remove_marker(ring)
+	_remove_marker(arrow)
 
-	await objectives.tip("Plan a route",
-		"%s queues waypoints into a route. %s removes the last one. The line on the floor is your path." % [k.call("Shift + Right-click"), k.call("Backspace")])
 	await objectives.task("Go",
 		"Time is frozen and you can still give orders. Press %s to let it run. Press it again any time to stop and plan." % k.call("Space"),
-		func() -> bool: return not get_tree().paused, over)
+		func() -> bool:
+			if get_tree().paused:
+				return false
+			_officer_first(you)
+			return true,
+		over)
 	_clock_started = true
+	await _ask_officer(you)
+	await _wait_for_move_in(you)
 
 	# The hunt: teach things as they happen.
 	while not _mission_over:
@@ -163,22 +182,23 @@ func _run() -> void:
 			if _mission_over:
 				break
 		objectives.status("Find the gunmen",
-			"Follow the gunfire.\n[b]Gunmen down: %d[/b]" % (mission.hostiles.size() - mission.alive_hostiles()))
+			"Follow the gunfire.\n[b]Gunmen down: %d of %d[/b]" % [mission.hostiles.size() - mission.alive_hostiles(), mission.hostiles.size()])
 		await get_tree().process_frame
 
 
 ## Plays the most important thing that has happened and not been taught yet.
 func _teach_next(you: Unit) -> void:
 	var k := ObjectivePanel.key
-	if _once(&"officer", you.global_position.distance_to(ENTRANCE) < ENTRANCE_TRIGGER):
-		await _scene(StoryText.SRO_REFUSES)
-	elif _once(&"one_down", _pending.has(&"kill")):
+	if _once(&"one_down", _pending.has(&"kill")):
 		await _lesson("One down",
-			"He's down. But Kemp's call said [i]shots[/i], plural, from more than one place. Keep moving.")
+			"He's down. Kemp said there are two gunmen, so there's one left. Keep moving.")
 		_release_second_shooter()
 	elif _once(&"gunfire", _pending.has(&"gunfire")):
 		await _lesson("Follow the gunfire",
-			"The [color=#ff8070]Shots fired[/color] alert says where it came from. With lives at stake you don't clear room by room: you go straight to the shooting. Give no order and you'll head for it on your own.")
+			"The [color=#ff8070]Shots fired[/color] alert says where it came from. With lives at stake you don't clear room by room: you go straight to the shooting. You won't move without an order, so send yourself there.")
+	elif _once(&"doors", _room_name(you) == "Main hall"):
+		await _lesson("Doors",
+			"%s a door to go in through it, the way the [b]Quiet / Loud[/b] switch at the bottom says. Quiet tries the handle and picks the lock. Loud breaks it in, which is faster and turns heads. Click it or press %s to switch. %s twice to just run in." % [k.call("Right-click"), k.call("X"), k.call("Right-click")])
 	elif _once(&"contact", you.perception.has_visible_enemy()):
 		await _lesson("Contact",
 			"You shoot on your own. [b]Reflexes[/b] decide how fast you react, [b]Aim[/b] how often you hit, [b]Composure[/b] how steady you stay under fire. Your job is to put yourself where you win the fight.")
@@ -187,9 +207,123 @@ func _teach_next(you: Unit) -> void:
 			"No armor today. Your operators will have it, and how badly they're hurt decides how long they sit out. Press %s any time to stop and think." % k.call("Space"))
 	elif _once(&"room", _in_side_room(you)):
 		await _lesson("Rooms",
-			"Through a door you check the corners first. The label over your head shows what you're doing, and the top bar's [b]Cleared[/b] shows how much of the school has been seen.")
+			"%s inside a room to clear it. You check the corners first. The label over your head shows what you're doing, and the top bar's [b]Cleared[/b] shows how much of the school has been seen." % k.call("Right-click"))
 	elif _once(&"wing", _room_name(you) == "Classroom wing"):
 		await _scene(StoryText.CLASSROOM_WING)
+
+
+## Nobody goes in before asking the officer for help: you run to him whatever
+## you were told. The scene plays live and is the same every time: shots go
+## off inside partway through, and that ends the argument.
+func _ask_officer(you: Unit) -> void:
+	if _officer == null or _mission_over:
+		return
+	objectives.status("Get the officer to help", "He's behind his cruiser. Ask him to go in with you.")
+	var run_until := you.time + TALK_RUN_LIMIT
+	while not _mission_over and Flat.of(you.global_position).distance_to(Flat.of(_talk_at)) > TALK_REACH and you.time < run_until:
+		if not you.has_order or you.order_position != _talk_at:
+			_keep_plan(you)
+			you.give_order(_talk_at, _officer.global_position - _talk_at)
+		await get_tree().physics_frame
+	mission.speech.figures.assign([you, _officer])
+	for line: Array in StoryText.SRO_REFUSES:
+		if _mission_over:
+			return
+		if line.size() > 3 and line[3] == "shots":
+			_shots_inside()
+		_say(line)
+		var until := you.time + float(line[2])
+		while not _mission_over and you.time < until:
+			_keep_plan(you)
+			var face := _officer.global_position - you.global_position
+			you.cqb_task = {kind = "talk", label = "Talk to officer", point = you.global_position, face = face, speed = 1.0}
+			await get_tree().physics_frame
+	mission.speech.clear()
+	mission.speech.figures.clear()
+	_officer.remove_from_group(SquadCommand.PEOPLE)
+	you.cqb_task = {}
+
+
+## He won't come. You wait, with shots going off inside, until you're told to
+## move in. Sent in while he was still talking: that counts.
+func _wait_for_move_in(you: Unit) -> void:
+	if _mission_over:
+		return
+	if not _plan.is_empty():
+		for i in _plan.points.size():
+			you.give_order(_plan.points[i], _plan.facings[i], i > 0)
+		for key: StringName in KEPT_WITH_ORDERS:
+			you.set(key, _plan[key])
+	var k := ObjectivePanel.key
+	var arrow := _label_marker(mission, "Move in\n▼", DOORS + Vector3.UP * 3.4, Color(1.0, 0.85, 0.4))
+	arrow.font_size = 60
+	var next_shots := you.time + randf_range(SHOTS_MIN, SHOTS_MAX)
+	objectives.status("Move in",
+		"He's not coming. It's you. %s the front doors when you're ready.\n%s adds another stop, and %s removes the last one." % [
+			k.call("Right-click"), k.call("Shift + Right-click"), k.call("Backspace")])
+	while not _mission_over and not _leads_inside(you):
+		if you.time >= next_shots:
+			next_shots = you.time + randf_range(SHOTS_MIN, SHOTS_MAX)
+			_shots_inside()
+		await get_tree().physics_frame
+	_remove_marker(arrow)
+	# From here the gunmen are loose, and what you hear next is worth a lesson.
+	_pending.erase(&"gunfire")
+	for hostile: Unit in mission.hostiles:
+		hostile.staged = false
+
+
+## Gunfire from whoever is in play inside.
+func _shots_inside() -> void:
+	for hostile: Unit in mission.hostiles:
+		if not hostile.is_dead and not hostile.dormant:
+			Hearing.gunfire(hostile)
+			return
+
+
+func _leads_inside(you: Unit) -> bool:
+	return you.has_order and Room.find_at(get_tree().get_nodes_in_group(&"rooms"), you.orders.back()) != null
+
+
+## The moment time starts: whatever was ordered while it was frozen, the
+## officer comes first.
+func _officer_first(you: Unit) -> void:
+	if _officer == null:
+		return
+	_talk_at = _talk_point(you)
+	you.give_order(_talk_at, _officer.global_position - _talk_at)
+
+
+## Takes the player's orders off the unit, and holds on to the newest one that
+## leads inside until the scene is over.
+func _keep_plan(you: Unit) -> void:
+	if not you.has_order:
+		return
+	if _leads_inside(you):
+		var from := 1 if you.orders.size() > 1 and you.orders[0] == _talk_at else 0
+		_plan = {points = you.orders.slice(from), facings = you.order_facings.slice(from)}
+		for key: StringName in KEPT_WITH_ORDERS:
+			_plan[key] = you.get(key)
+	you.clear_orders()
+
+
+## One live line as a bubble over whoever says it.
+func _say(line: Array) -> void:
+	var speaker: String = line[0]
+	var figure: Node3D = _officer if speaker == StoryText.OFFICER else mission.operators[0]
+	if speaker == StoryText.OFFICER:
+		_officer.shake_head()
+	mission.speech.clear()
+	mission.speech.say(figure, line[1], StoryText.speaker_color(speaker).lightened(0.25),
+		SpeechLayer.Priority.STORY, float(line[2]))
+
+
+## Where you stand to talk to the officer: on your side of him.
+func _talk_point(you: Unit) -> Vector3:
+	var officer := _officer_cover.origin if _officer else DOORS
+	var toward := Flat.of(you.global_position - officer).normalized()
+	var map := mission.get_world_3d().navigation_map
+	return Flat.of(NavigationServer3D.map_get_closest_point(map, officer + toward * TALK_DISTANCE))
 
 
 ## True the first time `condition` holds for `key`.
@@ -377,29 +511,13 @@ func _on_shout(speaker: String, text: String) -> void:
 			figure = _deputies[0] if not _deputies.is_empty() else null
 	if figure == null:
 		return
-	_bubble = Label3D.new()
-	_bubble.text = text
-	_bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_bubble.no_depth_test = true
-	_bubble.render_priority = 10
-	_bubble.font_size = 76
-	_bubble.outline_size = 18
-	_bubble.outline_modulate = Color(0, 0, 0, 0.9)
-	_bubble.modulate = StoryText.speaker_color(speaker).lightened(0.25)
-	_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_bubble.width = 900.0
-	_bubble.pixel_size = 0.005
-	_bubble.position = Vector3(0, 2.7, 0)
-	figure.add_child(_bubble)
-	_bubble.scale = Vector3.ONE * 0.6
-	create_tween().tween_property(_bubble, ^"scale", Vector3.ONE, 0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	mission.speech.say(figure, text, StoryText.speaker_color(speaker).lightened(0.25),
+		SpeechLayer.Priority.STORY, INF)
 	_focus(figure.global_position)
 
 
 func _clear_bubble() -> void:
-	if is_instance_valid(_bubble):
-		_bubble.queue_free()
-	_bubble = null
+	mission.speech.clear()
 
 
 # --- The aftermath ---------------------------------------------------------------
@@ -598,25 +716,6 @@ func _label_marker(parent: Node3D, text: String, offset: Vector3, color: Color) 
 	parent.add_child(label)
 	_markers.append(label)
 	return label
-
-
-func _ground_marker(point: Vector3, text: String) -> Node3D:
-	var root := Node3D.new()
-	mission.add_child(root)
-	root.global_position = point
-	var ring := MeshInstance3D.new()
-	var mesh := TorusMesh.new()
-	mesh.inner_radius = 0.7
-	mesh.outer_radius = 0.85
-	ring.mesh = mesh
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = Color(1.0, 0.85, 0.4)
-	ring.material_override = material
-	ring.position.y = 0.05
-	root.add_child(ring)
-	_label_marker(root, text, Vector3(0, 1.4, 0), Color(1.0, 0.85, 0.4)).font_size = 60
-	return root
 
 
 func _remove_marker(marker: Node3D) -> void:

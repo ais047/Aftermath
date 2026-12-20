@@ -1,0 +1,67 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/tyre.tres" id="tyre"]
+
+[sub_resource type="CylinderMesh" id="m0"]
+material = ExtResource("tyre")
+top_radius = 0.04875
+bottom_radius = 0.195
+height = 0.36
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m1"]
+material = ExtResource("tyre")
+top_radius = 0.04875
+bottom_radius = 0.195
+height = 0.36
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m2"]
+material = ExtResource("tyre")
+top_radius = 0.04875
+bottom_radius = 0.195
+height = 0.36
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m3"]
+material = ExtResource("tyre")
+top_radius = 0.04875
+bottom_radius = 0.195
+height = 0.36
+radial_segments = 10
+
+[node name="rubbish_bags" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1.2, 0.84)
+placement = 2
+clearance = 0
+cover = 0
+room_kinds = PackedStringArray("living", "bedroom", "office")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(-0.245, 0.18, -0.16)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(0.245, 0.184, -0.16)
+rotation = Vector3(0, 0.43, 0)
+mesh = SubResource("m1")
+metadata/paint = true
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(-0.245, 0.188, 0.16)
+rotation = Vector3(0, 0.86, 0)
+mesh = SubResource("m2")
+metadata/paint = true
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(0.245, 0.192, 0.16)
+rotation = Vector3(0, 1.29, 0)
+mesh = SubResource("m3")
+metadata/paint = true

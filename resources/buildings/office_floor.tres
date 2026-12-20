@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+[ext_resource type="Script" path="res://scripts/level/building_data.gd" id="1"]
+[resource]
+script = ExtResource("1")
+wall_style = "block"
+inside = "drywall"
+rooms = Array[Dictionary]([{"name":"Office west", "kind":"office", "rect":Rect2(-15,-10,10,8), "hallway":false},
+{"name":"Conference", "kind":"conference", "rect":Rect2(-5,-10,10,8), "hallway":false},
+{"name":"Office east", "kind":"office", "rect":Rect2(5,-10,10,8), "hallway":false},
+{"name":"Hall", "kind":"hall", "rect":Rect2(-15,-2,30,4), "hallway":true},
+{"name":"Reception", "kind":"reception", "rect":Rect2(-15,2,18,8), "hallway":false},
+{"name":"Office south", "kind":"office", "rect":Rect2(3,2,12,8), "hallway":false}])
+openings = Array[Dictionary]([{"position":Vector2(-6,10), "width":2.4, "kind":1, "vertical":false},
+{"position":Vector2(-6,2), "width":3, "kind":0, "vertical":false},
+{"position":Vector2(9,2), "width":2, "kind":1, "vertical":false},
+{"position":Vector2(-9,-2), "width":2, "kind":1, "vertical":false},
+{"position":Vector2(0,-2), "width":2, "kind":1, "vertical":false},
+{"position":Vector2(9,-2), "width":2, "kind":1, "vertical":false},
+{"position":Vector2(15,0), "width":2, "kind":1, "vertical":true},
+{"position":Vector2(-15,0), "width":2, "kind":1, "vertical":true},
+{"position":Vector2(0,-10), "width":3, "kind":"window", "vertical":false}])

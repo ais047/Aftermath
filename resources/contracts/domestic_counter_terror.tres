@@ -8,6 +8,7 @@ id = &"domestic_counter_terror"
 display_name = "Domestic Counter-Terrorism"
 agency = "National Security Directorate"
 description = "Disrupt cells planning attacks on home soil. Hostiles are trained and committed."
+chapter = 4
 required_tier = 3
 budget = 20000
 mission_count = 4

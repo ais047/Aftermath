@@ -1,6 +1,7 @@
 extends Node
 ## Campaign state that lives between missions: funds, reputation and tier,
-## the active contract, roster, armory and squad. Not saved to disk yet.
+## the active contract, roster, armory and squad. SaveGame
+## writes it to disk.
 ##
 ## Money only comes from signing contracts, and goes out on payroll after
 ## every mission. Missions earn (or cost) reputation, which promotes the unit
@@ -11,13 +12,11 @@ extends Node
 ## start; this is the suggestion and the fallback for an empty name.
 const DEFAULT_COMPANY_NAME := "Black River LLC"
 const MAX_COMPANY_NAME_LENGTH := 40
+const DEFAULT_MAP := "res://scenes/mission/mission.tscn"
 const MAX_SQUAD_SIZE := 4
 const STARTING_FUNDS := 2000
 ## Ray's stats: an old team sergeant. Sharp and steady, not as quick as he was.
-const ADVISOR_STATS := {aim = 68, reflexes = 58, mobility = 48, composure = 75, tactics = 72}
-const ADVISOR_LEVEL := 4
 ## Missions Ray is out when he goes down (he's never killed).
-const ADVISOR_RECOVERY := 3
 const INJURY_MISSIONS := 2
 const XP_PER_MISSION := 40
 const XP_PER_KILL := 30
@@ -55,12 +54,24 @@ var rng := RandomNumberGenerator.new()
 ## then Ray's walk through the base (recruiting) on the first visit.
 var tutorial_done := false
 var onboarding_done := false
+## Story mode: the latest chapter whose opening scene has played (Chapters).
+var chapter := 0
 ## Contract terms finished, for contracts that need a track record.
 var contracts_completed := 0
+## The MOUT house's level (index into Training.MOUT_LEVELS).
+var mout_level := 0
+## A mockup of the next raid stands ready; it's torn down after the mission.
+var rehearsal_built := false
+## The mission being loaded is a run through the mockup: nothing that
+## happens in it counts.
+var rehearsing := false
+## Operators who have run the mockup of the next raid.
+var rehearsed: Array[OperatorData] = []
 ## Missions play themselves along their Route markers (sim and tests).
 var autoplay := false
 
-var _started := false
+## A campaign is running (new or loaded).
+var started := false
 
 
 func _ready() -> void:
@@ -68,17 +79,20 @@ func _ready() -> void:
 
 
 func ensure_campaign() -> void:
-	if not _started:
+	if not started:
 		new_campaign()
 
 
 func new_campaign() -> void:
-	_started = true
+	started = true
 	company_name = DEFAULT_COMPANY_NAME
 	company_named = false
 	tutorial_done = false
 	onboarding_done = false
+	chapter = 0
 	contracts_completed = 0
+	mout_level = 0
+	_clear_rehearsal()
 	funds = STARTING_FUNDS
 	reputation = 0
 	tier = 0
@@ -93,24 +107,12 @@ func new_campaign() -> void:
 	armory.clear()
 	last_result_summary = ""
 	_unlock_tier_items(0)
-	# The company starts as Ray. Everyone else is hired.
-	roster.append(_make_advisor())
+	# The company starts with nobody: the first operator must be hired.
 	candidate = _generate_unique(Progression.recruit_quality(rng, tier))
 	Events.roster_changed.emit()
 	Events.funds_changed.emit(funds)
 	Events.reputation_changed.emit(reputation, tier)
 	Events.contract_changed.emit()
-
-
-func _make_advisor() -> OperatorData:
-	var ray := OperatorData.new()
-	ray.callsign = StoryText.ADVISOR_FIRST_NAME
-	ray.advisor = true
-	ray.level = ADVISOR_LEVEL
-	for stat: StringName in ADVISOR_STATS:
-		ray.set_stat(stat, ADVISOR_STATS[stat])
-	ray.loadout = ItemCatalog.starter_loadout()
-	return ray
 
 
 func set_company_name(new_name: String) -> void:
@@ -220,6 +222,14 @@ func current_mission_name() -> String:
 	return active_contract.mission_name(contract_missions_done) if active_contract else ""
 
 
+## The scene the next mission is played in. A rehearsal uses it too, so the
+## mockup is always of the right building.
+func current_map() -> String:
+	if active_contract == null or active_contract.maps.is_empty():
+		return DEFAULT_MAP
+	return active_contract.maps[contract_missions_done % active_contract.maps.size()]
+
+
 func can_deploy() -> bool:
 	return active_contract != null and not mission_squad().is_empty()
 
@@ -243,12 +253,62 @@ func hire_candidate() -> bool:
 	return true
 
 
-func train(op: OperatorData, stat: StringName) -> int:
-	if op.status == OperatorData.Status.KIA or not spend(Training.COST):
+## Puts an operator through a drill (Training.drill_ids). Returns the points
+## gained, 0 if they can't or it would teach them nothing.
+func train(op: OperatorData, drill: StringName) -> int:
+	if op.status == OperatorData.Status.KIA or Training.gains(op, drill, mout_level).is_empty() \
+			or not spend(Training.drill(drill, mout_level).cost):
 		return 0
-	var gain := Training.train(op, stat)
+	var gain := Training.train(op, drill, mout_level)
 	Events.roster_changed.emit()
 	return gain
+
+
+## The next MOUT house level, or empty at the top.
+func next_mout() -> Dictionary:
+	return Training.MOUT_LEVELS[mout_level + 1] if mout_level + 1 < Training.MOUT_LEVELS.size() else {}
+
+
+func can_upgrade_mout() -> bool:
+	var next := next_mout()
+	return not next.is_empty() and tier >= int(next.required_tier) and can_afford(next.upgrade_cost)
+
+
+func upgrade_mout() -> bool:
+	if not can_upgrade_mout() or not spend(next_mout().upgrade_cost):
+		return false
+	mout_level += 1
+	Events.roster_changed.emit()
+	return true
+
+
+## A rehearsal house needs the full MOUT house and a raid to copy.
+func can_build_rehearsal() -> bool:
+	return active_contract != null and not rehearsal_built \
+		and mout_level == Training.MOUT_LEVELS.size() - 1 \
+		and can_afford(Training.rehearsal_cost(active_contract))
+
+
+func build_rehearsal() -> bool:
+	if not can_build_rehearsal() or not spend(Training.rehearsal_cost(active_contract)):
+		return false
+	rehearsal_built = true
+	Events.roster_changed.emit()
+	return true
+
+
+## A run through the mockup is over, however it went: they know the place.
+func finish_rehearsal(squad_members: Array[OperatorData]) -> void:
+	for op in squad_members:
+		if op not in rehearsed:
+			rehearsed.append(op)
+	rehearsing = false
+
+
+func _clear_rehearsal() -> void:
+	rehearsal_built = false
+	rehearsing = false
+	rehearsed.clear()
 
 
 ## Switches the item in a slot to the next one the armory has.
@@ -272,6 +332,9 @@ const UTILITY_KITS: Array = [
 	[&"flashbang", &"flashbang"],
 	[&"breaching_charge"],
 	[&"flashbang", &"breaching_charge"],
+	[&"flashbang", &"lockpick"],
+	[&"flashbang", &"haligan"],
+	[&"lockpick", &"haligan"],
 ]
 
 
@@ -311,7 +374,7 @@ func build_run_loadout(op: OperatorData) -> Loadout:
 
 # --- Mission results ----------------------------------------------------------
 
-## result = { success: bool, operators: [{ data, survived, health_fraction, kills }] }
+## result = { success: bool, operators: [{ data, survived, health_fraction, kills, wounds }] }
 func apply_mission_result(result: Dictionary) -> void:
 	var lines := PackedStringArray()
 	var success: bool = result.success
@@ -325,14 +388,6 @@ func apply_mission_result(result: Dictionary) -> void:
 		deployed.append(op)
 		op.missions += 1
 		op.kills += entry.kills
-		if not entry.survived and op.advisor:
-			# Ray goes to hospital, not the morgue.
-			injured += 1
-			op.status = OperatorData.Status.INJURED
-			op.recovery_missions = ADVISOR_RECOVERY
-			squad.erase(op)
-			lines.append("%s went down hard. He'll pull through (out %d missions)." % [op.callsign, ADVISOR_RECOVERY])
-			continue
 		if not entry.survived:
 			killed += 1
 			op.status = OperatorData.Status.KIA
@@ -344,7 +399,9 @@ func apply_mission_result(result: Dictionary) -> void:
 			op.status = OperatorData.Status.INJURED
 			op.recovery_missions = INJURY_MISSIONS
 			squad.erase(op)
-			lines.append("%s is injured (out %d missions)." % [op.callsign, INJURY_MISSIONS])
+			var where: String = entry.get("wounds", "")
+			lines.append("%s is injured (%sout %d missions)." % [op.callsign,
+				"shot in the %s, " % where.replace(", ", " and ") if where else "", INJURY_MISSIONS])
 		var xp: int = XP_PER_MISSION + XP_PER_KILL * entry.kills + (XP_SUCCESS_BONUS if success else 0)
 		var levels := op.add_xp(xp)
 		for i in levels:
@@ -369,6 +426,8 @@ func apply_mission_result(result: Dictionary) -> void:
 		if contract_missions_done >= active_contract.mission_count:
 			_complete_contract(lines)
 	_check_promotion(lines)
+
+	_clear_rehearsal()
 
 	var wages := payroll()
 	funds -= wages
@@ -437,4 +496,14 @@ func _generate_unique(quality: float) -> OperatorData:
 	while op.callsign in taken:
 		op.callsign = "%s-%d" % [base, n]
 		n += 1
+	_issue_tool(op)
 	return op
+
+
+## New people get a lockpick or a Haligan, whichever the company has fewer of.
+func _issue_tool(op: OperatorData) -> void:
+	var count := func(id: StringName) -> int:
+		return roster.filter(func(mate: OperatorData) -> bool:
+			return mate.loadout.utility.any(func(item: UtilityData) -> bool: return item.id == id)).size()
+	var tool := &"lockpick" if count.call(&"lockpick") <= count.call(&"haligan") else &"haligan"
+	op.loadout.utility.append(ItemCatalog.get_item(tool) as UtilityData)

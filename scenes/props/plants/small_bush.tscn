@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="PackedScene" path="res://assets/models/props/small_bush.glb" id="model"]
+
+[node name="small_bush" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1, 1)
+placement = 3
+clearance = 0.8
+cover = 0
+room_kinds = PackedStringArray("yard", "garden")
+
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(0.95, 0, 0, 0, 0.8, 0, 0, 0, 0.95, 0, 0, 0)

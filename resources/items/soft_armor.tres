@@ -9,5 +9,5 @@ display_name = "Soft Armor Vest"
 slot = 2
 cost = 400
 weight = 2.5
-protection = 0.2
+protection = 0.35
 description = "Concealable vest. Light, stops some damage."

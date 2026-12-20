@@ -1,104 +1,105 @@
 class_name CqbCoordinator
 extends Node
-## Squad-level room entry, modelled on how tactical teams clear buildings.
+## Squad-level room entry, modelled on how tactical teams clear buildings. This
+## decides who enters what and when; RoomEntry is one entry (where each of them
+## stands) and RoomClear the search once they're in.
 ##
 ## When operators' paths are about to cross a doorway into a room that isn't
 ## clear, they form an entry:
-##   1. STACK: line up along the wall beside the door, facing the opening,
-##      covering what they can see through it. Deliberate posture waits for
+##   1. STACK: line up along the wall beside the door. The front two watch
+##      the door; those behind cover everything else. Deliberate posture waits for
 ##      the team and pauses; dynamic only briefly.
-##   2. BREACH: if the door is closed, the point man tries the handle. Locked,
-##      the best tool on the team breaches it (Breach.choose: charge, shotgun
-##      or a kick). Then, if someone carries a flashbang and the tempo allows,
-##      it goes in first, and the team enters on the bang.
-##   3. ENTER: go through one at a time. Number one crosses to the far side,
+##   2. BREACH: if the door is closed, the point man tries the handle.
+##      Unlocked, it's opened (quiet) or kicked in (loud). Locked, whoever has
+##      the tool for it deals with it (see Breach). Then, if someone carries a
+##      flashbang and the tempo allows, it goes in first, and the team enters on
+##      the bang.
+##      Fired on at the door, they go in anyway or back off and try again: the
+##      point man's call (_pushes_on).
+##   3. ENTER: go through one at a time. Going in loud, the front two look
+##      straight in from the doorway, then take the corners either side of it
+##      (RoomEntry.corner_point). Going in quietly, number one crosses to the far side,
 ##      number two hooks to the near side (criss-cross / button-hook), three
 ##      and four follow each, stopping shorter. These are the points of
 ##      domination along the entry wall, from where the room is covered.
 ##   4. CLEAR: nobody stands around looking. Once at their points of
-##      domination, each operator works toward the nearest spot of the room
-##      nobody has seen yet (behind furniture, round a corner), squadmates
-##      taking different spots, until the room is seen. Tactics decides how
+##      domination, each operator goes for the most dangerous dead angle left
+##      (AngleWatch.dead_angles: behind furniture, round a corner), squadmates
+##      taking different ones, until the room is seen. Tactics decides how
 ##      thorough (80% of the room at the bottom, every spot at the top) and
 ##      how quickly they move off their points. Then they carry on.
+##      While there's a door to somewhere unchecked, a team with the people and
+##      the Tactics for it leaves someone holding that angle. Anyone else to spare
+##      holds the dead angle a teammate is moving up to.
 ##      (The phase is still called HOLD in code.)
+## **Quiet or loud.** On a Deliberate mission where nothing has gone loud yet
+## (is_quiet), an entry is quiet: locks are picked and no flashbang goes in.
+## Any gunfire, breach or known enemy makes it loud, even halfway through.
+## The player can pick the door (Unit.order_door): the team stacks on that one
+## and goes in there, rather than wherever its path happens to cross. They can
+## also pick how (Unit.approach), at any tempo. QUIET ignores noise elsewhere
+## and only goes loud if someone is seen or shot at. BREACH is loud from the
+## start.
+##
 ## A player order to a member pulls it out of the entry. A fire team enters
 ## together: when one member starts an entry, its teammates join it. If the
 ## order was to clear this room, everyone stays at their points of
 ## domination afterwards. Active-threat posture never stacks: lives are at
 ## stake, so everyone just goes, and doors are handled on the way (Unit).
+##
+## **Sweeps.** An order to clear a room is finished by a sweep whatever the
+## tempo: once the ordered operators are inside (and not in an entry), they
+## work the room's unchecked spots exactly like the CLEAR phase, until it's
+## seen as thoroughly as their Tactics demand, then hold facing the likeliest
+## danger (a doorway to somewhere unchecked, or unchecked space). A hallway
+## order clears only the stretch near the clicked point (RoomEntry.AREA_RADIUS), and
+## only "enough" of it (60–90% by Tactics).
 
-enum Phase { STACK, BREACH, ENTER, HOLD }
-
+## One bounded reset per entry. A fresh player order can always cancel it.
+const RESET_SECONDS := 1.6
+const PIE_SECONDS := 0.9
+const BACKSTEP := 1.5
 ## Path distance ahead checked for doorway crossings.
 const LOOKAHEAD := 7.0
 ## The first operator this close to the door starts the entry.
 const TRIGGER_DISTANCE := 4.5
 ## Squadmates within this distance heading through the same door join in.
 const JOIN_DISTANCE := 10.0
-## A room this checked counts as clear.
-const ROOM_CLEAR := 0.9
 ## Seconds the room must stay clear of visible enemies before moving on.
 const HOLD_SETTLE := 0.8
 ## Failsafe: abandon an entry after this long.
 const MAX_ENTRY_TIME := 50.0
-## How much of a room the team must see before it's done: from the worst
-## Tactics to the best.
-const THOROUGHNESS_MIN := 0.8
-const THOROUGHNESS_MAX := 1.0
-## Seconds at the point of domination before moving off to clear, from the
-## worst Tactics to the best.
-const DOMINATE_TIME_MAX := 1.4
-const DOMINATE_TIME_MIN := 0.3
-## Give up on an unchecked spot after this long and pick another.
-const SPOT_TIMEOUT := 6.0
-const STACK_OFFSET := 0.55
-const STACK_START := 1.15
-const STACK_SPACING := 0.75
-const SLOT_ARRIVED := 0.5
+## In the doorway counts as in the room for starting a sweep.
+const SWEEP_MARGIN := 0.5
+## Failsafe for sweeps (a big room cleared by one operator takes a while).
+const MAX_SWEEP_TIME := 120.0
 ## The breacher starts working once this close to the door (or after a while).
 const BREACH_REACH := 0.7
 const BREACH_REACH_TIMEOUT := 3.0
+## After this long with no shots or breaching, a Deliberate team is quiet again.
+const QUIET_AFTER := 30.0
+## Going in hard, the gap between the front two is this much of the usual.
+const VIOLENT_GAP := 0.5
+## Taking fire at the door, what speaks against going in (RoomEntry.momentum is what
+## speaks for it): each of us under fire, each enemy in sight, anyone hurt badly or down.
+const FIRE_PRESSURE := 0.12
+const ENEMY_PRESSURE := 0.08
+const LOSS_PRESSURE := 0.3
+## The point man makes that call again after this long (s) under fire.
+const CALL_INTERVAL := 1.2
 ## Give up waiting for a flashbang after this long.
 const FLASH_TIMEOUT := 3.0
 
-
-class Entry:
-	var doorway: Doorway
-	var room: Room
-	## Flat unit vector across the doorway into the room.
-	var into := Vector3.FORWARD
-	## Which side of the door the stack is on, along the doorway's tangent.
-	var side := 1.0
-	var members: Array[Unit] = []
-	var phase := Phase.STACK
-	var age := 0.0
-	var phase_time := 0.0
-	var released := 0
-	var settled := 0.0
-	## Breach: who is working the door, how, the stage ("check", "breach",
-	## "flash", "bang") and the work left on the current attempt.
-	var breacher: Unit
-	var method := Breach.Method.OPEN
-	var stage := ""
-	var work_left := 0.0
-	var flash_done := false
-	## Share of the room this team has to see (from its Tactics).
-	var thoroughness := 0.9
-	## Clearing: the point index each member is working toward, how long
-	## they've been at it, and spots given up on.
-	var spots := {}
-	var spot_time := {}
-	var skipped: Array[int] = []
-
-
 var posture := Posture.Kind.DYNAMIC
 var operators: Array[Unit] = []
-var entries: Array[Entry] = []
+var entries: Array[RoomEntry] = []
 
+var _time := 0.0
+var _last_noise := -1000.0
 var _clearance: ClearanceMap
 var _doorways: Array[Doorway] = []
 var _rooms: Array = []
+var _clearing: RoomClear
 
 
 func _ready() -> void:
@@ -115,21 +116,107 @@ func setup(p_operators: Array[Unit], p_posture: Posture.Kind, clearance: Clearan
 		var doorway := node as Doorway
 		doorway.resolve_rooms(_rooms)
 		_doorways.append(doorway)
+	_clearing = RoomClear.new(_clearance, _doorways)
 
 
 func _physics_process(delta: float) -> void:
-	if operators.is_empty() or not Posture.settings(posture).stack:
+	_time += delta
+	if operators.is_empty():
 		return
+	_detect_ordered_doors()
 	_detect()
+	_detect_sweeps()
 	for entry in entries.duplicate():
 		_update(entry, delta)
 
 
+# --- Quiet or loud ---------------------------------------------------------------
+
+## Shots or a breach, by anyone (Hearing).
+func notice_noise() -> void:
+	_last_noise = _time
+
+
+## Nobody in there knows we're here, and the tempo allows keeping it that way.
+func is_quiet() -> bool:
+	if posture != Posture.Kind.DELIBERATE or _time - _last_noise < QUIET_AFTER:
+		return false
+	for unit in operators:
+		if unit.is_dead:
+			continue
+		for contact: Perception.Contact in unit.perception.contacts.values():
+			if contact.unit.in_play() and contact.unit.custody != Unit.Custody.SURRENDERED:
+				return false
+	return true
+
+
+## A quiet entry stays quiet. One the player asked for isn't given away by
+## shooting elsewhere, only by someone seeing or shooting at the team.
+func _still_quiet(entry: RoomEntry) -> bool:
+	if entry.approach != Posture.Approach.QUIET:
+		return is_quiet()
+	for unit in entry.members:
+		if unit.perception.has_visible_enemy() or unit.is_under_fire():
+			return false
+	return true
+
+
+## The player switched between quiet and loud: someone already on the way, or
+## stacking, does it the new way from here without starting over.
+func change_approach(unit: Unit, approach: Posture.Approach) -> void:
+	unit.approach = approach
+	var entry := _entry_of(unit)
+	if entry == null or entry.approach == approach:
+		return
+	entry.approach = approach
+	entry.quiet = approach == Posture.Approach.QUIET
+	if entry.phase == RoomEntry.Phase.BREACH and entry.stage in ["check", "breach"]:
+		# Choose the way in again.
+		entry.stage = ""
+		entry.assign_stack_slots()
+
+
 # --- Forming entries -----------------------------------------------------------
+
+## Operators sent in through a door the player picked: once they're on the
+## near side and close, the entry starts there.
+func _detect_ordered_doors() -> void:
+	for unit in operators:
+		var doorway := unit.order_door
+		if doorway == null or not _is_free(unit) or unit.rushing:
+			continue
+		var room := unit.order_room
+		if room == null:
+			unit.order_door = null
+			continue
+		var side := 1.0 if doorway.room_positive == room else -1.0
+		var into := doorway.normal() * side
+		if Flat.distance(unit.global_position, doorway.global_position) > TRIGGER_DISTANCE \
+				or (unit.global_position - doorway.global_position).dot(into) > 0.0 \
+				or Room.find_at(_rooms, unit.global_position) != doorway.room_on_side(-side):
+			continue
+		# An entry from an order this one replaced: let it wind up first.
+		var entry := _find_entry(doorway, room)
+		if entry and entry.approach != unit.approach:
+			continue
+		unit.order_door = null
+		# The spot beside the door has done its job; what's left leads inside.
+		while unit.orders.size() > 1 and (unit.orders[0] - doorway.global_position).dot(into) < 0.0:
+			unit.remove_first_order()
+		if _clearance.is_clear(room):
+			continue
+		if entry and entry.phase <= RoomEntry.Phase.BREACH:
+			_join(entry, unit)
+		elif entry == null:
+			# Sent to this door: they're in it, even alone, and whatever their
+			# path crosses.
+			_join(_begin(doorway, room, into, unit), unit)
+
 
 func _detect() -> void:
 	for unit in operators:
-		if not _is_free(unit):
+		# unit.posture includes the approach it was ordered to use.
+		if not _is_free(unit) or not Posture.settings(unit.posture).stack:
 			continue
 		var crossing := _next_crossing(unit, LOOKAHEAD)
 		if crossing.is_empty():
@@ -137,28 +224,92 @@ func _detect() -> void:
 		var doorway: Doorway = crossing[0]
 		var room: Room = crossing[1]
 		var entry := _find_entry(doorway, room)
-		var distance := _flat_distance(unit.global_position, doorway.global_position)
+		var distance := Flat.distance(unit.global_position, doorway.global_position)
 		if entry:
-			if entry.phase <= Phase.BREACH and distance < JOIN_DISTANCE:
+			if entry.phase <= RoomEntry.Phase.BREACH and distance < JOIN_DISTANCE:
 				_join(entry, unit)
-		elif distance < TRIGGER_DISTANCE:
-			entry = _start_entry(doorway, room, crossing[2], unit)
-			# A fire team goes in together, whatever their own paths are.
-			if unit.fire_team:
-				for mate in unit.fire_team.alive_members():
-					if mate != unit and mate.cqb_task.is_empty() and _entry_of(mate) == null \
-							and (mate.following or mate.has_order):
-						_join(entry, mate)
-			for other in operators:
-				if other != unit and _is_free(other) \
-						and _flat_distance(other.global_position, doorway.global_position) < JOIN_DISTANCE:
-					var theirs := _next_crossing(other, JOIN_DISTANCE + LOOKAHEAD)
-					if not theirs.is_empty() and theirs[0] == doorway and theirs[1] == room:
-						_join(entry, other)
+		elif distance < TRIGGER_DISTANCE and not _someone_inside(room, unit):
+			_begin(doorway, room, crossing[2], unit)
+
+
+## One of ours is already in there: go in behind them, don't stack up on an
+## open door.
+func _someone_inside(room: Room, unit: Unit) -> bool:
+	for other in operators:
+		if other != unit and not other.is_dead and room.contains_point(other.global_position):
+			return true
+	return false
+
+
+## Starts an entry with everyone else who belongs in it. The starter joins on
+## the next frame (_detect). With nobody else near, the empty entry is
+## dropped and they carry on: someone on their own doesn't stop to stack.
+func _begin(doorway: Doorway, room: Room, into: Vector3, unit: Unit) -> RoomEntry:
+	var entry := _start_entry(doorway, room, into, unit)
+	# A fire team goes in together, whatever their own paths are.
+	if unit.fire_team:
+		for mate in unit.fire_team.alive_members():
+			if mate != unit and mate.cqb_task.is_empty() and _entry_of(mate) == null \
+					and (mate.following or mate.has_order):
+				_join(entry, mate)
+	for other in operators:
+		if other != unit and _is_free(other) \
+				and Flat.distance(other.global_position, doorway.global_position) < JOIN_DISTANCE:
+			var theirs := _next_crossing(other, JOIN_DISTANCE + LOOKAHEAD)
+			if not theirs.is_empty() and theirs[0] == doorway and theirs[1] == room:
+				_join(entry, other)
+	return entry
+
+
+## Operators ordered to clear a room who are now inside it start (or join)
+## a sweep. A room already seen well enough completes the order at once.
+func _detect_sweeps() -> void:
+	for unit in operators:
+		if unit.is_dead or unit.is_unavailable() or unit.order_room == null or not unit.cqb_task.is_empty() or _entry_of(unit):
+			continue
+		# Still on the way to a door the player picked: brushing past the
+		# outside wall isn't being inside.
+		if unit.order_door or unit.following and unit.fire_team and unit.fire_team.leader().order_door:
+			continue
+		var room := unit.order_room
+		var area := unit.order_area
+		if area != Vector3.INF:
+			# Seen from outside through an open door isn't cleared: go in first.
+			if Flat.distance(unit.global_position, area) > RoomEntry.AREA_RADIUS or not room.contains_point(unit.global_position):
+				continue
+		elif not room.near_point(unit.global_position, SWEEP_MARGIN):
+			continue
+		var entry := _find_sweep(room, area)
+		if entry == null:
+			var hasty := unit.posture == Posture.Kind.ACTIVE_THREAT
+			var thoroughness := _clearing.thoroughness([unit] as Array[Unit], area, hasty)
+			if _clearing.progress_of(room, area) >= thoroughness:
+				_complete_clear_order(unit, room)
+				continue
+			entry = RoomEntry.new()
+			entry.mission_posture = posture
+			entry.sweep = true
+			entry.approach = unit.approach
+			entry.hasty = hasty
+			entry.room = room
+			entry.area = area
+			entry.phase = RoomEntry.Phase.HOLD
+			entry.into = unit.facing()
+			entries.append(entry)
+		entry.members.append(unit)
+		entry.thoroughness = _clearing.thoroughness(entry.members, area, entry.hasty)
+
+
+func _find_sweep(room: Room, area: Vector3) -> RoomEntry:
+	for entry in entries:
+		if entry.sweep and entry.room == room and (area == Vector3.INF) == (entry.area == Vector3.INF) \
+				and (area == Vector3.INF or Flat.distance(area, entry.area) < RoomEntry.AREA_RADIUS):
+			return entry
+	return null
 
 
 func _is_free(unit: Unit) -> bool:
-	return not unit.is_dead and unit.has_order and unit.cqb_task.is_empty() and _entry_of(unit) == null
+	return not unit.is_dead and not unit.is_unavailable() and unit.has_order and unit.cqb_task.is_empty() and _entry_of(unit) == null
 
 
 ## The first doorway on the unit's path (within lookahead) that leads into a
@@ -180,7 +331,7 @@ func _next_crossing(unit: Unit, lookahead: float) -> Array:
 			if side == 0.0:
 				continue
 			var room := doorway.room_on_side(side)
-			if room and _clearance.room_progress(room) < ROOM_CLEAR:
+			if room and not _clearance.is_clear(room):
 				return [doorway, room, doorway.normal() * side]
 		travelled += a.distance_to(b)
 		if travelled > lookahead:
@@ -188,41 +339,42 @@ func _next_crossing(unit: Unit, lookahead: float) -> Array:
 	return []
 
 
-func _start_entry(doorway: Doorway, room: Room, into: Vector3, first: Unit) -> Entry:
-	var entry := Entry.new()
+func _start_entry(doorway: Doorway, room: Room, into: Vector3, first: Unit) -> RoomEntry:
+	var entry := RoomEntry.new()
+	entry.mission_posture = posture
 	entry.doorway = doorway
 	entry.room = room
 	entry.into = into
 	var lateral := (first.global_position - doorway.global_position).dot(doorway.tangent())
 	entry.side = 1.0 if lateral >= 0.0 else -1.0
-	entry.thoroughness = lerpf(THOROUGHNESS_MIN, THOROUGHNESS_MAX, first.data.tactics / 100.0)
+	entry.thoroughness = lerpf(RoomEntry.THOROUGHNESS_MIN, RoomEntry.THOROUGHNESS_MAX, first.data.tactics / 100.0)
+	entry.approach = first.approach
+	entry.quiet = entry.approach == Posture.Approach.QUIET or (entry.approach == Posture.Approach.AUTO and is_quiet())
 	entries.append(entry)
 	return entry
 
 
-func _join(entry: Entry, unit: Unit) -> void:
+func _join(entry: RoomEntry, unit: Unit) -> void:
 	entry.members.append(unit)
-	if entry.phase == Phase.STACK:
-		_assign_stack_slots(entry)
+	if entry.phase == RoomEntry.Phase.STACK:
+		# Nearest to the door goes first, so nobody has to squeeze past.
+		var door := entry.doorway.global_position
+		entry.members.sort_custom(func(a: Unit, b: Unit) -> bool:
+			return Flat.distance(a.global_position, door) < Flat.distance(b.global_position, door))
+		entry.assign_stack_slots()
 	else:
 		# Late to a breach in progress: take the next slot, leave the rest be.
-		var index := entry.members.size() - 1
-		unit.cqb_task = {
-			kind = "stack",
-			point = _stack_slot(entry, index),
-			face = entry.into,
-			speed = Posture.settings(posture).cautious_speed,
-		}
+		entry.assign_stack_slot(entry.members.size() - 1)
 
 
-func _find_entry(doorway: Doorway, room: Room) -> Entry:
+func _find_entry(doorway: Doorway, room: Room) -> RoomEntry:
 	for entry in entries:
 		if entry.doorway == doorway and entry.room == room:
 			return entry
 	return null
 
 
-func _entry_of(unit: Unit) -> Entry:
+func _entry_of(unit: Unit) -> RoomEntry:
 	for entry in entries:
 		if unit in entry.members:
 			return entry
@@ -231,144 +383,196 @@ func _entry_of(unit: Unit) -> Entry:
 
 # --- Running entries -----------------------------------------------------------
 
-func _update(entry: Entry, delta: float) -> void:
+func _update(entry: RoomEntry, delta: float) -> void:
 	entry.age += delta
 	entry.phase_time += delta
-	# Drop the dead, and anyone the player has given a new order to.
+	# Drop the dead, and anyone the player has given a new order to (in a
+	# sweep, that's anyone no longer ordered to clear this room).
 	for unit in entry.members.duplicate():
-		if unit.is_dead or unit.cqb_task.is_empty():
+		var reordered: bool = unit.order_room != entry.room if entry.sweep else unit.cqb_task.is_empty()
+		# Someone on the floor, or doing what he thinks best (Mind), is out of it;
+		# the sweep takes him back later.
+		if unit.is_dead or reordered or unit.is_unavailable():
 			entry.members.erase(unit)
-	if entry.members.is_empty() or entry.age > MAX_ENTRY_TIME:
+			if entry.sweep or unit.is_unavailable():
+				unit.cqb_task = {}
+	if entry.members.is_empty() or entry.age > (MAX_SWEEP_TIME if entry.sweep else MAX_ENTRY_TIME):
 		_finish(entry)
 		return
-	var settings := Posture.settings(posture)
+	var settings := Posture.settings(entry.pace())
+	if _taking_fire(entry) and not _pushes_on(entry):
+		_regroup(entry)
 	match entry.phase:
-		Phase.STACK:
+		RoomEntry.Phase.REGROUP:
+			if entry.phase_time > RESET_SECONDS:
+				entry.assign_stack_slots()
+				entry.set_phase(RoomEntry.Phase.BREACH)
+		RoomEntry.Phase.SLICE:
+			_slice(entry)
+		RoomEntry.Phase.STACK:
 			# Seen enough from the doorway already: no need to go in.
-			if _clearance.room_progress(entry.room) >= ROOM_CLEAR:
+			if _clearance.is_clear(entry.room):
 				_finish(entry)
 				return
+			# Top off in the stack, and the stack doesn't go until everyone's
+			# weapon is up: nobody goes through a door mid-reload.
 			var all_stacked := true
 			for unit in entry.members:
 				if not _is_stacked(unit):
 					all_stacked = false
+				elif unit.weapon.needs_reload():
+					unit.weapon.start_reload()
+				if unit.weapon.is_busy():
+					all_stacked = false
 			if all_stacked:
 				entry.settled += delta
 			if entry.settled >= settings.stack_pause or entry.phase_time >= settings.stack_wait:
-				_set_phase(entry, Phase.BREACH)
-		Phase.BREACH:
+				entry.set_phase(RoomEntry.Phase.BREACH)
+		RoomEntry.Phase.BREACH:
 			if _update_breach(entry, delta):
-				_assign_stack_slots(entry)
-				_set_phase(entry, Phase.ENTER)
-		Phase.ENTER:
-			var due := int(entry.phase_time / maxf(settings.entry_interval, 0.01)) + 1
+				entry.assign_stack_slots()
+				if entry.average_tactics() >= Unit.TRAINED / 100.0 and not entry.flash_done \
+						and entry.approach != Posture.Approach.BREACH:
+					entry.set_phase(RoomEntry.Phase.SLICE)
+				else:
+					entry.set_phase(RoomEntry.Phase.ENTER)
+		RoomEntry.Phase.ENTER:
+			var gap: float = maxf(settings.entry_interval, 0.01)
+			# In hard, number two is right on number one's heels.
+			var head_start := 0.0 if entry.quiet else gap * (1.0 - VIOLENT_GAP)
+			var due := int((entry.phase_time + head_start) / gap) + 1
 			while entry.released < mini(due, entry.members.size()):
-				_send_in(entry, entry.released)
+				entry.send_in(entry.released)
 				entry.released += 1
+				# Those left outside move up: the next two have the door now.
+				for i in range(entry.released, mini(entry.released + RoomEntry.FRONT, entry.members.size())):
+					var task := entry.members[i].cqb_task
+					if task.has("guard"):
+						task.erase("guard")
+						task.label = "Stack"
+						task.watch = entry.doorway.global_position
 			if entry.released >= entry.members.size():
-				entry.thoroughness = lerpf(THOROUGHNESS_MIN, THOROUGHNESS_MAX, _average_tactics(entry))
-				_set_phase(entry, Phase.HOLD)
-		Phase.HOLD:
+				entry.thoroughness = lerpf(RoomEntry.THOROUGHNESS_MIN, RoomEntry.THOROUGHNESS_MAX, entry.average_tactics())
+				entry.set_phase(RoomEntry.Phase.HOLD)
+		RoomEntry.Phase.HOLD:
 			var any_contact := false
 			for unit in entry.members:
 				if unit.perception.has_visible_enemy():
 					any_contact = true
-			if _clearance.room_progress(entry.room) >= entry.thoroughness and not any_contact:
+			if _clearing.progress_of(entry.room, entry.area) >= entry.thoroughness and not any_contact and not entry.is_crossing():
 				entry.settled += delta
 			else:
 				entry.settled = 0.0
-			if entry.settled >= HOLD_SETTLE:
+			if entry.settled >= HOLD_SETTLE or (not any_contact and _clearing.is_exhausted(entry)):
 				_finish(entry)
 			else:
-				_clear_room(entry, delta)
+				_clearing.run(entry, delta)
+
+
+func _taking_fire(entry: RoomEntry) -> bool:
+	if entry.sweep or entry.regrouped or entry.phase == RoomEntry.Phase.HOLD or entry.stage == "bang" and not entry.flash_done:
+		return false
+	for member in entry.members:
+		if member.is_under_fire() and Flat.distance(member.global_position, entry.doorway.global_position) < TRIGGER_DISTANCE:
+			return true
+	return false
+
+
+## Fire at the door: go in hard anyway, or back off and do it again? Speed and
+## violence carry an entry, so once the door is in, the steady go. It's the call
+## of the first man still outside.
+func _pushes_on(entry: RoomEntry) -> bool:
+	if _time - entry.called_at < CALL_INTERVAL:
+		return true
+	entry.called_at = _time
+	var pressure := 0.0
+	var enemies := {}
+	for member in entry.members:
+		pressure += FIRE_PRESSURE if member.is_under_fire() else 0.0
+		pressure += LOSS_PRESSURE if member.health < member.max_health * 0.5 else 0.0
+		for contact: Perception.Contact in member.perception.contacts.values():
+			if contact.visible and contact.unit.is_threat() and not contact.unit.is_down():
+				enemies[contact.unit] = true
+	for unit in operators:
+		if (unit.is_dead or unit.is_down()) and Flat.distance(unit.global_position, entry.doorway.global_position) < TRIGGER_DISTANCE:
+			pressure += LOSS_PRESSURE
+	pressure += enemies.size() * ENEMY_PRESSURE
+	var caller := entry.members[mini(entry.released, entry.members.size() - 1)]
+	return (caller.brain.mind as OperatorMind).goes_in(entry.momentum(), pressure)
+
+
+func _regroup(entry: RoomEntry) -> void:
+	entry.regrouped = true
+	entry.released = 0
+	entry.stage = ""
+	entry.flash_done = false
+	entry.set_phase(RoomEntry.Phase.REGROUP)
+	for i in entry.members.size():
+		var point := entry.snap(entry.stack_slot(i) - entry.into * BACKSTEP)
+		entry.members[i].cqb_task = {kind = "withdraw", label = "Back off", point = point,
+				face = entry.into, speed = 1.0}
+
+
+func _slice(entry: RoomEntry) -> void:
+	var duration := PIE_SECONDS if entry.pace() == Posture.Kind.DELIBERATE else PIE_SECONDS * 0.4
+	var progress := clampf(entry.phase_time / duration, 0, 1)
+	var edge := entry.doorway.tangent() * entry.side
+	var door := entry.doorway.global_position
+	# Shift laterally across the opening while looking through the opposite edge.
+	var offset := lerpf(RoomEntry.STACK_START, -0.35, progress)
+	var point := entry.snap(door - entry.into * 1.2 + edge * offset)
+	entry.members[0].cqb_task = {kind = "slice", label = "Check doorway",
+			point = point, face = entry.into - edge * offset, speed = 0.65}
+	if progress >= 1.0:
+		entry.set_phase(RoomEntry.Phase.ENTER)
 
 
 ## In its slot, or settled close by (a teammate or the frame took the exact spot).
 func _is_stacked(unit: Unit) -> bool:
-	var distance := _flat_distance(unit.global_position, unit.cqb_task.point)
-	return distance < SLOT_ARRIVED or (distance < 1.5 and unit.get_real_velocity().length() < 0.2)
+	var distance := Flat.distance(unit.global_position, unit.cqb_task.point)
+	return distance < RoomEntry.SLOT_ARRIVED or (distance < 1.5 and unit.get_real_velocity().length() < 0.2)
 
 
 # --- Clearing the room -----------------------------------------------------------
 
-## Sends each member off its point of domination toward the nearest spot
-## of the room nobody has seen, each to a different one.
-func _clear_room(entry: Entry, delta: float) -> void:
-	var tactics := _average_tactics(entry)
-	var dominate := lerpf(DOMINATE_TIME_MAX, DOMINATE_TIME_MIN, tactics)
-	var speed: float = Posture.settings(posture).cautious_speed * lerpf(0.85, 1.15, tactics)
-	for unit in entry.members:
-		if unit.perception.has_visible_enemy():
-			continue
-		# First hold the point of domination a moment (unless already moving on).
-		if not entry.spots.has(unit) and entry.phase_time < dominate:
-			continue
-		var index: int = entry.spots.get(unit, -1)
-		entry.spot_time[unit] = entry.spot_time.get(unit, 0.0) + delta
-		if index >= 0 and entry.spot_time[unit] > SPOT_TIMEOUT:
-			entry.skipped.append(index)
-			index = -1
-		if index >= 0 and not _clearance.is_cleared(index):
-			continue
-		var avoid: Array[Vector3] = []
-		for other: Unit in entry.spots:
-			if other != unit and entry.spots[other] >= 0:
-				avoid.append(_clearance.point_at(entry.spots[other]))
-		index = _clearance.nearest_unchecked(entry.room, unit.global_position, avoid, entry.skipped)
-		if index < 0:
-			# Everything's taken: any unchecked spot, even one a mate is near.
-			index = _clearance.nearest_unchecked(entry.room, unit.global_position, [] as Array[Vector3], entry.skipped)
-		entry.spots[unit] = index
-		entry.spot_time[unit] = 0.0
-		if index < 0:
-			continue
-		var point := _clearance.point_at(index)
-		var face := point - unit.global_position
-		face.y = 0.0
-		unit.cqb_task = {
-			kind = "clear",
-			label = "Clear corners",
-			point = _snap(point),
-			face = face if face.length_squared() > 0.01 else entry.into,
-			speed = speed,
-		}
-
-
-func _average_tactics(entry: Entry) -> float:
-	var total := 0.0
-	for unit in entry.members:
-		total += unit.data.tactics
-	return total / maxf(1.0, entry.members.size()) / 100.0
-
-
-func _set_phase(entry: Entry, phase: Phase) -> void:
-	entry.phase = phase
-	entry.phase_time = 0.0
-	entry.settled = 0.0
-
-
-func _finish(entry: Entry) -> void:
-	var cleared := _clearance.room_progress(entry.room) >= minf(ROOM_CLEAR, entry.thoroughness)
+func _finish(entry: RoomEntry) -> void:
+	var cleared := _clearing.progress_of(entry.room, entry.area) >= minf(ClearanceMap.ROOM_CLEAR, entry.thoroughness)
 	for unit in entry.members:
 		unit.cqb_task = {}
-		# Ordered to clear this room: done. Hold the points of domination.
-		if cleared and unit.order_room == entry.room:
-			unit.clear_orders()
-			unit.following = false
-			unit.order_room = null
-			if unit.fire_team:
-				unit.fire_team.moving = false
+		_clearance.angles.assign(unit, Vector3.INF)
+		# Ordered to clear this room: done (a sweep is done even if some spot
+		# couldn't be reached). Hold here, facing the likeliest danger.
+		if (cleared or entry.sweep) and unit.order_room == entry.room:
+			_complete_clear_order(unit, entry.room)
 	entries.erase(entry)
+
+
+func _complete_clear_order(unit: Unit, room: Room) -> void:
+	unit.clear_orders()
+	unit.following = false
+	unit.order_room = null
+	unit.order_area = Vector3.INF
+	if unit.fire_team:
+		unit.fire_team.moving = false
+	var danger := _clearing.danger_point(unit, room)
+	if danger != Vector3.INF:
+		unit.face_direction(danger - unit.global_position)
 
 
 # --- Breach ---------------------------------------------------------------------
 
 ## Gets the door open and the flashbang in. Returns true when it's time to go.
-func _update_breach(entry: Entry, delta: float) -> bool:
+func _update_breach(entry: RoomEntry, delta: float) -> bool:
 	var door := entry.doorway.door_node
+	if entry.quiet and not _still_quiet(entry):
+		# They know we're here: no more picking the lock.
+		entry.quiet = false
+		if entry.stage == "breach" and entry.method == Breach.Method.PICK:
+			_choose_breach(entry)
 	if door and not door.is_open:
 		if entry.stage == "":
-			# Nobody knows if it's locked until the point man tries the handle.
+			# Nobody knows if it's locked until the point man tries the handle,
+			# however they mean to go in.
 			entry.stage = "check"
 			entry.breacher = entry.members[0]
 			entry.work_left = Breach.CHECK_TIME
@@ -382,31 +586,29 @@ func _update_breach(entry: Entry, delta: float) -> bool:
 		if entry.work_left > 0.0:
 			return false
 		if entry.stage == "check":
-			if door.locked:
-				var choice := Breach.choose(entry.members, posture)
-				entry.breacher = choice[0]
-				entry.method = choice[1]
-			else:
-				entry.method = Breach.Method.OPEN
 			entry.stage = "breach"
-			entry.work_left = Breach.WORK_TIME[entry.method]
-			_assign_stack_slots(entry)
-			_send_to_breach(entry, Breach.LABELS[entry.method])
+			if door.locked:
+				_choose_breach(entry)
+			else:
+				entry.method = Breach.Method.OPEN if entry.quiet else Breach.Method.KICK
+				entry.work_left = Breach.WORK_TIME[entry.method]
+				entry.assign_stack_slots()
+				_send_to_breach(entry, Breach.LABELS[entry.method])
 			return false
 		if not Breach.perform(entry.breacher, door, entry.method):
 			entry.work_left = Breach.WORK_TIME[entry.method]
 			return false
 	# The door is open (or there never was one): flashbang, then go.
-	if entry.flash_done or not Posture.settings(posture).flash:
+	if entry.flash_done or entry.quiet or not Posture.settings(entry.pace()).flash:
 		return true
 	if entry.stage != "bang":
-		var thrower := _flash_thrower(entry)
+		var thrower := entry.flash_thrower()
 		if thrower == null:
 			return true
 		entry.stage = "bang"
 		entry.phase_time = 0.0
 		var item := Breach.take_utility(thrower, UtilityData.Kind.FLASHBANG)
-		var target := _flash_target(entry)
+		var target := entry.flash_target()
 		thrower.face_direction(entry.doorway.global_position - thrower.global_position)
 		var bang := Flashbang.throw(thrower, entry.doorway.global_position, target, item)
 		bang.exploded.connect(func() -> void: entry.flash_done = true)
@@ -414,127 +616,35 @@ func _update_breach(entry: Entry, delta: float) -> bool:
 	return entry.phase_time > FLASH_TIMEOUT
 
 
-func _send_to_breach(entry: Entry, label: String) -> void:
+## Picks who gets a locked door open, and how.
+func _choose_breach(entry: RoomEntry) -> void:
+	var choice := Breach.force(entry.members, entry.quiet, entry.pace())
+	if entry.quiet and choice[1] != Breach.Method.PICK:
+		# Locked, and nobody brought a lockpick: there's no quiet way in.
+		entry.quiet = false
+		entry.members[0].shout("It's locked. No picks!")
+	entry.breacher = choice[0]
+	entry.method = choice[1]
+	entry.work_left = Breach.work_time(entry.breacher, entry.method)
+	entry.assign_stack_slots()
+	_send_to_breach(entry, Breach.LABELS[entry.method])
+
+
+func _send_to_breach(entry: RoomEntry, label: String) -> void:
 	entry.breacher.cqb_task = {
 		kind = "breach",
 		label = label,
-		point = _breach_point(entry),
+		point = entry.breach_point(),
+		watch = entry.doorway.global_position,
 		face = entry.into,
-		speed = Posture.settings(posture).cautious_speed,
+		speed = Posture.settings(entry.pace()).cautious_speed,
 	}
 	entry.phase_time = 0.0
 
 
-func _at_breach_point(entry: Entry) -> bool:
-	return _flat_distance(entry.breacher.global_position, _breach_point(entry)) < BREACH_REACH \
+func _at_breach_point(entry: RoomEntry) -> bool:
+	return Flat.distance(entry.breacher.global_position, entry.breach_point()) < BREACH_REACH \
 		or entry.phase_time > BREACH_REACH_TIMEOUT
-
-
-## Beside the door on the stack's side, close enough to reach it.
-func _breach_point(entry: Entry) -> Vector3:
-	var origin := entry.doorway.global_position
-	var along := entry.doorway.tangent() * entry.side
-	return _snap(origin - entry.into * 0.55 + along * (entry.doorway.width * 0.5 + 0.15))
-
-
-## Number two throws if it can (number one is covering the door), else anyone.
-func _flash_thrower(entry: Entry) -> Unit:
-	var order := entry.members.duplicate()
-	if order.size() > 1:
-		order.push_front(order.pop_at(1))
-	for unit: Unit in order:
-		if Breach.has_utility(unit, UtilityData.Kind.FLASHBANG):
-			return unit
-	return null
-
-
-## A few metres into the room, toward its middle.
-func _flash_target(entry: Entry) -> Vector3:
-	var origin := entry.doorway.global_position
-	var depth := clampf(_room_extent(entry.room.get_aabb(), origin, entry.into) * 0.5, 1.2, 3.5)
-	return _snap(origin + entry.into * depth)
-
-
-func _assign_stack_slots(entry: Entry) -> void:
-	var speed: float = Posture.settings(posture).cautious_speed
-	for i in entry.members.size():
-		entry.members[i].cqb_task = {
-			kind = "stack",
-			point = _stack_slot(entry, i),
-			face = entry.into,
-			speed = speed,
-		}
-
-
-func _send_in(entry: Entry, index: int) -> void:
-	var unit := entry.members[index]
-	var point := _point_of_domination(entry, index)
-	var face := entry.room.center() - point
-	face.y = 0.0
-	unit.cqb_task = {
-		kind = "enter",
-		point = point,
-		face = face if face.length_squared() > 0.01 else entry.into,
-		speed = Posture.settings(posture).entry_speed,
-	}
-
-
-## Stack slot i: along the wall beside the door, on the near side.
-func _stack_slot(entry: Entry, index: int) -> Vector3:
-	var origin := entry.doorway.global_position
-	var along := entry.doorway.tangent() * entry.side
-	var point := origin - entry.into * STACK_OFFSET + along * (STACK_START + index * STACK_SPACING)
-	var snapped := _snap(point)
-	if _flat_distance(snapped, point) > 0.4:
-		# No room along the wall: line up straight back from the door instead.
-		snapped = _snap(origin - entry.into * (1.2 + index * 0.8))
-	return snapped
-
-
-## Point of domination for the index-th operator through the door. Number one
-## crosses to the side away from the stack, number two hooks back to the
-## stack side; three and four follow them, deeper and shorter.
-func _point_of_domination(entry: Entry, index: int) -> Vector3:
-	var origin := entry.doorway.global_position
-	if index >= 4:
-		# Extra operators hold just inside the door.
-		return _snap(origin + entry.into * 0.8)
-	var box := entry.room.get_aabb()
-	var away := -entry.side if index % 2 == 0 else entry.side
-	var along := entry.doorway.tangent() * away
-	var depth := 1.0 if index < 2 else 2.0
-	depth = minf(depth, maxf(0.5, _room_extent(box, origin, entry.into) - 0.6))
-	var base := origin + entry.into * depth
-	var reach := _room_extent(box, base, along)
-	var lateral := clampf(reach - 0.8, 0.0, 3.5) * (1.0 if index < 2 else 0.5)
-	var point := base + along * lateral
-	var snapped := _snap(point)
-	if _flat_distance(snapped, point) > 0.6:
-		snapped = _snap(base)
-	return snapped
-
-
-## Distance from origin along a flat direction to the edge of the box.
-func _room_extent(box: AABB, origin: Vector3, direction: Vector3) -> float:
-	var best := INF
-	if direction.x > 0.001:
-		best = minf(best, (box.end.x - origin.x) / direction.x)
-	elif direction.x < -0.001:
-		best = minf(best, (box.position.x - origin.x) / direction.x)
-	if direction.z > 0.001:
-		best = minf(best, (box.end.z - origin.z) / direction.z)
-	elif direction.z < -0.001:
-		best = minf(best, (box.position.z - origin.z) / direction.z)
-	return maxf(best, 0.0) if best != INF else 0.0
-
-
-func _snap(point: Vector3) -> Vector3:
-	var on_mesh := NavigationServer3D.map_get_closest_point(get_viewport().get_world_3d().navigation_map, point)
-	return Vector3(on_mesh.x, 0.0, on_mesh.z)
-
-
-func _flat_distance(a: Vector3, b: Vector3) -> float:
-	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
 ## Whether a team is already working this door (so nobody breaches it alone).
@@ -549,5 +659,5 @@ func is_handling(doorway: Doorway) -> bool:
 func describe() -> PackedStringArray:
 	var lines := PackedStringArray()
 	for entry in entries:
-		lines.append("%s: %s (%d)" % [entry.room.display_name, Phase.keys()[entry.phase], entry.members.size()])
+		lines.append("%s: %s (%d)" % [entry.room.display_name, "SWEEP" if entry.sweep else RoomEntry.Phase.keys()[entry.phase], entry.members.size()])
 	return lines

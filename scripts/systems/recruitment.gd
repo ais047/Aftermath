@@ -21,20 +21,31 @@ static func generate(rng: RandomNumberGenerator, quality := 0.0) -> OperatorData
 	return op
 
 
+static func generate_hostile(rng: RandomNumberGenerator, quality: float) -> OperatorData:
+	var op := generate(rng, quality)
+	op.level = 1 + roundi(quality * 8.0)
+	return op
+
+
 static func hire_cost(op: OperatorData) -> int:
 	return BASE_COST + op.rating() * COST_PER_RATING
 
 
 ## Hostile kit scales with how dangerous the contract is: pistols and no
 ## armor for small-town jobs, carbines and plates at the top.
-static func hostile_loadout(rng: RandomNumberGenerator, quality: float) -> Loadout:
+## `type` changes which guns they favour.
+static func hostile_loadout(rng: RandomNumberGenerator, quality: float, type: HostileTypeData = null) -> Loadout:
 	var loadout := Loadout.new()
 	var roll := clampf(quality + rng.randf_range(-0.15, 0.15), 0.0, 1.0)
-	if roll < 0.2:
+	if roll < (type.pistol_below if type else 0.2):
 		loadout.primary = ItemCatalog.get_item(&"pistol")
 	elif roll < 0.45:
-		loadout.primary = ItemCatalog.get_item(&"smg" if rng.randf() < 0.5 else &"shotgun")
-		loadout.secondary = ItemCatalog.get_item(&"pistol")
+		var choices: Array[StringName] = [&"shotgun", &"smg"]
+		if type:
+			choices = type.weapons
+		loadout.primary = ItemCatalog.get_item(choices[rng.randi() % choices.size()])
+		if loadout.primary.id != &"pistol":
+			loadout.secondary = ItemCatalog.get_item(&"pistol")
 	else:
 		loadout.primary = ItemCatalog.get_item(&"carbine")
 		loadout.secondary = ItemCatalog.get_item(&"pistol")

@@ -1,0 +1,119 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/pine.tres" id="pine"]
+
+[sub_resource type="CylinderMesh" id="m0"]
+material = ExtResource("pine")
+top_radius = 0.055
+bottom_radius = 0.055
+height = 0.28
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m1"]
+material = ExtResource("pine")
+top_radius = 0.0275
+bottom_radius = 0.0275
+height = 0.09
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m2"]
+material = ExtResource("pine")
+top_radius = 0.055
+bottom_radius = 0.055
+height = 0.28
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m3"]
+material = ExtResource("pine")
+top_radius = 0.0275
+bottom_radius = 0.0275
+height = 0.09
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m4"]
+material = ExtResource("pine")
+top_radius = 0.055
+bottom_radius = 0.055
+height = 0.28
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m5"]
+material = ExtResource("pine")
+top_radius = 0.0275
+bottom_radius = 0.0275
+height = 0.09
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m6"]
+material = ExtResource("pine")
+top_radius = 0.055
+bottom_radius = 0.055
+height = 0.28
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m7"]
+material = ExtResource("pine")
+top_radius = 0.0275
+bottom_radius = 0.0275
+height = 0.09
+radial_segments = 10
+
+[node name="bottles" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1.2, 0.84)
+placement = 2
+clearance = 0
+cover = 0
+room_kinds = PackedStringArray("living", "bedroom", "office")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(-0.245, 0.14, -0.16)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(-0.245, 0.325, -0.16)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+metadata/paint = true
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(0.245, 0.144, -0.16)
+rotation = Vector3(0, 0.43, 0)
+mesh = SubResource("m2")
+metadata/paint = true
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(0.245, 0.325, -0.16)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+metadata/paint = true
+
+[node name="Part4" type="MeshInstance3D" parent="."]
+position = Vector3(-0.245, 0.148, 0.16)
+rotation = Vector3(0, 0.86, 0)
+mesh = SubResource("m4")
+metadata/paint = true
+
+[node name="Part5" type="MeshInstance3D" parent="."]
+position = Vector3(-0.245, 0.325, 0.16)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m5")
+metadata/paint = true
+
+[node name="Part6" type="MeshInstance3D" parent="."]
+position = Vector3(0.245, 0.152, 0.16)
+rotation = Vector3(0, 1.29, 0)
+mesh = SubResource("m6")
+metadata/paint = true
+
+[node name="Part7" type="MeshInstance3D" parent="."]
+position = Vector3(0.245, 0.325, 0.16)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m7")
+metadata/paint = true

@@ -8,6 +8,7 @@ id = &"organized_crime"
 display_name = "Organized Crime Raids"
 agency = "State Bureau of Investigation"
 description = "Coordinated raids against an organised crime network's properties."
+chapter = 3
 required_tier = 2
 budget = 14000
 mission_count = 5

@@ -36,6 +36,9 @@ const FRIENDLY_CLEARANCE := 0.45
 const MUZZLE_SWEEP_DISTANCE := 2.0
 const MUZZLE_SWEEP_DEGREES := 22.0
 
+## Entry tasks during which nobody starts a reload or a weapon change.
+const DOOR_TASKS: Array[String] = ["breach", "flash", "enter"]
+
 enum Slot { PRIMARY, SECONDARY }
 
 var primary: WeaponData
@@ -104,13 +107,17 @@ func _physics_process(delta: float) -> void:
 
 ## Stow the pistol and top off when nothing is in sight.
 func _manage_lull(delta: float) -> void:
-	if unit.perception.has_visible_enemy() or unit.is_stunned():
+	if unit.perception.has_visible_enemy() or unit.is_stunned() or unit.is_down():
 		_quiet_time = 0.0
 		return
 	_quiet_time += delta
 	if _quiet_time < LULL_TIME or is_busy() or weapon == null:
 		return
-	if slot == Slot.SECONDARY and primary:
+	# Not while going through a door: that's what the stack is for.
+	if unit.cqb_task.get("kind", "") in DOOR_TASKS:
+		return
+	# With a shot arm the pistol stays out.
+	if slot == Slot.SECONDARY and primary and (unit.wounds.arms == 0 or _mags[Slot.SECONDARY] == 0):
 		_start_switch(Slot.PRIMARY)
 	elif needs_reload():
 		start_reload()
@@ -156,7 +163,7 @@ func start_reload() -> void:
 	if weapon == null or is_busy() or ammo >= weapon.magazine_size:
 		return
 	var fumble := lerpf(1.6, 1.0, unit.data.composure / 100.0) if unit.is_under_fire() else 1.0
-	_reload_total = weapon.reload_time * fumble
+	_reload_total = weapon.reload_time * fumble * unit.wounds.reload_drag()
 	_reload_left = _reload_total
 
 
@@ -187,12 +194,12 @@ func flinch() -> void:
 ## Call every physics tick while engaging. Returns true if a shot was fired.
 func try_fire(target: Unit, delta: float) -> bool:
 	line_blocked = false
-	if unit.is_stunned() or weapon == null:
+	if not unit.is_threat() or not target.is_threat() or unit.nerve.stagger > 0.0 or unit.is_stunned() or unit.is_down() or weapon == null:
 		return false
 	var close := unit.global_position.distance_to(target.global_position) <= TRANSITION_RANGE
 	# Out mid-fight: draw the pistol if it's close enough to matter.
 	if slot == Slot.PRIMARY and close and _secondary_ready() and not is_switching():
-		if ammo <= 0 or (is_reloading() and reload_progress() < TRANSITION_RELOAD_CUTOFF):
+		if ammo <= 0 or unit.wounds.arms > 0 or (is_reloading() and reload_progress() < TRANSITION_RELOAD_CUTOFF):
 			_start_switch(Slot.SECONDARY)
 	if target != _aim_target:
 		_aim_target = target
@@ -210,13 +217,18 @@ func try_fire(target: Unit, delta: float) -> bool:
 	if not unit.is_facing(target.global_position, 12.0):
 		return false
 	# Trained or not, nobody empties a magazine at a hopeless shot.
-	if hit_chance(target) < MIN_HIT_CHANCE:
+	if is_hopeless(target):
 		return false
 	if friend_in_line(target.global_position):
 		line_blocked = true
 		return false
 	_fire(target)
 	return true
+
+
+## Too far or too shaky to bother.
+func is_hopeless(target: Unit) -> bool:
+	return hit_chance(target) < MIN_HIT_CHANCE
 
 
 func _secondary_ready() -> bool:
@@ -228,29 +240,32 @@ func hit_chance(target: Unit) -> float:
 	var range_factor := clampf(1.0 - maxf(0.0, distance - weapon.effective_range) / weapon.effective_range, 0.1, 1.0)
 	var skill := lerpf(0.25, 1.0, unit.data.aim / 100.0)
 	var nerve := lerpf(0.55, 1.0, unit.data.composure / 100.0) if unit.is_under_fire() else 1.0
+	if unit.nerve.stage == Nerve.Stage.BROKEN:
+		nerve *= PanicAction.FIRE_PENALTY
+	elif unit.nerve.stage != Nerve.Stage.STEADY:
+		nerve *= Nerve.RATTLED_AIM
 	# Standing is steadiest; a slow, deliberate walk costs a little; a sprint a lot.
 	var speed := unit.get_real_velocity().length()
 	var steadiness := 1.0 if speed < 0.3 else lerpf(0.9, 0.6, clampf((speed - 1.5) / 3.0, 0.0, 1.0))
 	# Speed is security: a target moving fast is harder to hit.
 	var evasion := lerpf(1.0, 0.75, clampf(target.get_real_velocity().length() / 5.0, 0.0, 1.0))
-	# Kneeling behind something shows less of you.
-	if target.crouching:
-		evasion *= 0.8
-	return clampf(weapon.accuracy * skill * range_factor * nerve * steadiness * evasion, 0.02, 0.98)
+	var hurt := unit.wounds.aim(weapon.slot == ItemData.Slot.PRIMARY)
+	# Flat on the floor there's less to hit.
+	var low := DOWN_TARGET if target.is_down() else 1.0
+	return clampf(weapon.accuracy * skill * range_factor * nerve * steadiness * evasion * hurt * low * unit.status.aim(), 0.02, 0.98)
 
 
-## The squadmate standing in the line of fire to `point`, or null.
-func friend_in_line(point: Vector3) -> Unit:
-	var from := Vector3(unit.global_position.x, 0.0, unit.global_position.z)
+## The squadmate standing in the line of fire to `point`, or null. Shooting from
+## where the unit is, or from `standing_at`.
+func friend_in_line(point: Vector3, standing_at := Vector3.INF) -> Unit:
+	var at_point := unit.global_position if standing_at == Vector3.INF else standing_at
+	var from := Vector3(at_point.x, 0.0, at_point.z)
 	var to := Vector3(point.x, 0.0, point.z)
 	var length := from.distance_to(to)
 	if length < 0.01:
 		return null
 	var direction := (to - from) / length
-	for node in unit.get_tree().get_nodes_in_group(&"units"):
-		var other := node as Unit
-		if other == null or other == unit or other.team != unit.team:
-			continue
+	for other in unit.teammates():
 		var at := Vector3(other.global_position.x, 0.0, other.global_position.z) - from
 		var along := at.dot(direction)
 		if along < 0.2 or along > length - 0.3:
@@ -267,10 +282,7 @@ func _friend_in_front() -> Unit:
 	if forward.length_squared() < 0.0001:
 		return null
 	forward = forward.normalized()
-	for node in unit.get_tree().get_nodes_in_group(&"units"):
-		var other := node as Unit
-		if other == null or other == unit or other.team != unit.team:
-			continue
+	for other in unit.teammates():
 		var to := other.global_position - unit.global_position
 		to.y = 0.0
 		var distance := to.length()
@@ -281,17 +293,34 @@ func _friend_in_front() -> Unit:
 	return null
 
 
+## Metres from the actual tracer segment to the bystander.
+const MISS_RADIUS := 1.05
+## Hit chance against someone lying down.
+const DOWN_TARGET := 0.6
+
+
 func _fire(target: Unit) -> void:
 	ammo -= 1
 	_cooldown = 1.0 / weapon.fire_rate
 	var muzzle := unit.global_position + Vector3.UP * MUZZLE_HEIGHT + unit.facing() * 0.6
-	var aim_point := target.global_position + Vector3.UP * (0.7 if target.crouching else 1.1)
 	var hit := randf() < hit_chance(target)
+	var zone := Wounds.roll(unit, target)
+	var aim_point := target.global_position + Vector3.UP * Wounds.height(zone if hit else Wounds.Zone.CHEST, target)
 	var end := aim_point
 	if not hit:
 		end += Vector3(randf_range(-1.0, 1.0), randf_range(-0.4, 0.6), randf_range(-1.0, 1.0))
-	Tracer.spawn(unit.get_parent(), muzzle, end)
+	if unit.training:
+		Paintball.spawn(unit, muzzle, end, target if hit else null, zone)
+	else:
+		Tracer.spawn(unit.get_parent(), muzzle, end)
 	Hearing.gunfire(unit)
-	target.notice_shot(unit)
+	target.notice_shot(unit, not hit)
+	for other: Unit in unit.get_tree().get_nodes_in_group(&"units"):
+		if other == unit or other == target:
+			continue
+		var chest := other.eye_position() - Vector3.UP * 0.3
+		var near := Geometry3D.get_closest_point_to_segment(chest, muzzle, end)
+		if near.distance_to(chest) <= MISS_RADIUS and unit.perception.has_line_of_sight(near, chest):
+			other.notice_shot(unit)
 	if hit:
-		target.apply_damage(weapon.damage, unit)
+		target.take_hit(weapon.damage, zone, unit)

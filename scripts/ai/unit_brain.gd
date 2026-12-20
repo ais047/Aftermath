@@ -1,7 +1,8 @@
 class_name UnitBrain
 extends Node
 ## Utility AI. Every think tick it scores each action and switches to the
-## best one. Think rate comes from the operator's tactics stat.
+## best one. Before that the Mind settles on a plan for the situation the unit is
+## in, which some actions score by. Think rate comes from the operator's tactics stat.
 
 ## A new action must beat the current one by this much to take over, which
 ## stops the unit flip-flopping between two close choices.
@@ -9,8 +10,17 @@ extends Node
 
 var actions: Array[AIAction] = []
 var current: AIAction
+var mind: Mind
+
+## Going back to what was dropped this recently (s) takes a clearer lead, unless
+## it's urgent: no dithering.
+const SECOND_THOUGHTS := 0.8
+const SECOND_THOUGHTS_MARGIN := 0.25
+const URGENT := 0.9
 
 var _think_timer := 0.0
+var _dropped: AIAction
+var _dropped_at := -1000.0
 
 @onready var unit: Unit = get_parent()
 
@@ -18,8 +28,12 @@ var _think_timer := 0.0
 ## Builds the action set for the unit's team. Called by Unit._ready.
 func setup() -> void:
 	actions.clear()
+	mind = OperatorMind.new(unit) if unit.team == Unit.Team.OPERATORS else HostileMind.new(unit)
+	actions.append(PlanAction.new(unit))
 	actions.append(HoldAction.new(unit))
 	actions.append(StunnedAction.new(unit))
+	actions.append(DownedAction.new(unit))
+	actions.append(PanicAction.new(unit))
 	actions.append(EngageAction.new(unit))
 	# Reloads and weapon changes happen in WeaponHandler; this gets the unit
 	# out of sight while its weapon is down.
@@ -28,19 +42,23 @@ func setup() -> void:
 		Unit.Team.OPERATORS:
 			actions.append(FollowOrderAction.new(unit))
 			actions.append(CqbTaskAction.new(unit))
+			actions.append(ApprehendAction.new(unit))
 			# With lives at stake, an idle operator moves to the threat on its
 			# own; player orders (0.5) still come first.
 			var to_contact: bool = Posture.settings(unit.posture).move_to_contact
 			actions.append(InvestigateAction.new(unit, 0.45 if to_contact else 0.3))
 		Unit.Team.HOSTILES:
 			match unit.hostile_role:
+				Unit.HostileRole.FUGITIVE:
+					# Hides where he is; when found, gives up, runs or fights.
+					actions.append(FugitiveAction.new(unit))
 				Unit.HostileRole.ACTIVE_SHOOTER:
 					# Shooters don't hunt the police: they keep moving room to
 					# room and fight only who they see. The responders must find them.
 					actions.append(RampageAction.new(unit))
-					actions.append(PanicAction.new(unit))
 				_:
 					actions.append(InvestigateAction.new(unit, 0.6))
+					actions.append(SlipAwayAction.new(unit))
 
 
 func _physics_process(delta: float) -> void:
@@ -58,7 +76,16 @@ func _physics_process(delta: float) -> void:
 		current.tick(delta)
 
 
+## Done for good (a suspect in cuffs): stops deciding and acting.
+func stop_thinking() -> void:
+	if current:
+		current.exit()
+		current = null
+	set_physics_process(false)
+
+
 func _think() -> void:
+	mind.decide()
 	var best: AIAction = null
 	var best_score := -1.0
 	for action in actions:
@@ -68,10 +95,16 @@ func _think() -> void:
 			best_score = action_score
 	if best == current:
 		return
-	if current and best_score < current.score() + switch_margin:
-		return
 	if current:
+		var keep := current.score()
+		var margin := switch_margin
+		if best == _dropped and best_score < URGENT and keep > 0.0 and unit.time - _dropped_at < SECOND_THOUGHTS:
+			margin = SECOND_THOUGHTS_MARGIN
+		if best_score < keep + margin:
+			return
 		current.exit()
+		_dropped = current
+		_dropped_at = unit.time
 	current = best
 	current.enter()
 

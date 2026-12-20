@@ -1,0 +1,72 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/chalk.tres" id="chalk"]
+
+[ext_resource type="Material" path="res://assets/materials/oak.tres" id="oak"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("oak")
+size = Vector3(1.6, 1.16, 0.7)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("chalk")
+size = Vector3(1.6, 0.04, 0.7)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("oak")
+size = Vector3(0.7, 1.16, 0.9)
+
+[sub_resource type="BoxMesh" id="m3"]
+material = ExtResource("chalk")
+size = Vector3(0.7, 0.04, 0.9)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(1.6, 1.2, 0.7)
+
+[sub_resource type="BoxShape3D" id="c1"]
+size = Vector3(0.7, 1.2, 0.9)
+
+[node name="corner_counter" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1.6, 1.6)
+placement = 1
+clearance = 1.2
+cover = 1
+room_kinds = PackedStringArray("kitchen", "dining")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.58, 0.45)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.18, 0.45)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(0.45, 0.58, -0.35)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+metadata/paint = true
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(0.45, 1.18, -0.35)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.6, 0.45)
+shape = SubResource("c0")
+
+[node name="Body1" type="CollisionShape3D" parent="."]
+position = Vector3(0.45, 0.6, -0.35)
+shape = SubResource("c1")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(1.56, 0, 0)

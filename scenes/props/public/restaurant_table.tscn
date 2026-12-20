@@ -1,0 +1,66 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/ash.tres" id="ash"]
+
+[ext_resource type="Material" path="res://assets/materials/chalk.tres" id="chalk"]
+
+[ext_resource type="Material" path="res://assets/materials/iron.tres" id="iron"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("ash")
+size = Vector3(1.28, 0.1, 1.28)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("iron")
+size = Vector3(0.11, 0.7, 1.088)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("iron")
+size = Vector3(0.11, 0.7, 1.088)
+
+[sub_resource type="CylinderMesh" id="m3"]
+material = ExtResource("chalk")
+top_radius = 0.18
+bottom_radius = 0.18
+height = 0.025
+radial_segments = 10
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(1.28, 0.8, 1.28)
+
+[node name="restaurant_table" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1.28, 1.28)
+placement = 2
+clearance = 0.8
+cover = 0
+room_kinds = PackedStringArray("shop", "lobby", "restaurant", "hospital", "theatre")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.75, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(-0.52, 0.35, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(0.52, 0.35, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.8125, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.4, 0)
+shape = SubResource("c0")

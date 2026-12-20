@@ -1,0 +1,55 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/leaf.tres" id="leaf"]
+
+[ext_resource type="Material" path="res://assets/materials/pine.tres" id="pine"]
+
+[sub_resource type="CylinderMesh" id="m0"]
+material = ExtResource("leaf")
+top_radius = 0.0675
+bottom_radius = 0.27
+height = 0.29
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m1"]
+material = ExtResource("pine")
+top_radius = 0.0675
+bottom_radius = 0.27
+height = 0.29
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="m2"]
+material = ExtResource("leaf")
+top_radius = 0.0675
+bottom_radius = 0.27
+height = 0.29
+radial_segments = 10
+
+[node name="grass_clump" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1, 1)
+placement = 3
+clearance = 0
+cover = 0
+room_kinds = PackedStringArray("yard", "garden")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(-0.23, 0.145, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.145, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(0.23, 0.145, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+metadata/paint = true

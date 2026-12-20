@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="HostileTypeData" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/hostile_type_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"farmhands"
+label = "Farmhand"
+looks = Array[String](["thug_b"])
+pistol_below = 0.1
+weapons = Array[StringName]([&"shotgun"])
+nerve = 0
+training = false

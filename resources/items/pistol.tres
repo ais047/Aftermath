@@ -5,11 +5,11 @@
 [resource]
 script = ExtResource("1_script")
 id = &"pistol"
-display_name = "Service Pistol"
+display_name = "Cluck 19"
 slot = 1
 cost = 300
 weight = 1.0
-damage = 22.0
+damage = 34.0
 fire_rate = 3.0
 accuracy = 0.75
 effective_range = 12.0

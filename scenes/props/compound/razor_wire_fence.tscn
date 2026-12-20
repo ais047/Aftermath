@@ -1,0 +1,132 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/iron.tres" id="iron"]
+
+[ext_resource type="Material" path="res://assets/materials/steel.tres" id="steel"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("iron")
+size = Vector3(0.1, 2.15, 0.1)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("iron")
+size = Vector3(0.1, 2.15, 0.1)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("iron")
+size = Vector3(3, 0.038, 0.04)
+
+[sub_resource type="BoxMesh" id="m3"]
+material = ExtResource("iron")
+size = Vector3(3, 0.038, 0.04)
+
+[sub_resource type="BoxMesh" id="m4"]
+material = ExtResource("iron")
+size = Vector3(3, 0.038, 0.04)
+
+[sub_resource type="BoxMesh" id="m5"]
+material = ExtResource("iron")
+size = Vector3(3, 0.038, 0.04)
+
+[sub_resource type="BoxMesh" id="m6"]
+material = ExtResource("iron")
+size = Vector3(3, 0.038, 0.04)
+
+[sub_resource type="BoxMesh" id="m7"]
+material = ExtResource("iron")
+size = Vector3(3, 0.038, 0.04)
+
+[sub_resource type="BoxMesh" id="m8"]
+material = ExtResource("iron")
+size = Vector3(3, 0.038, 0.04)
+
+[sub_resource type="BoxMesh" id="m9"]
+material = ExtResource("steel")
+size = Vector3(3, 0.035, 0.035)
+
+[sub_resource type="BoxMesh" id="m10"]
+material = ExtResource("steel")
+size = Vector3(3, 0.035, 0.035)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(3, 0.5, 0.1)
+
+[node name="razor_wire_fence" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(3, 0.35)
+placement = 3
+clearance = 0.8
+cover = 0
+room_kinds = PackedStringArray("compound", "yard")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(-1.44, 1.075, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(1.44, 1.075, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+metadata/paint = true
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.239, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+metadata/paint = true
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.529, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+metadata/paint = true
+
+[node name="Part4" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.819, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m4")
+metadata/paint = true
+
+[node name="Part5" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.109, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m5")
+metadata/paint = true
+
+[node name="Part6" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.399, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m6")
+metadata/paint = true
+
+[node name="Part7" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.689, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m7")
+metadata/paint = true
+
+[node name="Part8" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.979, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m8")
+metadata/paint = true
+
+[node name="Part9" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.1475, -0.15)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m9")
+
+[node name="Part10" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.1475, 0.15)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m10")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.25, 0)
+shape = SubResource("c0")

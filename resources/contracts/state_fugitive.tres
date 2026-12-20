@@ -8,6 +8,7 @@ id = &"state_fugitive"
 display_name = "State Fugitive Apprehension"
 agency = "State Bureau of Investigation"
 description = "Capture violent fugitives who have gone to ground across the state."
+chapter = 3
 required_tier = 2
 budget = 12000
 mission_count = 4

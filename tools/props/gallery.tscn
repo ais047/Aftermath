@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tools/props/gallery.gd" id="1"]
+[ext_resource type="Script" path="res://scenes/units/unit_model.gd" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/camera/camera_rig.tscn" id="3"]
+
+[node name="Gallery" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Scale" type="Node3D" parent="."]
+script = ExtResource("2")
+position = Vector3(-3,0,0)
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-1,0.4,0)
+shadow_enabled = true
+light_energy = 1.6
+
+[node name="CameraRig" parent="." instance=ExtResource("3")]

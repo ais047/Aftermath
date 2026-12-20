@@ -1,0 +1,57 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="PackedScene" path="res://assets/models/vehicles/sedan.glb" id="model"]
+
+[ext_resource type="Material" path="res://assets/materials/gold.tres" id="gold"]
+
+[ext_resource type="Material" path="res://assets/materials/steel.tres" id="steel"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("steel")
+size = Vector3(2.2, 0.69, 3)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("gold")
+size = Vector3(2.2, 0.12, 3)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(2, 1.57, 4.8)
+
+[sub_resource type="BoxShape3D" id="c1"]
+size = Vector3(1.94, 2.22, 2)
+
+[node name="car_on_lift" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(2.2, 4.8)
+placement = 2
+clearance = 0.8
+cover = 2
+room_kinds = PackedStringArray("garage", "workshop")
+
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(2.19, 0, 0, 0, 1.8, 0, 0, 0, 4.82, 0, 0.42, -0.01)
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.345, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.61, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.785, 0)
+shape = SubResource("c0")
+
+[node name="Body1" type="CollisionShape3D" parent="."]
+position = Vector3(0, 1.11, 0)
+shape = SubResource("c1")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(0, 0, 3.16)

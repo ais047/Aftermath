@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="HostileTypeData" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/hostile_type_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"role_players"
+label = "Role player"
+looks = Array[String](["thug_a", "thug_b", "thug_c"])
+pistol_below = 0.2
+weapons = Array[StringName]([&"smg", &"shotgun"])
+nerve = 0
+training = true

@@ -1,0 +1,35 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="PackedScene" path="res://assets/models/vehicles/van.glb" id="model"]
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(2, 1.15, 4.8)
+
+[sub_resource type="BoxShape3D" id="c1"]
+size = Vector3(1.94, 1.8, 4)
+
+[node name="van" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(2.2, 4.8)
+placement = 3
+clearance = 0.8
+cover = 2
+room_kinds = PackedStringArray("yard", "street")
+
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(2.19, 0, 0, 0, 2.2, 0, 0, 0, 4.82, 0, 0, -0.01)
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.575, 0)
+shape = SubResource("c0")
+
+[node name="Body1" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.9, 0)
+shape = SubResource("c1")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(0, 0, 3.16)

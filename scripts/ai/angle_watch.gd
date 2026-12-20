@@ -1,0 +1,349 @@
+class_name AngleWatch
+extends RefCounted
+## Where trouble could come from, and which operator is covering it.
+##
+## ClearanceMap knows unseen floor that is in plain sight. This adds what can't
+## be seen yet: doors into rooms nobody has checked (a shut door counts), the
+## edges around which unseen floor lies (dead space), and where an enemy
+## dropped out of sight. Each operator covers the worst of these they have a
+## line to, and leaves one a teammate already has if there is another. With
+## nothing worse about, they watch doors to cleared rooms everyone has left.
+##
+## Dead angles are ranked by how dangerous they are (dead_angles): the same order
+## decides what people aim at and what a room clear checks first.
+##
+## When an enemy shows himself, trained people don't all swing round to him: a
+## few guns are enough (is_spoken_for) and the others keep their angles.
+##
+## Tactics decides how far off they notice a door or a blind corner, and how
+## well they split the angles up.
+
+## How far off (m) a door or blind corner is noticed, worst Tactics to best.
+const NOTICE_MIN := 2.5
+const NOTICE_MAX := 11.0
+## In a rush there's only time for what is close.
+const RUSH_NOTICE := 0.5
+## How bad each kind is, before distance.
+const FLOOR := 1.5
+const OPEN_DOOR := 1.2
+const SHUT_DOOR := 0.9
+const BLIND_CORNER := 0.8
+const STALE_DOOR := 0.4
+const FRESH_CONTACT := 2.4
+const OLD_CONTACT := 1.0
+## An enemy who ducked away this recently (s) is expected back.
+const FRESH := 4.0
+const CONTACT_RANGE := 12.0
+## At this distance (m) a danger counts half.
+const HALF_AT := 5.0
+## Sticking with an angle beats swinging to one only slightly worse.
+const STICK := 1.4
+## A teammate has it: what it's still worth, worst Tactics to best.
+const SHARED_MIN := 0.9
+const SHARED_MAX := 0.3
+## Two angles this close (m) are the same one.
+const SAME := 1.3
+## Trained people don't all turn to the same enemy: this many guns on him is
+## enough, from just trained to the best Tactics, and the rest keep the other angles.
+const GUNS_MAX := 3
+const GUNS_MIN := 2
+const ALL_GUNS := 99
+## A door or corner this near (degrees) to him is covered by the same guns.
+const SAME_WAY := 40.0
+## Nothing else to watch: an open side at least this far (degrees) from the
+## enemy, seen at least this far and watched out to this far (m).
+const FLANKS := [180.0, 90.0, -90.0]
+const FLANK_NEAR := 2.0
+const FLANK_FAR := 8.0
+## Blind corners are worked out this often (s), for this many hidden spots.
+const CORNER_INTERVAL := 0.5
+const CORNERS := 3
+## Dead space: patches looked at, the weight of the smallest and largest hiding
+## place, a step out (m) that halves the danger, and an enemy known to be there.
+const MAX_PATCHES := 8
+const SMALLEST := 0.7
+const LARGEST := 1.4
+const FAR_STEP := 6.0
+const CONTACT_NEAR := 3.0
+const CONTACT_THERE := 2.5
+## The angle someone was given, and any in his sector of a moving file, are his.
+const ASSIGNED := 1.8
+const OWN_SECTOR := 1.6
+const SECTOR_DEGREES := 60.0
+## A post covering a door is this far from it (m), and better off to the side
+## than straight in front, where whoever comes out looks first.
+const POST_NEAR := 1.8
+const POST_FAR := 7.5
+const FRONT_DEGREES := 25.0
+
+var _map: ClearanceMap
+var _held := {}  # Unit -> Vector3
+var _corners := {}  # Unit -> { time, points }
+var _assigned := {}  # Unit -> Vector3
+
+
+func _init(map: ClearanceMap) -> void:
+	_map = map
+
+
+func release(unit: Unit) -> void:
+	_held.erase(unit)
+	_corners.erase(unit)
+	_assigned.erase(unit)
+
+
+## The angle `unit` should cover now, or Vector3.INF. `floor_threat` is unseen
+## floor in plain sight (ClearanceMap.scan), or INF.
+func pick(unit: Unit, floor_threat: Vector3) -> Vector3:
+	var best := Vector3.INF
+	var best_score := 0.0
+	var dangers := _dangers(unit, floor_threat)
+	var contact := unit.perception.latest_unseen_contact()
+	var spoken_for := contact != null and is_spoken_for(unit, contact.unit, contact.last_position)
+	# Where the others already have their guns.
+	var taken: Array[Vector3] = []
+	if spoken_for:
+		taken.append(contact.last_position)
+	for seen: Perception.Contact in unit.perception.contacts.values():
+		if seen.visible and seen.unit.is_threat() and is_spoken_for(unit, seen.unit, seen.last_position):
+			taken.append(seen.last_position)
+	for point: Vector3 in dangers:
+		if taken.any(func(at: Vector3) -> bool: return _is_same_way(unit, point, at)):
+			continue
+		var score: float = dangers[point] / (1.0 + Flat.distance(unit.global_position, point) / HALF_AT)
+		if _covered_by_other(unit, point):
+			score *= lerpf(SHARED_MIN, SHARED_MAX, unit.data.tactics / 100.0)
+		if _assigned.has(unit) and Flat.distance(_assigned[unit], point) < SAME:
+			score *= ASSIGNED
+		elif _in_sector(unit, point):
+			score *= lerpf(1.0, OWN_SECTOR, unit.data.tactics / 100.0)
+		if _held.has(unit) and Flat.distance(_held[unit], point) < SAME:
+			score *= STICK
+		if score > best_score:
+			best_score = score
+			best = point
+	if best == Vector3.INF and spoken_for:
+		best = _flank(unit, contact.last_position)
+	if best == Vector3.INF:
+		_held.erase(unit)
+	else:
+		_held[unit] = best
+	return best
+
+
+## Guns wanted on one enemy before this unit sees to something else.
+static func guns_wanted(unit: Unit) -> int:
+	if not unit.is_trained():
+		return ALL_GUNS
+	return roundi(remap(unit.data.tactics, Unit.TRAINED, 100.0, GUNS_MAX, GUNS_MIN))
+
+
+## Enough teammates are shooting at this enemy, or watching where he was.
+func is_spoken_for(unit: Unit, enemy: Unit, at: Vector3) -> bool:
+	var wanted := guns_wanted(unit)
+	if wanted == ALL_GUNS:
+		return false
+	var guns := 0
+	for mate in unit.teammates():
+		if mate.is_down() or mate.is_stunned():
+			continue
+		if mate.is_shooting_at(enemy) or _is_after(mate, enemy) or not mate.perception.has_visible_enemy() and _held.has(mate) and Flat.distance(_held[mate], at) < SAME:
+			guns += 1
+	return guns >= wanted
+
+
+## On his way to where this enemy was, gun on the spot.
+func _is_after(mate: Unit, enemy: Unit) -> bool:
+	if not mate.brain.current is InvestigateAction:
+		return false
+	var contact := mate.perception.latest_unseen_contact()
+	return contact != null and contact.unit == enemy
+
+
+func _is_same_way(unit: Unit, a: Vector3, b: Vector3) -> bool:
+	return rad_to_deg(Flat.of(a - unit.global_position).angle_to(Flat.of(b - unit.global_position))) < SAME_WAY
+
+
+## An open side away from the enemy that nobody has, or INF.
+func _flank(unit: Unit, enemy_at: Vector3) -> Vector3:
+	var to := enemy_at - unit.global_position
+	to.y = 0.0
+	if to.length_squared() < 0.01:
+		return Vector3.INF
+	var eye := unit.eye_position()
+	var space := unit.get_world_3d().direct_space_state
+	var best := Vector3.INF
+	var best_score := 0.0
+	for turn: float in FLANKS:
+		var way := to.normalized().rotated(Vector3.UP, deg_to_rad(turn))
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, eye + way * FLANK_FAR, ClearanceMap.SIGHT_MASK))
+		var open: float = Flat.distance(eye, hit.position) if hit else FLANK_FAR
+		if open < FLANK_NEAR:
+			continue
+		var point := unit.global_position + way * open
+		var score := open * (0.4 if _covered_by_other(unit, point) else 1.0)
+		if _held.has(unit) and Flat.distance(_held[unit], point) < SAME:
+			score *= STICK
+		if score > best_score:
+			best_score = score
+			best = point
+	return best
+
+
+## Everything dangerous in the unit's view: point -> how bad.
+func _dangers(unit: Unit, floor_threat: Vector3) -> Dictionary:
+	var result := {}
+	var notice := lerpf(NOTICE_MIN, NOTICE_MAX, unit.data.tactics / 100.0)
+	if unit.posture == Posture.Kind.ACTIVE_THREAT:
+		notice *= RUSH_NOTICE
+	for doorway: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):
+		if Flat.distance(unit.global_position, doorway.global_position) > notice:
+			continue
+		# Covering a stack: the door they're working on is the front two's.
+		if unit.cqb_task.has("guard") and unit.cqb_task.doorway == doorway:
+			continue
+		var danger := 0.0
+		if leads_to_danger(doorway, unit.global_position):
+			danger = SHUT_DOOR if doorway.has_closed_door() else OPEN_DOOR
+		elif _map.is_stale(_beyond(doorway, unit.global_position)):
+			danger = STALE_DOOR
+		if danger > 0.0 and sees_door(unit, unit.eye_position(), doorway):
+			result[doorway.global_position] = danger
+	result.merge(_blind_corners(unit, notice))
+	var contact := unit.perception.latest_unseen_contact()
+	if contact and contact.unit.is_threat() and Flat.distance(unit.global_position, contact.last_position) < CONTACT_RANGE:
+		result[contact.last_position] = FRESH_CONTACT if unit.time - contact.last_seen < FRESH else OLD_CONTACT
+	if floor_threat != Vector3.INF and not (unit.cqb_task.has("guard") and not _same_room(unit, floor_threat)):
+		result[floor_threat] = FLOOR
+	return result
+
+
+## Whether the far side of a doorway, seen from `from`, is a room nobody has
+## checked.
+func leads_to_danger(doorway: Doorway, from: Vector3) -> bool:
+	var beyond := _beyond(doorway, from)
+	return beyond != null and not _map.is_clear(beyond)
+
+
+func _beyond(doorway: Doorway, from: Vector3) -> Room:
+	return doorway.room_on_side(1.0 if (from - doorway.global_position).dot(doorway.normal()) < 0.0 else -1.0)
+
+
+## A clear line from `eye` to just this side of the door.
+func sees_door(unit: Unit, eye: Vector3, doorway: Doorway) -> bool:
+	var to := doorway.global_position - eye
+	to.y = 0.0
+	if to.length() < 0.6:
+		return true
+	return unit.perception.has_line_of_sight(eye, doorway.global_position + Vector3.UP * 1.2 - to.normalized() * 0.4)
+
+
+## The dead angles near the unit, as where someone would step into view -> how bad.
+func _blind_corners(unit: Unit, notice: float) -> Dictionary:
+	var kept: Dictionary = _corners.get(unit, {})
+	if not kept.is_empty() and unit.time - float(kept.time) < CORNER_INTERVAL:
+		return kept.points
+	var points := {}
+	for angle in dead_angles(unit, _map.dead_space(unit, unit.room_at(), notice)):
+		# Right on top of us it's not an angle to hold.
+		if angle.seen_from_here and Flat.distance(angle.edge, unit.global_position) > 1.0 and points.size() < CORNERS:
+			points[angle.edge] = angle.danger
+	_corners[unit] = {time = unit.time, points = points}
+	return points
+
+
+## Ranks patches of dead space (ClearanceMap.dead_space), most dangerous first:
+## { index, point, edge, seen_from_here, danger, score }. `edge` is where someone
+## in there would step into view. What makes one dangerous: how little he has to
+## move to have a shot, how much room there is to hide, and an enemy last known
+## there. `score` adds how close that edge is to the unit.
+func dead_angles(unit: Unit, patches: Array[Dictionary]) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var eye := unit.eye_position()
+	var nav := unit.get_world_3d().navigation_map
+	var contact := unit.perception.latest_unseen_contact()
+	for patch in patches.slice(0, MAX_PATCHES):
+		var path := NavigationServer3D.map_get_path(nav, patch.point, unit.global_position, true)
+		var edge := _first_in_view(unit, eye, path)
+		var in_view := edge != Vector3.INF
+		if not in_view:
+			edge = patch.point
+		var danger := BLIND_CORNER * clampf(SMALLEST + 0.1 * patch.size, SMALLEST, LARGEST) \
+				/ (1.0 + Flat.distance(patch.point, edge) / FAR_STEP) * 1.2
+		if contact and contact.unit.is_threat() and Flat.distance(contact.last_position, patch.point) < CONTACT_NEAR:
+			danger *= CONTACT_THERE
+		result.append({index = patch.index, point = patch.point, edge = edge, seen_from_here = in_view, danger = danger,
+				score = danger / (1.0 + Flat.distance(edge, unit.global_position) / HALF_AT)})
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.score > b.score)
+	return result
+
+
+## The unit has been given this angle to deal with (INF: none).
+func assign(unit: Unit, point: Vector3) -> void:
+	if point == Vector3.INF:
+		_assigned.erase(unit)
+	else:
+		_assigned[unit] = point
+
+
+func _first_in_view(unit: Unit, eye: Vector3, path: PackedVector3Array) -> Vector3:
+	for i in range(1, path.size()):
+		var steps := maxi(1, ceili(path[i - 1].distance_to(path[i]) / 0.5))
+		for step in steps:
+			var point := path[i - 1].lerp(path[i], float(step + 1) / steps)
+			if unit.perception.has_line_of_sight(eye, point + Vector3.UP * 1.2):
+				return point
+	return Vector3.INF
+
+
+func _same_room(unit: Unit, point: Vector3) -> bool:
+	return unit.room_at() == unit.room_at(point)
+
+
+## Moving as a team, everyone has a side to watch: ahead for the point man, left
+## and right down the file, and behind for the last (FireTeam).
+func _in_sector(unit: Unit, point: Vector3) -> bool:
+	if unit.fire_team == null or not unit.fire_team.moving or not unit.cqb_task.is_empty():
+		return false
+	var sector := unit.velocity
+	if unit.following and not unit.order_facings.is_empty():
+		sector = unit.order_facings[0]
+	sector.y = 0.0
+	var to := point - unit.global_position
+	to.y = 0.0
+	return sector.length_squared() > 0.01 and rad_to_deg(sector.angle_to(to)) < SECTOR_DEGREES
+
+
+func _covered_by_other(unit: Unit, point: Vector3) -> bool:
+	for other: Unit in _held:
+		if other != unit and is_instance_valid(other) and not other.is_dead and Flat.distance(_held[other], point) < SAME:
+			return true
+	return false
+
+
+## The nearest place in `room` for `unit` to cover a doorway from, or INF. Where
+## it stands is fine if it has the line. `taken` are spots others are using.
+func post(unit: Unit, doorway: Doorway, room: Room, taken: Array[Vector3]) -> Vector3:
+	var nav := unit.get_world_3d().navigation_map
+	var best := Vector3.INF
+	var best_cost := INF
+	for ring in 5:
+		for step in (1 if ring == 0 else 10):
+			var wanted := unit.global_position + Vector3.FORWARD.rotated(Vector3.UP, TAU * step / 10.0) * ring
+			var point := NavigationServer3D.map_get_closest_point(nav, wanted)
+			var distance := Flat.distance(point, doorway.global_position)
+			if Flat.distance(point, wanted) > 0.4 or distance < POST_NEAR or distance > POST_FAR \
+					or not room.contains_point(point + Vector3.UP * 0.2) \
+					or taken.any(func(spot: Vector3) -> bool: return Flat.distance(spot, point) < 1.0) \
+					or not sees_door(unit, point + Vector3.UP * Unit.EYE_HEIGHT, doorway):
+				continue
+			var out := point - doorway.global_position
+			out.y = 0.0
+			var off := rad_to_deg(out.angle_to(doorway.normal()))
+			var cost := float(ring) + (1.5 if minf(off, 180.0 - off) < FRONT_DEGREES else 0.0)
+			if cost < best_cost:
+				best_cost = cost
+				best = point
+		if best_cost <= ring:
+			break
+	return best

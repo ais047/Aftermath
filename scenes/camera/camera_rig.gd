@@ -77,7 +77,7 @@ func _process(delta: float) -> void:
 	var input := Input.get_vector("camera_pan_left", "camera_pan_right", "camera_pan_up", "camera_pan_down")
 	if input != Vector2.ZERO:
 		stop_following()
-		global_position += screen_to_world_direction(input) * pan_speed * (camera.size / zoom) * delta
+		global_position += screen_to_world_direction(input) * pan_speed * Settings.option(&"pan_speed") * (camera.size / zoom) * delta
 	else:
 		var point := _follow_point()
 		if point != Vector3.INF:

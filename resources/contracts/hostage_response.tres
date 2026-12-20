@@ -8,6 +8,7 @@ id = &"hostage_response"
 display_name = "Hostage Response Standby"
 agency = "Regional Emergency Management Office"
 description = "On-call hostage response for the region. High stakes, high visibility."
+chapter = 3
 required_tier = 1
 budget = 8000
 mission_count = 3

@@ -1,0 +1,373 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/building_builder.gd" id="kit_build"]
+[ext_resource type="Resource" path="res://resources/buildings/mout_house.tres" id="kit_mout_house"]
+[ext_resource type="PackedScene" path="res://scenes/props/yard/crate.tscn" id="kit_crate"]
+[ext_resource type="PackedScene" path="res://scenes/props/workshop/tyre_stack.tscn" id="kit_tyre_stack"]
+[ext_resource type="PackedScene" path="res://scenes/props/stash/stacked_boxes.tscn" id="kit_stacked_boxes"]
+[ext_resource type="PackedScene" path="res://scenes/props/living/sofa.tscn" id="kit_sofa"]
+[ext_resource type="PackedScene" path="res://scenes/props/living/coffee_table.tscn" id="kit_coffee_table"]
+[ext_resource type="PackedScene" path="res://scenes/props/living/bookcase.tscn" id="kit_bookcase"]
+[ext_resource type="PackedScene" path="res://scenes/props/kitchen/knocked_over_chair.tscn" id="kit_knocked_over_chair"]
+[ext_resource type="PackedScene" path="res://scenes/props/kitchen/dining_table.tscn" id="kit_dining_table"]
+[ext_resource type="PackedScene" path="res://scenes/props/kitchen/dining_chair.tscn" id="kit_dining_chair"]
+[ext_resource type="PackedScene" path="res://scenes/props/living/tv_stand.tscn" id="kit_tv_stand"]
+[ext_resource type="PackedScene" path="res://scenes/props/business/filing_cabinet.tscn" id="kit_filing_cabinet"]
+[ext_resource type="PackedScene" path="res://scenes/props/stash/barricade.tscn" id="kit_barricade"]
+[ext_resource type="PackedScene" path="res://scenes/props/bedroom/single_bed.tscn" id="kit_single_bed"]
+[ext_resource type="PackedScene" path="res://scenes/props/bedroom/wardrobe.tscn" id="kit_wardrobe"]
+[ext_resource type="PackedScene" path="res://scenes/props/business/desk.tscn" id="kit_desk"]
+[ext_resource type="PackedScene" path="res://scenes/props/business/office_chair.tscn" id="kit_office_chair"]
+[ext_resource type="PackedScene" path="res://scenes/props/workshop/oil_drum.tscn" id="kit_oil_drum"]
+[ext_resource type="PackedScene" path="res://scenes/props/compound/concrete_barrier.tscn" id="kit_concrete_barrier"]
+[ext_resource type="PackedScene" path="res://scenes/props/compound/sandbag_wall.tscn" id="kit_sandbag_wall"]
+[ext_resource type="PackedScene" path="res://scenes/props/yard/pallet_stack.tscn" id="kit_pallet_stack"]
+[ext_resource type="PackedScene" path="res://scenes/props/yard/dumpster.tscn" id="kit_dumpster"]
+[ext_resource type="Resource" path="res://resources/hostiles/role_players.tres" id="kit_hostiles"]
+[ext_resource type="Script" path="res://scenes/mission/mission.gd" id="1_mission"]
+[ext_resource type="Script" path="res://scripts/ai/squad_coordinator.gd" id="2_squad"]
+[ext_resource type="PackedScene" path="res://scenes/camera/camera_rig.tscn" id="3_rig"]
+[ext_resource type="Script" path="res://scenes/mission/squad_command.gd" id="4_command"]
+[ext_resource type="Script" path="res://scripts/ai/clearance_map.gd" id="5_clearance"]
+[ext_resource type="Script" path="res://scripts/ai/clearance_zone.gd" id="6_zone"]
+[ext_resource type="Script" path="res://scripts/level/room.gd" id="9_room"]
+[ext_resource type="Script" path="res://scripts/level/doorway.gd" id="10_door"]
+[ext_resource type="Script" path="res://scripts/ai/cqb_coordinator.gd" id="11_cqb"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
+sky_top_color = Color(0.38, 0.45, 0.55, 1)
+sky_horizon_color = Color(0.64, 0.65, 0.67, 1)
+ground_bottom_color = Color(0.2, 0.17, 0.13, 1)
+ground_horizon_color = Color(0.64, 0.65, 0.67, 1)
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("ProceduralSkyMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 3
+tonemap_mode = 2
+ssao_enabled = true
+
+[sub_resource type="NavigationMesh" id="NavigationMesh_level"]
+geometry_parsed_geometry_type = 1
+geometry_collision_mask = 1
+cell_size = 0.1
+cell_height = 0.1
+agent_radius = 0.4
+agent_height = 1.8
+agent_max_climb = 0.3
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wall"]
+albedo_color = Color(0.58, 0.55, 0.5, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_furniture"]
+albedo_color = Color(0.42, 0.34, 0.27, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_floor"]
+albedo_color = Color(0.3, 0.33, 0.29, 1)
+
+[node name="Mission" type="Node3D"]
+script = ExtResource("1_mission")
+hostile_type = ExtResource("kit_hostiles")
+location_name = "MOUT house"
+practice_hostiles = Vector2i(1, 3)
+navigation_settings = SubResource("NavigationMesh_level")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.9, 0.5, 0)
+shadow_enabled = true
+
+[node name="Level" type="Node3D" parent="."]
+
+[node name="Ground" type="CSGBox3D" parent="Level"]
+size = Vector3(78,0.4,54)
+position = Vector3(6,-0.2,0)
+use_collision = true
+material = SubResource("StandardMaterial3D_floor")
+
+[node name="mout_house1" parent="Level" type="Node3D"]
+position = Vector3(0,0,0)
+rotation = Vector3(0,0.000000,0)
+script = ExtResource("kit_build")
+plan = ExtResource("kit_mout_house")
+
+[node name="crate2" parent="Level" instance=ExtResource("kit_crate")]
+position = Vector3(-5.35,0,0.2)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="tyre_stack3" parent="Level" instance=ExtResource("kit_tyre_stack")]
+position = Vector3(-3.62,0,-3.2)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="stacked_boxes4" parent="Level" instance=ExtResource("kit_stacked_boxes")]
+position = Vector3(-5.32,0,-5.7)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="sofa5" parent="Level" instance=ExtResource("kit_sofa")]
+position = Vector3(1.1,0,2.2)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="coffee_table6" parent="Level" instance=ExtResource("kit_coffee_table")]
+position = Vector3(3.1,0,2.3)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="bookcase7" parent="Level" instance=ExtResource("kit_bookcase")]
+position = Vector3(-1.6,0,5.66)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="knocked_over_chair8" parent="Level" instance=ExtResource("kit_knocked_over_chair")]
+position = Vector3(-0.7,0,4.2)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="dining_table9" parent="Level" instance=ExtResource("kit_dining_table")]
+position = Vector3(3.5,0,5.2)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="dining_chair10" parent="Level" instance=ExtResource("kit_dining_chair")]
+position = Vector3(3.1,0,4.2)
+rotation = Vector3(0,3.141593,0)
+
+
+[node name="tv_stand11" parent="Level" instance=ExtResource("kit_tv_stand")]
+position = Vector3(-1.4,0,-0.6)
+rotation = Vector3(0,3.141593,0)
+
+
+[node name="filing_cabinet12" parent="Level" instance=ExtResource("kit_filing_cabinet")]
+position = Vector3(4.45,0,-0.5)
+rotation = Vector3(0,3.141593,0)
+
+
+[node name="barricade13" parent="Level" instance=ExtResource("kit_barricade")]
+position = Vector3(1.6,0,-4.3)
+rotation = Vector3(0,3.141593,0)
+
+
+[node name="stacked_boxes14" parent="Level" instance=ExtResource("kit_stacked_boxes")]
+position = Vector3(-1.95,0,-2.6)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="single_bed15" parent="Level" instance=ExtResource("kit_single_bed")]
+position = Vector3(-2.3,0,-6.75)
+rotation = Vector3(0,3.141593,0)
+
+
+[node name="wardrobe16" parent="Level" instance=ExtResource("kit_wardrobe")]
+position = Vector3(0.5,0,-7.5)
+rotation = Vector3(0,3.141593,0)
+
+
+[node name="desk17" parent="Level" instance=ExtResource("kit_desk")]
+position = Vector3(4.4,0,-5.2)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="office_chair18" parent="Level" instance=ExtResource("kit_office_chair")]
+position = Vector3(3.2,0,-6.9)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="oil_drum19" parent="Level" instance=ExtResource("kit_oil_drum")]
+position = Vector3(4.5,0,-1.6)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="concrete_barrier20" parent="Level" instance=ExtResource("kit_concrete_barrier")]
+position = Vector3(0,0,9.6)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="sandbag_wall21" parent="Level" instance=ExtResource("kit_sandbag_wall")]
+position = Vector3(-9.5,0,9)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="pallet_stack22" parent="Level" instance=ExtResource("kit_pallet_stack")]
+position = Vector3(2.6,0,7.4)
+rotation = Vector3(0,0.000000,0)
+
+
+[node name="dumpster23" parent="Level" instance=ExtResource("kit_dumpster")]
+position = Vector3(7,0,2)
+rotation = Vector3(0,1.570796,0)
+
+
+[node name="OperatorSpawns" type="Node3D" parent="."]
+
+[node name="Point0" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-5.15,0,10.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point1" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-3.85,0,10.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point2" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-5.15,0,11.8)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point3" type="Marker3D" parent="OperatorSpawns"]
+position = Vector3(-3.85,0,11.8)
+rotation = Vector3(0,0.000000,0)
+
+[node name="HostileSpawns" type="Node3D" parent="."]
+
+[node name="Point0" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-5.2,0,-7.2)
+rotation = Vector3(0,3.141593,0)
+metadata/hide = true
+
+[node name="Point1" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(2.5,0,2.2)
+rotation = Vector3(0,1.570796,0)
+metadata/hide = true
+
+[node name="Point2" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(3.6,0,3.4)
+rotation = Vector3(0,1.570796,0)
+
+[node name="Point3" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(1.6,0,-5.6)
+rotation = Vector3(0,3.141593,0)
+metadata/hide = true
+
+[node name="Point4" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(3.4,0,-5.2)
+rotation = Vector3(0,3.141593,0)
+
+[node name="Point5" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-2.2,0,-4.2)
+rotation = Vector3(0,-1.570796,0)
+metadata/hide = true
+
+[node name="Point6" type="Marker3D" parent="HostileSpawns"]
+position = Vector3(-0.4,0,-5.6)
+rotation = Vector3(0,-1.570796,0)
+
+[node name="Route" type="Node3D" parent="."]
+
+[node name="Point0" type="Marker3D" parent="Route"]
+position = Vector3(-4.2,0,4)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point1" type="Marker3D" parent="Route"]
+position = Vector3(-4.2,0,2)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point2" type="Marker3D" parent="Route"]
+position = Vector3(-4.2,0,-4.5)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point3" type="Marker3D" parent="Route"]
+position = Vector3(-4.2,0,2)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point4" type="Marker3D" parent="Route"]
+position = Vector3(-1.6,0,2)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point5" type="Marker3D" parent="Route"]
+position = Vector3(-0.3,0,3.2)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point6" type="Marker3D" parent="Route"]
+position = Vector3(3,0,3.4)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point7" type="Marker3D" parent="Route"]
+position = Vector3(3,0,0.6)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point8" type="Marker3D" parent="Route"]
+position = Vector3(3,0,-2.4)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point9" type="Marker3D" parent="Route"]
+position = Vector3(0.2,0,-2.6)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point10" type="Marker3D" parent="Route"]
+position = Vector3(-0.6,0,-5.6)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Point11" type="Marker3D" parent="Route"]
+position = Vector3(3.2,0,-5.8)
+rotation = Vector3(0,0.000000,0)
+
+[node name="Units" type="Node3D" parent="."]
+
+[node name="SquadCoordinator" type="Node" parent="."]
+script = ExtResource("2_squad")
+
+[node name="SquadCommand" type="Node3D" parent="."]
+script = ExtResource("4_command")
+
+[node name="ClearanceMap" type="Node" parent="."]
+script = ExtResource("5_clearance")
+
+[node name="CqbCoordinator" type="Node" parent="."]
+script = ExtResource("11_cqb")
+
+[node name="CameraRig" parent="." instance=ExtResource("3_rig")]
+
+[node name="UI" type="CanvasLayer" parent="."]
+process_mode = 3
+
+[node name="StatusLabel" type="Label" parent="UI"]
+unique_name_in_owner = true
+offset_left = 16.0
+offset_top = 12.0
+offset_right = 900.0
+offset_bottom = 70.0
+theme_override_font_sizes/font_size = 20
+
+[node name="ResultPanel" type="PanelContainer" parent="UI"]
+unique_name_in_owner = true
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -260.0
+offset_top = -150.0
+offset_right = 260.0
+offset_bottom = 150.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="UI/ResultPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 24
+
+[node name="VBox" type="VBoxContainer" parent="UI/ResultPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="ResultLabel" type="Label" parent="UI/ResultPanel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 20
+autowrap_mode = 3
+
+[node name="ReturnButton" type="Button" parent="UI/ResultPanel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Return to base"

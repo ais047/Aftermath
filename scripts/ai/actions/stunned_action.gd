@@ -27,4 +27,7 @@ func tick(_delta: float) -> void:
 
 
 func exit() -> void:
-	unit.model.pose = UnitModel.Pose.CROUCH if unit.crouching else UnitModel.Pose.STAND
+	if unit.custody == Unit.Custody.SURRENDERED or unit.custody == Unit.Custody.IN_CUSTODY:
+		unit.model.pose = UnitModel.Pose.SURRENDER
+	else:
+		unit.model.pose = UnitModel.Pose.CROUCH if unit.crouching else UnitModel.Pose.STAND

@@ -1,8 +1,9 @@
 class_name ContractCatalog
-## Every contract in the game. Add new .tres files here.
+## Every contract in the game. Add new .tres files here. Those from chapters
+## that aren't in the game yet (Chapters.LAST) aren't offered.
 
 const CONTRACTS := [
-	preload("res://resources/contracts/town_warrant_support.tres"),
+	preload("res://resources/contracts/fugitive_recovery.tres"),
 	preload("res://resources/contracts/county_narcotics.tres"),
 	preload("res://resources/contracts/gang_suppression.tres"),
 	preload("res://resources/contracts/hostage_response.tres"),
@@ -16,5 +17,6 @@ const CONTRACTS := [
 static func all() -> Array[ContractData]:
 	var result: Array[ContractData] = []
 	for contract: ContractData in CONTRACTS:
-		result.append(contract)
+		if contract.chapter <= Chapters.LAST:
+			result.append(contract)
 	return result

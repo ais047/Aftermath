@@ -1,32 +1,53 @@
 class_name EngageAction
 extends AIAction
-## Turn to the target and shoot. Only scores once the unit has had time to
-## react (see Perception.best_target).
+## Turn to the target and shoot. Starts as soon as an enemy registers
+## (Perception.noticed) and fires once the unit has had time to react
+## (Perception.best_target). If he ducks out of sight the gun stays on the spot
+## for a moment before the unit carries on.
 ##
-## - **On the move:** a unit with somewhere to be (an entry point of
-##   domination, a stack slot, an order) keeps going while it fires, slowed
-##   to a shooting glide so the shots land. Never freeze in a doorway.
-## - **Standing:** one with nowhere to be stands its ground.
+## - **On the move:** a unit pushing through a doorway to its point of
+##   domination keeps going while it fires, slowed to a shooting glide:
+##   never freeze in the fatal funnel.
+## - **Standing:** anyone else stops and takes aimed shots (moving costs
+##   accuracy; see WeaponHandler.hit_chance), then carries on.
 ## - **Muzzle discipline:** if a squadmate is in the line of fire, a standing
-##   shooter side-steps to get a clear line instead of shooting past them.
-## - **Active threat:** an unordered unit out of its weapon's range closes the
-##   distance instead of trading long shots (push, don't wait).
+##   shooter steps to whichever side gives a clear line.
+## - **Enough guns on him:** trained people leave an enemy to the two or three
+##   already shooting and keep their own angle (_keeps_his_angle).
+## - **Hopeless shot:** too far or too shaky to hit: move closer instead of
+##   standing there.
+## - **Active threat, or a rush:** a unit out of its weapon's range keeps
+##   pushing (toward its order, or the target if it has none) instead of
+##   stopping to trade long shots.
 
+const SCORE := 0.9
+## Nobody leaves an enemy to the others who is this close (m) or aiming this
+## near him (degrees), or for an angle less than this far (degrees) from him.
+const TOO_CLOSE := 2.5
+const AIMED_AT_US := 12.0
+const ANOTHER_WAY := 40.0
 ## Walking pace while closing in: slower than a sprint, so shots still land.
 const CLOSE_IN_SPEED := 0.6
 ## Close in until the target is this fraction of the weapon's range away.
 const CLOSE_IN_RANGE := 0.8
-## Pace while firing on the way to an ordered spot.
+## Pace while firing on the way through a doorway.
 const GLIDE_SPEED := 0.45
 ## Blocked by a squadmate this long before stepping aside.
 const BLOCKED_TIME := 0.25
-const SIDESTEP := 0.9
+const SIDESTEPS := [0.9, -0.9, 1.6, -1.6]
+## Keep the gun on where he was for this long (s) after losing sight of him.
+const LINGER := 0.6
+## A shot this long (s) hopeless: close in.
+const HOPELESS_TIME := 0.6
 
 var _closing := false
 var _close_point := Vector3.INF
 var _goal := Vector3.INF
 var _blocked_for := 0.0
 var _sidestepping := false
+var _hopeless_for := 0.0
+var _last_target: Unit
+var _lost_at := -1000.0
 
 
 func _init(p_unit: Unit) -> void:
@@ -35,13 +56,41 @@ func _init(p_unit: Unit) -> void:
 
 
 func score() -> float:
-	return 0.9 if unit.perception.best_target() else 0.0
+	# A fugitive only shoots once he has decided to fight.
+	if not unit.is_threat():
+		return 0.0
+	if unit.perception.noticed():
+		return 0.0 if _keeps_his_angle() else SCORE
+	return SCORE if unit.brain.current == self and _is_lingering() else 0.0
+
+
+## Enough of the others are shooting at everyone he can see, nobody is after him
+## and there's another way they could be hit: he keeps the gun on that. They
+## think one at a time, so the spare ones drop out and the rest stay on.
+func _keeps_his_angle() -> bool:
+	if unit.team != Unit.Team.OPERATORS or not unit.is_trained() \
+			or unit.is_under_fire() or unit.posture == Posture.Kind.ACTIVE_THREAT or unit.cqb_task.get("kind", "") == "enter":
+		return false
+	var angle := unit.perception.angle_point
+	if angle == Vector3.INF:
+		return false
+	for contact: Perception.Contact in unit.perception.contacts.values():
+		if not contact.visible or not contact.unit.is_threat():
+			continue
+		var to := contact.unit.global_position - unit.global_position
+		if to.length() < TOO_CLOSE or contact.unit.is_facing(unit.global_position, AIMED_AT_US) \
+				or rad_to_deg(Flat.of(to).angle_to(Flat.of(angle - unit.global_position))) < ANOTHER_WAY \
+				or not unit.perception.leaves_to_others(contact.unit, contact.last_position):
+			return false
+	return true
 
 
 func enter() -> void:
 	_closing = false
 	_sidestepping = false
 	_blocked_for = 0.0
+	_hopeless_for = 0.0
+	_last_target = null
 	_goal = Vector3.INF
 	label = "Engage"
 	_update_goal()
@@ -51,13 +100,26 @@ func enter() -> void:
 
 func tick(delta: float) -> void:
 	var target := unit.perception.best_target()
-	if target == null:
-		return
 	_update_goal()
+	if target == null:
+		var seen := unit.perception.noticed()
+		if seen:
+			# Still sinking in: bring the gun round.
+			unit.look_at_point(seen.global_position)
+		elif _is_lingering() and unit.perception.contacts.has(_last_target):
+			unit.look_at_point(unit.perception.contacts[_last_target].last_position)
+		return
+	_last_target = target
+	_lost_at = unit.time
+	_hopeless_for = _hopeless_for + delta if unit.weapon.weapon and unit.weapon.is_hopeless(target) else 0.0
 	_update_closing(target)
 	unit.look_at_point(target.global_position)
 	unit.weapon.try_fire(target, delta)
 	_update_sidestep(target, delta)
+
+
+func _is_lingering() -> bool:
+	return is_instance_valid(_last_target) and _last_target.is_threat() and unit.time - _lost_at < LINGER
 
 
 func exit() -> void:
@@ -69,17 +131,17 @@ func exit() -> void:
 	unit.clear_look()
 
 
-## Where the unit was going before the shooting started: keep going.
+## Pushing through a doorway when the shooting started: keep going.
 func _update_goal() -> void:
 	var goal := Vector3.INF
-	if not unit.cqb_task.is_empty():
+	if unit.cqb_task.get("kind", "") in ["enter", "withdraw"]:
 		goal = unit.cqb_task.point
-	elif unit.has_order:
-		goal = unit.order_position
 	if goal == _goal:
 		return
 	_goal = goal
 	if _goal == Vector3.INF:
+		unit.stop()
+		unit.tempo_override = 0.0
 		return
 	_sidestepping = false
 	label = "Engage on the move"
@@ -100,24 +162,34 @@ func _update_sidestep(target: Unit, delta: float) -> void:
 	var friend := unit.weapon.friend_in_line(target.global_position)
 	if friend == null:
 		return
-	# Step to the side of the line the friend isn't on.
+	# The side the friend isn't on first, then the other, then further out.
 	var to_target := target.global_position - unit.global_position
 	to_target.y = 0.0
 	var side := to_target.normalized().cross(Vector3.UP)
 	if side.dot(friend.global_position - unit.global_position) > 0.0:
 		side = -side
-	var map := unit.get_world_3d().navigation_map
-	var point := NavigationServer3D.map_get_closest_point(map, unit.global_position + side * SIDESTEP)
 	_blocked_for = 0.0
-	_sidestepping = true
-	label = "Clear line"
-	unit.go_to(point)
+	var map := unit.get_world_3d().navigation_map
+	var eye := unit.eye_position() - unit.global_position
+	for step: float in SIDESTEPS:
+		var wanted := unit.global_position + side * step
+		var point := NavigationServer3D.map_get_closest_point(map, wanted)
+		if Vector2(point.x - wanted.x, point.z - wanted.z).length() > 0.4 or unit.weapon.friend_in_line(target.global_position, point) \
+				or not unit.perception.has_line_of_sight(point + eye, target.eye_position()):
+			continue
+		_sidestepping = true
+		label = "Clear line"
+		unit.go_to(point)
+		return
 
 
 func _update_closing(target: Unit) -> void:
-	if _goal != Vector3.INF or not Posture.settings(unit.posture).move_to_contact or unit.weapon.weapon == null:
+	if _goal != Vector3.INF or unit.weapon.weapon == null:
 		return
-	var too_far := unit.global_position.distance_to(target.global_position) > unit.weapon.weapon.effective_range * CLOSE_IN_RANGE
+	var hopeless := _hopeless_for > HOPELESS_TIME and not unit.orders_only and not unit.crouching
+	if not Posture.settings(unit.posture).move_to_contact and not hopeless and not _closing:
+		return
+	var too_far := hopeless or unit.global_position.distance_to(target.global_position) > unit.weapon.weapon.effective_range * CLOSE_IN_RANGE
 	if too_far:
 		if not _closing:
 			_closing = true
@@ -126,8 +198,9 @@ func _update_closing(target: Unit) -> void:
 			label = "Close in"
 			unit.tempo_override = CLOSE_IN_SPEED
 		# Re-plan only when the target has moved, not every frame.
-		if _close_point.distance_to(target.global_position) > 1.0:
-			_close_point = target.global_position
+		var toward := unit.order_position if unit.has_order else target.global_position
+		if _close_point.distance_to(toward) > 1.0:
+			_close_point = toward
 			unit.go_to(_close_point)
 	elif _closing:
 		_closing = false

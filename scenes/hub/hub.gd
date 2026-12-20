@@ -3,7 +3,7 @@ extends Control
 ## equipment, recruiting and squad selection. Placeholder UI; layout lives in
 ## hub.tscn.
 
-const MISSION_SCENE := "res://scenes/mission/mission.tscn"
+const TITLE_SCENE := "res://scenes/title/title.tscn"
 const TUTORIAL_SCENE := "res://scenes/mission/school_tutorial.tscn"
 const EQUIP_SLOTS := [ItemData.Slot.PRIMARY, ItemData.Slot.SECONDARY, ItemData.Slot.ARMOR, ItemData.Slot.UTILITY]
 
@@ -38,14 +38,24 @@ var _highlight_tween: Tween
 @onready var dialog: DialogBox = %DialogBox
 @onready var tabs: TabContainer = $Margin/Layout/Body/Tabs
 
+var _drill_buttons := {}  # drill id -> Button
+var _ground_label: RichTextLabel
+var _upgrade_button: Button
+var _rehearse_button: Button
+
 
 func _ready() -> void:
 	GameState.ensure_campaign()
-	for stat in OperatorData.STATS:
+	for drill in Training.drill_ids():
 		var button := Button.new()
-		button.text = "+ %s" % String(stat).capitalize()
-		button.pressed.connect(_on_train_pressed.bind(stat))
+		button.pressed.connect(_on_train_pressed.bind(drill))
 		train_buttons.add_child(button)
+		_drill_buttons[drill] = button
+	_build_ground_tab()
+	_build_menu_button()
+	# Stat names have tooltips; the dotted underline under each is just noise.
+	detail_label.hint_underlined = false
+	candidate_label.hint_underlined = false
 	for slot: ItemData.Slot in EQUIP_SLOTS:
 		var button := Button.new()
 		button.text = "Change %s" % ItemData.Slot.keys()[slot].capitalize()
@@ -67,6 +77,7 @@ func _ready() -> void:
 	if not GameState.roster.is_empty():
 		_selected = GameState.roster[0]
 	_refresh()
+	SaveGame.autosave()
 	dialog.cue.connect(_on_walkthrough_cue)
 	if not GameState.tutorial_done:
 		_offer_prologue()
@@ -74,6 +85,20 @@ func _ready() -> void:
 		_founding_story()
 	elif not GameState.onboarding_done:
 		_onboarding()
+	else:
+		_play_chapters()
+
+
+## Story mode: plays the opening scene of every chapter the company has
+## reached since the last visit, in order.
+func _play_chapters() -> void:
+	var reached := Chapters.reached(GameState)
+	while GameState.chapter < reached:
+		GameState.chapter += 1
+		var lines := Chapters.intro(GameState.chapter)
+		_refresh_unit()
+		if not lines.is_empty():
+			await dialog.play(lines)
 
 
 ## A new campaign: play the school prologue, or skip straight to founding
@@ -125,9 +150,11 @@ func _founding_story(recap := false) -> void:
 
 
 ## The first visit: Ray shows you round the base, then you hire your first
-## operator, sign the warrant contract and deploy.
+## operator, sign the bounty contract and deploy.
 func _onboarding() -> void:
-	await dialog.play(StoryText.RAY_RECRUITING)
+	GameState.chapter = 1
+	_refresh_unit()
+	await dialog.play(StoryText.CHAPTER_1 + StoryText.RAY_RECRUITING)
 	var objectives := ObjectivePanel.new()
 	add_child(objectives)
 	# In the base it sits in the empty middle, clear of the funds and tabs.
@@ -137,15 +164,15 @@ func _onboarding() -> void:
 	_point_at("recruit")
 	await objectives.task("Hire your first operator",
 		"Look over the candidate on the [b]Recruit[/b] tab and press [b]Hire[/b]. Not keen? Another one turns up after the next job.",
-		func() -> bool: return GameState.active_roster_size() >= 2)
+		func() -> bool: return GameState.active_roster_size() >= 1)
 	_point_at("contracts")
-	await objectives.task("Sign the warrant contract",
-		"Select [b]Warrant Service Support[/b] and press [b]Sign[/b]. The budget is paid up front, and it's all the money the term brings in.",
+	await objectives.task("Sign the bounty contract",
+		"Select [b]Fugitive Recovery[/b] and press [b]Sign[/b]. The budget is paid up front, and it's all the money the term brings in.",
 		func() -> bool: return GameState.active_contract != null)
 	GameState.onboarding_done = true
 	_point_at("start")
 	objectives.status("Roll out",
-		"Optional: pick the squad and change their kit first. Then press [b]Start mission[/b]. Right-click a room to clear it.")
+		"Optional: pick the squad and change their kit first. Then press [b]Start mission[/b]. Right-click rooms to search them. Find the fugitive and bring him in alive.")
 
 
 func _on_walkthrough_cue(cue: String) -> void:
@@ -166,6 +193,9 @@ func _point_at(what: String) -> void:
 			target = tabs
 		"train":
 			target = train_buttons
+		"ground":
+			tabs.current_tab = tabs.get_tab_count() - 1
+			target = tabs
 		"equip":
 			target = equip_buttons
 		"squad":
@@ -206,6 +236,7 @@ func _refresh() -> void:
 		roster_list.select(index)
 	_refresh_detail()
 	_refresh_candidate()
+	_refresh_ground()
 	var deploying := GameState.mission_squad()
 	start_button.disabled = not GameState.can_deploy()
 	if GameState.active_contract == null:
@@ -219,10 +250,12 @@ func _refresh_unit() -> void:
 	var info := GameState.tier_info()
 	unit_label.text = GameState.company_name
 	location_label.text = "%s  ·  Based in %s" % [info.name, info.location]
+	if GameState.chapter > 0:
+		location_label.text += "  ·  " + Chapters.title(GameState.chapter)
 	var next := Progression.next_threshold(GameState.tier)
 	var floor_rep: int = info.reputation
 	if next < 0:
-		rep_label.text = "Reputation %d (top tier)" % GameState.reputation
+		rep_label.text = "Reputation %d (top standing for now)" % GameState.reputation
 		rep_bar.value = 100.0
 	else:
 		var next_name: String = Progression.tier_info(GameState.tier + 1).name
@@ -302,14 +335,14 @@ func _refresh_contract_detail() -> void:
 func _refresh_detail() -> void:
 	var op := _selected
 	var has_op := op != null and op.status != OperatorData.Status.KIA
-	for button: Button in train_buttons.get_children():
-		button.disabled = not has_op or not GameState.can_afford(Training.COST)
+	for id: StringName in _drill_buttons:
+		_refresh_drill(_drill_buttons[id], id, op if has_op else null)
 	for button: Button in equip_buttons.get_children():
 		button.disabled = not has_op
 	squad_button.disabled = op == null or not op.is_available()
-	train_label.text = "Train ($%d each)" % Training.COST
+	train_label.text = "Train"
 	if op == null:
-		detail_label.text = "Select an operator."
+		detail_label.text = "No operators yet. Hire your first on the [b]Recruit[/b] tab." if GameState.roster.is_empty() else "Select an operator."
 		return
 	squad_button.text = "Remove from squad" if op in GameState.squad else "Add to squad"
 	var lines := PackedStringArray([
@@ -318,7 +351,9 @@ func _refresh_detail() -> void:
 		"Missions %d    Kills %d    Salary $%d" % [op.missions, op.kills, op.salary()],
 		"",
 	])
-	lines.append_array(_stat_lines(op))
+	lines.append(StatSheet.bbcode(op))
+	lines.append("")
+	lines.append_array(StatSheet.summary(op))
 	var loadout := op.loadout
 	lines.append_array([
 		"",
@@ -338,19 +373,14 @@ func _refresh_candidate() -> void:
 		"Rating %d    Salary $%d per mission" % [c.rating(), c.salary()],
 		"",
 	])
-	lines.append_array(_stat_lines(c))
+	lines.append(StatSheet.bbcode(c))
+	lines.append("")
+	lines.append_array(StatSheet.summary(c))
 	candidate_label.text = "\n".join(lines)
 	hire_button.text = "Hire ($%d)    Roster %d / %d" % [GameState.candidate_cost(), GameState.active_roster_size(), GameState.roster_cap()]
 	hire_button.disabled = not GameState.can_hire()
 	if GameState.needs_emergency_hire() and not GameState.can_afford(GameState.candidate_cost()):
 		hire_button.text = "Emergency hire on credit ($%d)" % GameState.candidate_cost()
-
-
-func _stat_lines(op: OperatorData) -> PackedStringArray:
-	var lines := PackedStringArray()
-	for stat in OperatorData.STATS:
-		lines.append("%s: %d" % [String(stat).capitalize(), op.get_stat(stat)])
-	return lines
 
 
 func _item_name(item: ItemData) -> String:
@@ -376,8 +406,84 @@ func _on_sign_pressed() -> void:
 	GameState.sign_contract(_selected_contract)
 
 
-func _on_train_pressed(stat: StringName) -> void:
-	GameState.train(_selected, stat)
+## A drill's button: price on it, and what it would do for this operator
+## in the tooltip.
+func _refresh_drill(button: Button, id: StringName, op: OperatorData) -> void:
+	var drill := Training.drill(id, GameState.mout_level)
+	button.text = "%s  $%d" % [drill.name, drill.cost]
+	var tip: String = drill.summary
+	var gains := Training.gains(op, id, GameState.mout_level) if op else {}
+	for stat: StringName in gains:
+		tip += "\n+%d %s" % [gains[stat], String(stat).capitalize()]
+	if op and gains.is_empty():
+		tip += "\nNothing left to learn here."
+	button.tooltip_text = tip
+	button.disabled = gains.is_empty() or not GameState.can_afford(drill.cost)
+
+
+# --- Training ground -------------------------------------------------------------
+
+## The tab for what the company builds: the MOUT house and, later, mockups
+## of the next raid.
+func _build_ground_tab() -> void:
+	var box := VBoxContainer.new()
+	box.name = "Training ground"
+	box.add_theme_constant_override(&"separation", 10)
+	_ground_label = RichTextLabel.new()
+	_ground_label.bbcode_enabled = true
+	_ground_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_ground_label.add_theme_font_size_override(&"normal_font_size", 18)
+	_ground_label.add_theme_font_size_override(&"bold_font_size", 18)
+	box.add_child(_ground_label)
+	_upgrade_button = Button.new()
+	_upgrade_button.pressed.connect(GameState.upgrade_mout)
+	box.add_child(_upgrade_button)
+	_rehearse_button = Button.new()
+	_rehearse_button.pressed.connect(_on_rehearse_pressed)
+	box.add_child(_rehearse_button)
+	tabs.add_child(box)
+
+
+func _refresh_ground() -> void:
+	var house := Training.MOUT_LEVELS[GameState.mout_level]
+	var lines := PackedStringArray(["[b]MOUT house: %s[/b]" % house.name, house.summary, ""])
+	var next := GameState.next_mout()
+	_upgrade_button.visible = not next.is_empty()
+	if not next.is_empty():
+		lines.append_array(["[b]Next: %s[/b]" % next.name, next.summary, ""])
+		_upgrade_button.text = "Build: %s  $%d" % [next.name, next.upgrade_cost]
+		if GameState.tier < int(next.required_tier):
+			_upgrade_button.text += "  (needs %s)" % Progression.tier_info(next.required_tier).name
+		_upgrade_button.disabled = not GameState.can_upgrade_mout()
+	lines.append_array(["[b]Rehearsal house[/b]",
+		"A 1:1 mockup of the next raid, with role players and marking rounds. Run it as often as you like before the real one: nobody gets hurt and nothing counts, but everyone who runs it goes in faster and sharper. It comes down after the mission."])
+	if GameState.rehearsal_built:
+		var names := PackedStringArray(GameState.rehearsed.map(func(op: OperatorData) -> String: return op.callsign))
+		lines.append("Rehearsed: %s" % (", ".join(names) if not names.is_empty() else "nobody yet"))
+		_rehearse_button.text = "Run the rehearsal: %s" % GameState.current_mission_name()
+		_rehearse_button.disabled = not GameState.can_deploy()
+	else:
+		_rehearse_button.disabled = not GameState.can_build_rehearsal()
+		if not next.is_empty():
+			_rehearse_button.text = "Rehearsal house  (needs the full MOUT house)"
+		elif GameState.active_contract == null:
+			_rehearse_button.text = "Rehearsal house  (sign a contract first)"
+		else:
+			_rehearse_button.text = "Build a mockup: %s  $%d" % [
+				GameState.current_mission_name(), Training.rehearsal_cost(GameState.active_contract)]
+	_ground_label.text = "\n".join(lines)
+
+
+func _on_rehearse_pressed() -> void:
+	if not GameState.rehearsal_built:
+		GameState.build_rehearsal()
+		return
+	GameState.rehearsing = true
+	get_tree().change_scene_to_file(GameState.current_map())
+
+
+func _on_train_pressed(drill: StringName) -> void:
+	GameState.train(_selected, drill)
 
 
 func _on_cycle_pressed(slot: ItemData.Slot) -> void:
@@ -394,5 +500,20 @@ func _on_hire_pressed() -> void:
 		_refresh()
 
 
+## Back to the title page, which also saves and loads.
+func _build_menu_button() -> void:
+	var button := Button.new()
+	button.text = "Main menu"
+	button.custom_minimum_size = Vector2(150, 48)
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var header := $Margin/Layout/Header as HBoxContainer
+	header.add_theme_constant_override(&"separation", 24)
+	header.add_child(button)
+	button.pressed.connect(func() -> void:
+		SaveGame.autosave()
+		get_tree().change_scene_to_file(TITLE_SCENE))
+
+
 func _on_start_pressed() -> void:
-	get_tree().change_scene_to_file(MISSION_SCENE)
+	SaveGame.autosave()
+	get_tree().change_scene_to_file(GameState.current_map())

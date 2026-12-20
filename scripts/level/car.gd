@@ -1,7 +1,6 @@
 class_name Car
 extends Node3D
-## A parked car built from primitives: body, glass cabin, roof, wheels, lights
-## and a driver's door that can swing open. Faces +X; the driver's side is -Z.
+## A parked car from a baked model (tools/models), with a driver's door that can swing open. Faces +X; the driver's side is -Z.
 ## Place it under Level so the navmesh treats it as an obstacle (its meshes are
 ## baked) and units collide with it.
 
@@ -13,6 +12,13 @@ extends Node3D
 @export var length := 4.4
 @export var width := 1.9
 
+## Paint colour baked into the sedan's texture.
+const BAKED_PAINT := Color(0.74, 0.76, 0.78)
+const HEIGHT := 1.5
+## The model's box includes the mirrors; `width` is the body.
+const MIRRORS := 1.12
+const LIGHT_BAR := Vector2(-0.32, 1.48)
+
 var _door_hinge: Node3D
 var _light_red: StandardMaterial3D
 var _light_blue: StandardMaterial3D
@@ -20,55 +26,25 @@ var _time := 0.0
 
 
 func _ready() -> void:
-	var body_color := Color(0.92, 0.92, 0.9) if police else color
-	var trim := Color(0.08, 0.08, 0.09)
-	var glass := Color(0.12, 0.15, 0.19)
-	# Lower body and hood/trunk.
-	_box(Vector3(length, 0.62, width), Vector3(0, 0.62, 0), body_color)
-	_box(Vector3(length * 0.98, 0.08, width * 1.01), Vector3(0, 0.34, 0), trim)  # skirt
-	# Cabin: glass with a roof on top, set back from the front.
-	var cabin_x := -length * 0.06
-	_box(Vector3(length * 0.5, 0.48, width * 0.88), Vector3(cabin_x, 1.17, 0), glass)
-	_box(Vector3(length * 0.46, 0.07, width * 0.9), Vector3(cabin_x - 0.05, 1.44, 0), body_color)
-	# Wheels.
-	for x in [length * 0.32, -length * 0.32]:
-		for z in [width * 0.5, -width * 0.5]:
-			var wheel := MeshInstance3D.new()
-			var mesh := CylinderMesh.new()
-			mesh.top_radius = 0.33
-			mesh.bottom_radius = 0.33
-			mesh.height = 0.24
-			mesh.radial_segments = 12
-			wheel.mesh = mesh
-			wheel.rotation.x = PI / 2.0
-			wheel.position = Vector3(x, 0.33, z)
-			wheel.material_override = _material(Color(0.06, 0.06, 0.06))
-			add_child(wheel)
-	# Lights.
-	for z in [width * 0.33, -width * 0.33]:
-		_box(Vector3(0.04, 0.12, 0.3), Vector3(length * 0.5, 0.75, z), Color(1.0, 0.95, 0.8))
-		_box(Vector3(0.04, 0.12, 0.3), Vector3(-length * 0.5, 0.75, z), Color(0.7, 0.08, 0.06))
+	var path := "vehicles/cruiser" if police else "vehicles/sedan"
+	var parts := BakedModel.parts(path)
+	var material := BakedModel.material(path, color, BAKED_PAINT, 0.5)
+	# The model fills a unit box facing -Z.
+	var fit := Basis(Vector3.UP, -PI / 2.0) * Basis.from_scale(Vector3(width * MIRRORS, HEIGHT, length))
+	BakedModel.add(self, parts["Body"], material).basis = fit
+	# Seen through the open door.
+	_box(Vector3(length * 0.42, 0.5, width * 0.72), Vector3(-length * 0.04, 0.62, 0), Color(0.07, 0.07, 0.08))
 	if police:
-		# Black doors, light bar and push bar.
-		for z in [width * 0.505, -width * 0.505]:
-			_box(Vector3(length * 0.42, 0.5, 0.02), Vector3(cabin_x, 0.65, z), trim)
-		_box(Vector3(0.1, 0.45, width * 0.7), Vector3(length * 0.52, 0.6, 0), trim)
 		_light_red = _material(Color(0.9, 0.1, 0.1) if lights_on else Color(0.4, 0.1, 0.1), lights_on)
 		_light_blue = _material(Color(0.15, 0.3, 1.0) if lights_on else Color(0.1, 0.13, 0.35), lights_on)
-		var bar_x := cabin_x
-		_box_with(Vector3(0.28, 0.12, width * 0.36), Vector3(bar_x, 1.54, width * 0.2), _light_red)
-		_box_with(Vector3(0.28, 0.12, width * 0.36), Vector3(bar_x, 1.54, -width * 0.2), _light_blue)
-	# Driver's door: a panel on a hinge at its front edge.
+		_box_with(Vector3(0.3, 0.13, width * 0.34), Vector3(LIGHT_BAR.x, LIGHT_BAR.y, width * 0.17), _light_red)
+		_box_with(Vector3(0.3, 0.13, width * 0.34), Vector3(LIGHT_BAR.x, LIGHT_BAR.y, -width * 0.17), _light_blue)
+	# Driver's door, cut from the model, on a hinge at its front edge.
 	_door_hinge = Node3D.new()
-	_door_hinge.position = Vector3(cabin_x + 0.45, 0.8, -width * 0.5 - 0.03)
+	_door_hinge.position = Vector3(length * 0.13, 0.0, -width * 0.47)
 	add_child(_door_hinge)
-	var door := MeshInstance3D.new()
-	var door_mesh := BoxMesh.new()
-	door_mesh.size = Vector3(1.0, 0.62, 0.05)
-	door.mesh = door_mesh
-	door.position = Vector3(-0.5, 0, 0)
-	door.material_override = _material(trim if police else body_color.darkened(0.06))
-	_door_hinge.add_child(door)
+	var door := BakedModel.add(_door_hinge, parts["Door"], material)
+	door.transform = Transform3D(fit, -_door_hinge.position)
 	# Collision for units (the navmesh bakes the meshes).
 	var body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()

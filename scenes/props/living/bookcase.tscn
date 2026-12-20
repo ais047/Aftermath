@@ -1,0 +1,31 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="PackedScene" path="res://assets/models/props/bookcase.glb" id="model"]
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(1.5, 2, 0.4)
+
+[node name="bookcase" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1.5, 0.4)
+placement = 0
+clearance = 1.2
+cover = 2
+room_kinds = PackedStringArray("living", "lounge")
+
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(0.75, 0, 0, 0, 2, 0, 0, 0, 0.432, -0.375, 0, -0.016)
+
+[node name="Model1" parent="." instance=ExtResource("model")]
+transform = Transform3D(0.75, 0, 0, 0, 2, 0, 0, 0, 0.432, 0.375, 0, -0.016)
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 1, 0)
+shape = SubResource("c0")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(1.51, 0, 0)

@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="PackedScene" path="res://assets/models/props/bar_counter.glb" id="model"]
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(3, 1.2, 0.85)
+
+[node name="bar_counter" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(3, 0.85)
+placement = 2
+clearance = 0.8
+cover = 1
+room_kinds = PackedStringArray("bar", "office")
+
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(0, 0, 3, 0, 1.25, 0, -0.885, 0, 0, 0, 0, -0.0175)
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.6, 0)
+shape = SubResource("c0")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(0, 0, 1.185)

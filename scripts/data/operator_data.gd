@@ -5,14 +5,12 @@ extends Resource
 
 enum Status { READY, INJURED, KIA }
 
-const STATS: Array[StringName] = [&"aim", &"reflexes", &"mobility", &"composure", &"tactics"]
+const STATS: Array[StringName] = [&"aim", &"reflexes", &"mobility", &"strength", &"cardio",
+	&"composure", &"tactics", &"grappling"]
 const STAT_MAX := 100
 
 @export var callsign := ""
 @export var status := Status.READY
-## Ray: on the roster and deployable, but the story needs him, so going down
-## puts him in hospital instead of killing him.
-@export var advisor := false
 ## Missions left until an injured operator is ready again.
 @export var recovery_missions := 0
 
@@ -21,12 +19,18 @@ const STAT_MAX := 100
 @export_range(0, 100) var aim := 40
 ## How quickly they can act on a newly seen threat.
 @export_range(0, 100) var reflexes := 40
-## Move speed and how well they carry weight.
+## Top speed on their feet.
 @export_range(0, 100) var mobility := 40
+## Carrying weight without slowing, kicking doors, holding a suspect down.
+@export_range(0, 100) var strength := 40
+## Keeping up the pace in a long chase.
+@export_range(0, 100) var cardio := 40
 ## How much accuracy they keep while under fire.
 @export_range(0, 100) var composure := 40
 ## How often, and later how well, the AI makes decisions.
 @export_range(0, 100) var tactics := 40
+## Tackling a runner, keeping hold of him, and how fast the cuffs go on.
+@export_range(0, 100) var grappling := 40
 
 @export_group("Progress")
 @export var level := 1
@@ -87,6 +91,30 @@ func rating() -> int:
 ## Seconds between first seeing a threat and being able to act on it.
 func reaction_time() -> float:
 	return lerpf(0.7, 0.15, reflexes / 100.0)
+
+
+## Chance that one kick opens a locked door.
+func kick_chance() -> float:
+	return lerpf(0.1, 0.35, strength / 100.0)
+
+
+## Skill at putting someone on the floor and keeping them there, 0–1:
+## technique first, then muscle.
+func takedown() -> float:
+	return (grappling * 0.65 + strength * 0.35) / 100.0
+
+
+## How likely they are to bring in a runner with nobody to help. The words
+## match measured results (see docs/ARCHITECTURE.md, Chases).
+func solo_arrest_label() -> String:
+	var skill := (strength + cardio + grappling) / 3.0
+	if skill >= 82.0:
+		return "nearly always"
+	if skill >= 58.0:
+		return "most of the time"
+	if skill >= 25.0:
+		return "hit or miss"
+	return "bring a partner"
 
 
 ## Seconds between AI decisions.

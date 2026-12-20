@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+[ext_resource type="Script" path="res://scripts/level/building_data.gd" id="1"]
+[resource]
+script = ExtResource("1")
+wall_style = "steel"
+inside = "drywall"
+rooms = Array[Dictionary]([{"name":"Shed", "kind":"shed", "rect":Rect2(-4.5,-4.5,9,9), "hallway":false}])
+openings = Array[Dictionary]([{"position":Vector2(0,4.5), "width":2.4, "kind":0, "vertical":false},
+{"position":Vector2(-4.5,1), "width":2, "kind":1, "vertical":true}])

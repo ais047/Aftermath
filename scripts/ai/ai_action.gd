@@ -26,3 +26,10 @@ func tick(_delta: float) -> void:
 
 func exit() -> void:
 	pass
+
+
+## Stops where it is, at the normal pace and looking wherever: how most end.
+func let_go() -> void:
+	unit.tempo_override = 0.0
+	unit.stop()
+	unit.clear_look()

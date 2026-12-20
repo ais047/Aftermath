@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="ContractData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/contract_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"fugitive_recovery"
+display_name = "Fugitive Recovery"
+agency = "Harlow County Bail Bonds"
+description = "Bail jumpers and stale warrants nobody got around to. Find them, bring them in alive. They're scared, not killers, but scared people run. Small pay, but everyone starts somewhere."
+chapter = 1
+required_tier = 0
+budget = 3000
+mission_count = 3
+mission_names = Array[String](["Bail jumper", "Missed court date", "Skip trace"])
+maps = Array[String](["res://scenes/mission/maps/house.tscn", "res://scenes/mission/maps/trailer.tscn", "res://scenes/mission/maps/motel.tscn"])
+hostile_quality = 0.0
+hostile_count = 1
+reputation_reward = 20
+completion_bonus = 30
+renewal_threshold = 40
+posture = 0
+fugitive = true

@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="PackedScene" path="res://assets/models/props/dresser.glb" id="model"]
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(1.55, 1.2, 0.6)
+
+[node name="dresser" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(1.55, 0.6)
+placement = 0
+clearance = 1.2
+cover = 1
+room_kinds = PackedStringArray("bedroom", "motel")
+
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(1.55, 0, 0, 0, 1.2, 0, 0, 0, 0.635, 0, 0, -0.0175)
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.6, 0)
+shape = SubResource("c0")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(1.535, 0, 0)

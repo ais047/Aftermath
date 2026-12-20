@@ -18,6 +18,9 @@ const UNIT_SCENE := preload("res://scenes/units/unit.tscn")
 const HUB_SCENE := "res://scenes/hub/hub.tscn"
 ## Used only if the mission somehow runs with no contract.
 const DEFAULT_HOSTILE_QUALITY := 0.15
+## Autoplay: seconds between reminders of where the last hostiles are. Just
+## under how long an operator remembers a contact (Perception).
+const HUNT_INTERVAL := 10.0
 
 ## Agent size and bake settings for the level's navmesh. Baked from the
 ## collision under Level when the mission starts.
@@ -26,6 +29,14 @@ const DEFAULT_HOSTILE_QUALITY := 0.15
 @export var location_name := ""
 ## Tempo when there's no contract to set it (tutorial, direct runs).
 @export var default_posture := Posture.Kind.DYNAMIC
+
+## Who the hostiles are on this map (empty: ordinary suspects).
+@export var hostile_type: HostileTypeData
+
+@export_group("Practice")
+## Fewest and most hostiles in a practice run (PracticeRun). Zero: a real
+## mission, set by the contract.
+@export var practice_hostiles := Vector2i.ZERO
 
 @export_group("Tutorial")
 ## Spawn the player character (all stats maxed) instead of the squad, and
@@ -44,7 +55,19 @@ var posture := Posture.Kind.DYNAMIC
 ## Fog of war (off in autoplay, where nobody is watching).
 var fog: FogOfWar
 
+## Bubbles for everything yelled on scene.
+var speech: SpeechLayer
+
 var _finished := false
+## Set on the MOUT test house: nothing that happens counts.
+var _practice: PracticeRun
+## The contract that sets this mission up (none in the tutorial or practice).
+var _contract: ContractData
+var _rng: RandomNumberGenerator
+## Autoplay: the route is done and someone is still out there.
+var _hunting := false
+var _next_hunt := 0.0
+var _title := ""
 var _nav_region: NavigationRegion3D
 var _alert_label: Label
 var _alert_time := 0.0
@@ -61,24 +84,48 @@ var _alert_time := 0.0
 @onready var camera_rig: CameraRig = $CameraRig
 @onready var status_label: Label = %StatusLabel
 @onready var result_panel: Control = %ResultPanel
+## A run through a mockup of the raid (GameState.build_rehearsal): same map,
+## role players in places of their own choosing, no consequences.
+var rehearsal := false
+## Blue guns and paint, nobody gets hurt: a rehearsal, or a training map.
+var training := false
+## Who on the roster each operator is. Unit.data can be a boosted copy.
+var _roster_entry := {}
 @onready var result_label: Label = %ResultLabel
 @onready var return_button: Button = %ReturnButton
 
 
 func _ready() -> void:
-	GameState.ensure_campaign()
+	if practice_hostiles.y > 0:
+		_practice = PracticeRun.new(self)
+		add_child(_practice)
+	else:
+		GameState.ensure_campaign()
+	_rng = _practice.rng if _practice else GameState.rng
 	autoplay = GameState.autoplay or "--autoplay" in OS.get_cmdline_user_args()
-	if not tutorial and GameState.active_contract == null:
-		# Testing convenience when this scene is run directly (F6).
+	if not tutorial and _practice == null and GameState.active_contract == null:
+		# Testing convenience when this scene is run directly (F6): sign the
+		# first contract and hire a squad (a new company has nobody).
 		GameState.sign_contract(ContractCatalog.all()[0])
+		while GameState.mission_squad().size() < GameState.MAX_SQUAD_SIZE and GameState.active_roster_size() < GameState.roster_cap():
+			GameState.roster.append(GameState._generate_unique(Progression.recruit_quality(GameState.rng, GameState.tier)))
+	_contract = null if tutorial or _practice else GameState.active_contract
+	rehearsal = GameState.rehearsing and not tutorial and _practice == null
+	training = rehearsal or (hostile_type != null and hostile_type.training)
 	result_panel.hide()
 	return_button.pressed.connect(_return_to_base)
-	posture = default_posture if tutorial or GameState.active_contract == null \
-		else GameState.active_contract.posture
+	posture = _contract.posture if _contract else default_posture
+	# Kept for the whole mission: the contract moves on as soon as it ends.
+	_title = GameState.current_mission_name() if _contract else location_name
 	_make_alert_label()
 	var pause_overlay := PauseOverlay.new()
 	$UI.add_child(pause_overlay)
 	$UI.move_child(pause_overlay, 0)
+	speech = SpeechLayer.new()
+	speech.avoid.append(status_label)
+	$UI.add_child(speech)
+	# Behind the rest of the HUD.
+	$UI.move_child(speech, 0)
 	squad_command.abort_requested.connect(_on_abort_requested)
 	get_tree().process_frame.connect(_update_status)
 	Events.gunfire.connect(_on_gunfire)
@@ -109,13 +156,34 @@ func _ready() -> void:
 		var bar := SquadBar.new()
 		$UI.add_child(bar)
 		bar.setup(squad_command)
+		speech.avoid.append(bar)
+		squad_command.manner = Posture.Approach.QUIET if posture == Posture.Kind.DELIBERATE else Posture.Approach.BREACH
+		var approach_switch := ApproachSwitch.new()
+		$UI.add_child(approach_switch)
+		approach_switch.setup(squad_command)
+		speech.avoid.append(approach_switch)
 		fog = FogOfWar.new()
 		add_child(fog)
 		fog.setup(operators, hostiles, camera_rig.camera)
+		squad_command.fog = fog
+		clearance.room_reopened.connect(_on_room_reopened)
+		var focus := FocusLines.new()
+		add_child(focus)
+		focus.setup(operators, fog)
+	if _practice:
+		# Close enough to look the models over.
+		camera_rig.min_zoom = 3.0
 	started.emit()
 
 
 func _process(delta: float) -> void:
+	if _hunting and not _finished:
+		_next_hunt -= delta
+		if _next_hunt <= 0.0:
+			_next_hunt = HUNT_INTERVAL
+			for hostile in hostiles:
+				if hostile.in_play():
+					coordinator.share_contact(hostile)
 	_alert_time -= delta
 	_alert_label.visible = _alert_time > 0.0
 
@@ -123,16 +191,34 @@ func _process(delta: float) -> void:
 ## Runs every frame, paused or not (connected to process_frame), so the bar
 ## is right during paused planning.
 func _update_status() -> void:
-	var title := location_name if tutorial or GameState.active_contract == null else GameState.current_mission_name()
+	var title := _title
 	# The prologue doesn't tell you how many shooters there are.
 	var threat := "Gunmen down %d" % (hostiles.size() - _alive(hostiles)) if tutorial \
 		else "Hostiles %d/%d" % [_alive(hostiles), hostiles.size()]
+	if _contract and _contract.fugitive:
+		threat = "Fugitive: %s" % _fugitive_status()
+	if rehearsal:
+		title = "REHEARSAL: " + title
 	status_label.text = "%s    Tempo: %s\nOperators %d/%d    %s    Cleared %d%%\n%s" % [
 		title, Posture.display_name(posture),
 		_alive(operators), operators.size(), threat,
 		roundi(clearance.progress() * 100.0),
-		"[Click / 1-0] select (twice: team)  [Tab] all  [G] group  [U] ungroup\n[Right-click] room: clear it, hallway: move  [Ctrl] exact move  [Shift] waypoint  [Backspace] undo\n[WASD / Middle-drag] pan  [Q/E] rotate  [Wheel] zoom  [Space] pause%s" % ("" if tutorial else "  [Esc] abort"),
+		"[Click / 1-0] select (twice: team)  [Tab] all  [G] group  [U] ungroup\n[Right-click] door: go in there, room: clear it, hallway: clear nearby, teammate: stack up on them  [twice] run to that spot  [X] quiet / loud\n[Ctrl] exact move  [Shift] waypoint  [Backspace] undo\n[WASD / Middle-drag] pan  [Q/E] rotate  [Wheel] zoom  [Space] pause%s" % ("" if tutorial else "  [Esc] main menu  [R] new run  [F] show everyone" if _practice else "  [Esc] abort"),
 	]
+
+
+## Someone got back into a room we'd cleared: it goes dark again, and whoever is
+## nearest calls it.
+func _on_room_reopened(room: Room, _enemy: Unit) -> void:
+	fog.reopen(room)
+	var caller: Unit = null
+	for unit in operators:
+		if not unit.is_dead and not unit.is_down() and (caller == null or unit.global_position.distance_squared_to(room.center()) \
+				< caller.global_position.distance_squared_to(room.center())):
+			caller = unit
+	if caller:
+		caller.shout("%s's not clear! One got back in!" % room.display_name if room.display_name else "One got back in there!",
+			SpeechLayer.Priority.DANGER, 2.5)
 
 
 func _on_abort_requested() -> void:
@@ -174,11 +260,16 @@ func _bake_navigation() -> void:
 
 
 func _spawn_operators() -> void:
-	var squad := GameState.mission_squad()
+	var squad := _practice.squad() if _practice else GameState.mission_squad()
 	var spawns := operator_spawns.get_children()
 	for i in mini(squad.size(), spawns.size()):
 		var op := squad[i]
-		operators.append(_spawn_unit(op, GameState.build_run_loadout(op), Unit.Team.OPERATORS, spawns[i]))
+		var rehearsed := not rehearsal and op in GameState.rehearsed
+		var unit := _spawn_unit(Training.rehearsed(op) if rehearsed else op,
+			GameState.build_run_loadout(op), Unit.Team.OPERATORS, spawns[i])
+		unit.rehearsed = rehearsed
+		_roster_entry[unit] = op
+		operators.append(unit)
 
 
 func _make_alert_label() -> void:
@@ -220,7 +311,7 @@ func _spawn_player_character() -> void:
 
 
 func _spawn_hostiles() -> void:
-	var contract := GameState.active_contract if not tutorial else null
+	var contract := _contract
 	var quality := tutorial_hostile_quality if tutorial \
 		else (contract.hostile_quality if contract else DEFAULT_HOSTILE_QUALITY)
 	var gear := tutorial_hostile_gear if tutorial else quality
@@ -228,30 +319,55 @@ func _spawn_hostiles() -> void:
 	_shuffle(spawns)
 	var count := mini(contract.hostile_count, spawns.size()) if contract \
 		else mini(tutorial_hostile_count, spawns.size()) if tutorial else spawns.size()
+	if _practice:
+		quality = PracticeRun.HOSTILE_QUALITY
+		count = mini(_rng.randi_range(practice_hostiles.x, practice_hostiles.y), spawns.size())
+	var fugitives := contract != null and contract.fugitive
+	if fugitives:
+		# Fugitives hide: hide spots first.
+		spawns.sort_custom(func(a: Node, b: Node) -> bool:
+			return a.get_meta(&"hide", false) and not b.get_meta(&"hide", false))
+	elif _practice:
+		# At least one who isn't tucked away, so the house never looks empty.
+		for i in spawns.size():
+			if not spawns[i].get_meta(&"hide", false):
+				spawns.push_front(spawns.pop_at(i))
+				break
 	for i in count:
-		var data := Recruitment.generate(GameState.rng, quality)
-		data.callsign = "Gunman" if tutorial else "Suspect"
-		data.loadout = Recruitment.hostile_loadout(GameState.rng, gear)
-		hostiles.append(_spawn_unit(data, data.loadout, Unit.Team.HOSTILES, spawns[i]))
+		if _practice:
+			gear = _rng.randf_range(0.0, PracticeRun.MAX_GEAR)
+		var data := Recruitment.generate_hostile(_rng, quality)
+		data.callsign = "Role player" if rehearsal else "Gunman" if tutorial else "Fugitive" if fugitives else hostile_type.label if hostile_type else "Suspect"
+		if hostile_type:
+			data.set_stat(&"composure", data.composure + hostile_type.nerve)
+		data.loadout = Recruitment.hostile_loadout(_rng, gear, hostile_type)
+		var unit := _spawn_unit(data, data.loadout, Unit.Team.HOSTILES, spawns[i], fugitives)
+		hostiles.append(unit)
+		unit.custody_changed.connect(_on_custody_changed)
 
 
-## Shuffles with the campaign's RNG so runs are reproducible from one seed.
+## Shuffles with the mission's RNG so runs are reproducible from one seed.
 func _shuffle(array: Array) -> void:
 	for i in range(array.size() - 1, 0, -1):
-		var j := GameState.rng.randi_range(0, i)
+		var j := _rng.randi_range(0, i)
 		var tmp = array[i]
 		array[i] = array[j]
 		array[j] = tmp
 
 
-func _spawn_unit(data: OperatorData, loadout: Loadout, team: Unit.Team, spawn: Node3D) -> Unit:
+func _spawn_unit(data: OperatorData, loadout: Loadout, team: Unit.Team, spawn: Node3D, fugitive := false) -> Unit:
 	var unit: Unit = UNIT_SCENE.instantiate()
 	unit.setup(data, loadout, team)
+	unit.training = training
+	if team == Unit.Team.HOSTILES and hostile_type:
+		unit.looks = hostile_type.looks
 	# Tempo is how our side works; hostiles keep the default.
 	if team == Unit.Team.OPERATORS:
 		unit.posture = posture
 	if team == Unit.Team.HOSTILES and tutorial:
 		unit.hostile_role = Unit.HostileRole.ACTIVE_SHOOTER
+	elif team == Unit.Team.HOSTILES and fugitive:
+		unit.hostile_role = Unit.HostileRole.FUGITIVE
 	# In the prologue you're in your own clothes, not a uniform, and the
 	# story can't end with you down (story-safe: you get hurt, not killed).
 	unit.plain_clothes = tutorial and team == Unit.Team.OPERATORS
@@ -279,28 +395,55 @@ func alive_hostiles() -> int:
 	return _alive(hostiles)
 
 
+## Alive and still to be dealt with (not cuffed or gone).
+func _fugitive_status() -> String:
+	for unit in hostiles:
+		if unit.is_dead:
+			return "dead"
+		match unit.custody:
+			Unit.Custody.IN_CUSTODY:
+				return "in custody"
+			Unit.Custody.SURRENDERED:
+				return "surrendered"
+			Unit.Custody.FLEEING:
+				return "RUNNING"
+			Unit.Custody.FIGHTING:
+				return "ARMED"
+			Unit.Custody.ESCAPED:
+				return "got away"
+	return "at large"
+
+
 func _alive(units: Array[Unit]) -> int:
-	return units.filter(func(u: Unit) -> bool: return not u.is_dead).size()
+	return units.filter(func(u: Unit) -> bool: return u.in_play()).size()
 
 
 func _on_unit_died(_unit: Unit, _killer: Unit) -> void:
+	_check_end()
+
+
+func _on_custody_changed(_unit: Unit) -> void:
+	_check_end()
+
+
+func _check_end() -> void:
 	if _finished:
 		return
-	if _alive(hostiles) == 0:
+	if hostiles.any(func(u: Unit) -> bool: return u.custody == Unit.Custody.ESCAPED):
+		_finish(false, "The fugitive got away.")
+	elif _alive(hostiles) == 0:
 		_finish(true)
 	elif _alive(operators) == 0:
 		_finish(false)
 
 
 ## Autoplay route done but hostiles remain: tell the squad where they are so
-## they hunt them down.
+## they hunt them down (repeated in _process, or they forget and stand idle).
 func _on_route_completed() -> void:
-	for hostile in hostiles:
-		if not hostile.is_dead:
-			coordinator.share_contact(hostile)
+	_hunting = true
 
 
-func _finish(success: bool) -> void:
+func _finish(success: bool, reason := "") -> void:
 	_finished = true
 	squad_command.toggle_pause_enabled = false
 	# Clear the battlefield UI for the ending.
@@ -310,23 +453,82 @@ func _finish(success: bool) -> void:
 	finished.emit(success)
 	if tutorial:
 		return
+	if _practice:
+		_finish_practice(success)
+		return
+	if rehearsal:
+		_finish_rehearsal(success, reason)
+		return
 	var entries: Array[Dictionary] = []
 	for unit in operators:
 		entries.append({
-			data = unit.data,
+			data = _roster_entry.get(unit, unit.data),
 			survived = not unit.is_dead,
 			health_fraction = unit.health / unit.max_health,
 			kills = unit.kills,
+			wounds = unit.wounds.summary(),
 		})
 	var result := {success = success, operators = entries}
 	GameState.apply_mission_result(result)
+	if not reason.is_empty():
+		GameState.last_result_summary = reason + "  " + GameState.last_result_summary
 	Events.mission_finished.emit(result)
 	print(GameState.last_result_summary)
 	result_label.text = GameState.last_result_summary.replace("  ", "\n")
+	_show_result()
+	get_tree().paused = true
+
+
+## Brings up the result card. It owns the pause, so the "orders still work"
+## banner stays out of the way, and it's solid so labels don't show through.
+func _show_result() -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.07, 0.09, 0.11, 0.97)
+	style.set_corner_radius_all(6)
+	result_panel.add_theme_stylebox_override(&"panel", style)
+	result_panel.add_to_group(&"modal")
+	speech.clear()
 	result_panel.show()
+
+
+## Marking rounds and role players: nobody's hurt, nothing counts, but
+## everyone who ran it knows the floor plan now.
+func _finish_rehearsal(success: bool, reason: String) -> void:
+	var squad: Array[OperatorData] = []
+	squad.assign(_roster_entry.values())
+	GameState.finish_rehearsal(squad)
+	var tagged := operators.size() - _alive(operators)
+	var lines := PackedStringArray([
+		"REHEARSAL: %s" % ("clean run" if success and tagged == 0 else "good run" if success else "try that again"),
+		"%d of %d tagged out." % [tagged, operators.size()],
+		"The squad knows the layout: they'll move and think faster on the real thing.",
+	])
+	if not reason.is_empty():
+		lines.insert(1, reason)
+	result_label.text = "\n".join(lines)
+	_show_result()
+	get_tree().paused = true
+
+
+func _finish_practice(success: bool) -> void:
+	result_label.text = _practice.summary(success, hostiles.size(), _alive(hostiles), operators.size() - _alive(operators))
+	print(result_label.text.replace("\n", "  "))
+	return_button.text = "Main menu"
+	var again := Button.new()
+	again.text = "Run it again"
+	again.pressed.connect(_practice.restart)
+	return_button.add_sibling(again)
+	return_button.get_parent().move_child(again, return_button.get_index())
+	_show_result()
+	again.grab_focus()
 	get_tree().paused = true
 
 
 func _return_to_base() -> void:
+	if _practice:
+		get_tree().paused = false
+		get_tree().change_scene_to_file(PracticeRun.TITLE_SCENE)
+		return
+	GameState.rehearsing = false
 	get_tree().paused = false
 	get_tree().change_scene_to_file(HUB_SCENE)

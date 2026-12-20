@@ -7,14 +7,16 @@ class_name StoryText
 const PLAYER := "John"
 const PLAYER_FULL_NAME := "John Shooter"
 const ADVISOR := "Ray Dalton"
-## Ray, as John calls him and as he's listed on the roster.
-const ADVISOR_FIRST_NAME := "Ray"
 const WIFE := "Wife"
-## Your daughter.
-const DAUGHTER := "Ashley"
 const DISPATCH := "Ashford Dispatch"
 const OFFICER := "Officer Kemp, SRO"
 const DEPUTY := "County Deputy"
+## Chapter 2 on: the sheriff who replaces Madison Pryce.
+const SHERIFF := "Sheriff Dale Haskins"
+## Chapters 3–5: who's on the other end of the line.
+const STATE_CONTACT := "Deputy Director Carla Reyes, SBI"
+const FED_CONTACT := "Mr. Whitcomb"
+const LANGLEY := "Langley Fruit & Novelty"
 
 ## Line styles (third element of a line). Empty: narration or plain speech.
 const PHONE := "phone"
@@ -34,11 +36,17 @@ const SPEAKER_COLORS := {
 	ADVISOR: Color(0.98, 0.72, 0.35),
 	OFFICER: Color(0.8, 0.72, 0.5),
 	DEPUTY: Color(0.75, 0.68, 0.5),
+	SHERIFF: Color(0.8, 0.7, 0.45),
+	STATE_CONTACT: Color(0.6, 0.85, 0.7),
+	FED_CONTACT: Color(0.75, 0.78, 0.85),
+	LANGLEY: Color(0.7, 0.7, 0.7),
 }
 ## Portrait badge text where initials don't work.
 const PORTRAIT_TEXT := {
 	OFFICER: "SRO",
 	DEPUTY: "CSO",
+	STATE_CONTACT: "SBI",
+	LANGLEY: "???",
 }
 
 
@@ -68,24 +76,25 @@ const TUTORIAL_INTRO := [
 	["", "Five minutes early, engine off. Then the shots start. Inside the building: a few pops, then a lot of them.", "", "shots"],
 	["", "The front doors bang open. The school resource officer comes sprinting down the hall and out, and throws himself down behind his cruiser.", "", "sro_runs"],
 	["", "The police scanner on your dash crackles."],
-	[OFFICER, "Shots fired, shots fired, Ashford Elementary! Inside the building! I need units, I need — I need everybody!", RADIO],
+	[OFFICER, "Shots fired, shots fired, Ashford Elementary! Two gunmen, inside the building! I need units, I need — I need everybody!", RADIO],
 	[DISPATCH, "Copy, shots fired, Ashford Elementary. All units respond. County units en route, ETA one-five minutes.", RADIO],
 	[DISPATCH, "Sheriff Pryce has been advised. She's en route from a community listening session.", RADIO],
 	["", "Sheriff Madison Pryce, thirty-four, won the job on campaign slogans and a well-run social media account."],
 	["", "She has never cleared a room. Never walked a beat, never worked a patrol shift, never made an arrest. Before the badge, she'd never done a single day of law enforcement in her life."],
 	["", "Behind the cruiser, the officer has his radio in both hands, shaking. He won't go back in. He isn't going to.", "", "officer"],
 	["", "All you have is your concealed-carry pistol. No armor, no rifle, no team.", "", "you"],
-	["", "Fifteen minutes is too long. You go in.", "", "you"],
+	["", "Fifteen minutes is too long. But there's one other gun out here. You ask him first.", "", "officer"],
 ]
 
-## At the front entrance: you try to get the officer to go in with you.
-## Cue "officer_refuses" makes him shake his head.
+## Behind the cruiser: you ask the officer to go in with you. Plays live, as
+## bubbles, with the clock running: [speaker, text, seconds, cue]. The cue
+## "shots" is gunfire inside: it ends the argument.
 const SRO_REFUSES := [
-	[PLAYER, "Officer! On me! Stack up on my shoulder, we go in together!", SHOUT, "officer"],
-	[OFFICER, "No. No, I'm not going in there. County's coming. We hold the perimeter, that's the policy.", "", "officer_refuses"],
-	[PLAYER, "There are children in that building. Every minute we wait out here, somebody dies."],
-	[OFFICER, "I said NO! I've got a family, man! I'm not going in!", SHOUT, "officer_refuses"],
-	["", "He doesn't look up again. You go in alone.", "", "you"],
+	[PLAYER, "Officer! On me! We go in together!", 2.0],
+	[OFFICER, "No. There's two of them in there! County's coming.", 2.4],
+	[PLAYER, "There are children in there! Help me clear it!", 2.4],
+	[OFFICER, "I said NO! I've got a family, man!", 2.0, "shots"],
+	[PLAYER, "No time for this. Stay down!", 1.5],
 ]
 
 ## It's over, but nobody coming in knows that. Cues: "you", "surrender"
@@ -145,22 +154,74 @@ const RAY_INTRO := [
 const RAY_BASE := [
 	[PLAYER, "Here's how we split it. Contracts are mine. Nobody pays us per job. An agency signs us for a term, pays the budget up front, and we work it."],
 	[PLAYER, "That budget is all the money there is, so it has to carry payroll for the whole term. Good work builds reputation, and reputation gets us bigger contracts. Bad work, and they don't renew."],
-	[ADVISOR, "People, trainin' and gear, that's me. And I'm puttin' myself on the roster, too. Somebody's gotta show these young'uns how it's done."],
+	[ADVISOR, "People, trainin' and gear, that's me. I'm done kickin' doors, though. These knees got about one more in 'em, and I'm savin' it. I'll train 'em and kit 'em out."],
 	[PLAYER, "With this arm I'm not going through any more doors. I'll run it from the radio. I tell you where. How you clear it is up to your people."],
-	[ADVISOR, "Just like old times, 'cept you're behind the map now. Speakin' of my people, we're a couple short of a stack. Lemme show you who I got.", "", "roster"],
+	[ADVISOR, "Just like old times, 'cept you're behind the map now. Only thing is, we ain't got a single shooter on the payroll yet. Lemme show you who's lookin'.", "", "roster"],
 ]
 
 ## The first visit to the base: Ray walks you through recruiting and the
 ## rest of the base. Cues highlight the panel being talked about.
 const RAY_RECRUITING := [
-	[ADVISOR, "Left side's the roster. Right now that's just yours truly. Click on anybody to see their stats, their kit and their level.", "", "roster"],
+	[ADVISOR, "Left side's the roster. Right now it's emptier than a church on Monday. Everybody you hire shows up here. Click on 'em to see their stats, their kit and their level.", "", "roster"],
 	[ADVISOR, "This here's who's lookin' for work. One at a time. Hire 'em, or pass, and somebody else'll come knockin' after the next job.", "", "recruit"],
-	[ADVISOR, "Five stats, and every one of 'em shows on the job. Aim's how often they hit. Reflexes, how quick they react when somebody pops out. Mobility's how fast they move, how much they can haul, and whether a door goes down on the first kick.", "", "recruit"],
-	[ADVISOR, "Composure's whether their hands stay steady gettin' shot at, and how quick they shake off a flashbang. Tactics is how fast they think and how thorough they clear a room. Low Tactics leaves corners nobody looked in, and that's where folks get hurt.", "", "recruit"],
+	[ADVISOR, "Eight stats, and every one of 'em shows on the job. Aim's how often they hit. Reflexes, how quick they react when somebody pops out. Mobility's how fast they move. Strength's haulin' kit and puttin' a boot through a door. Cardio's whether they're still runnin' when the other fella ain't.", "", "recruit"],
+	[ADVISOR, "Composure's whether their hands stay steady gettin' shot at, and how quick they shake off a flashbang. Tactics is how fast they think and how thorough they clear a room. Low Tactics leaves corners nobody looked in, and that's where folks get hurt. Grapplin's for the ones that run: the tackle, and how quick the cuffs go on.", "", "recruit"],
 	[ADVISOR, "Hirin' costs money up front, and everybody draws a salary after every job, hurt or not. Don't go hirin' more than the contract can carry.", "", "recruit"],
-	[ADVISOR, "Once they're ours, trainin' sharpens 'em up, one stat at a time. Ain't free, so spend it where it counts.", "", "train"],
+	[ADVISOR, "Once they're ours, trainin' sharpens 'em up. Run 'em for wind, roll 'em on the jiu-jitsu mats for grabbin' folks, put 'em on the flat range for shootin'. Ain't free, so spend it where it counts.", "", "train"],
+	[ADVISOR, "And this is our house. It's, uh, tape on a floor. Don't laugh. Footwork's footwork. Get me some money and I'll put up walls, then a real MOUT house. Down the line we can build a copy of the very place we're fixin' to hit, and run it till we're bored.", "", "ground"],
 	[ADVISOR, "Gear's right here: guns, armor and utility. Flashbangs, breachin' charges. They use it up on the job, and I restock it for the next one.", "", "equip"],
 	[ADVISOR, "Pick who goes on each job here. You don't pick, I send whoever's fit.", "", "squad"],
-	[PLAYER, "The work is on that list. We start small. The town needs help serving warrants. That's all they'll trust a new company with.", "", "contracts"],
-	[ADVISOR, "Alright then. Hire somebody, sign that warrant contract, and let's roll.", "", "recruit"],
+	[PLAYER, "The work is on that list. We start small. Bail jumpers and old warrants the town never got around to. Bounty work. That's all they'll trust a new company with.", "", "contracts"],
+	[ADVISOR, "Bounty work's mostly lookin'. These folks ain't killers, they're scared. Nobody gets shot over a bail bond. Find 'em, cuff 'em, and if they run, run 'em down.", "", "contracts"],
+	[ADVISOR, "Can't catch nobody with nobody. Hire somebody first, then sign that contract, and let's roll.", "", "recruit"],
 ]
+
+
+## Story mode chapter scenes (see Chapters). Basic for now; to be fleshed out.
+## The first line of each is the chapter card.
+
+## Chapter 1: the company's first work, played before Ray's base walkthrough.
+const CHAPTER_1 := [
+	["", "[b]Chapter 1: Bounty Hunting[/b]"],
+]
+
+## Chapter 2: Pryce is out over corruption; the new sheriff brings the
+## company in for raids.
+const CHAPTER_2 := [
+	["", "[b]Chapter 2: Raids with the Locals[/b]"],
+	["", "The audit lands three months after the school. County funds, a campaign account, a brother-in-law's security firm. Sheriff Madison Pryce resigns on a Friday afternoon."],
+	[SHERIFF, "Mr. Shooter. Dale Haskins. Twenty-two years on patrol, and as of Monday I'm the sheriff. I'll be straight with you.", PHONE],
+	[SHERIFF, "My people can serve a warrant. They can't take a house full of armed men. I've got a list of doors that need kicking, and I'd rather you were with us than read about us.", PHONE],
+	[PLAYER, "We can do that. Your people hold the perimeter, mine go in. Send me the list.", PHONE],
+	[ADVISOR, "Well, look at that. A sheriff who knows what he don't know. Ain't that a sight.", "", "contracts"],
+	[ADVISOR, "These ones shoot back, John. No more bail jumpers. Time to get the boys some real gear and real practice.", "", "contracts"],
+]
+
+## Chapter 3: the state notices.
+const CHAPTER_3 := [
+	["", "[b]Chapter 3: State Recognition[/b]"],
+	[STATE_CONTACT, "Mr. Shooter, Carla Reyes, State Bureau of Investigation. Your work in Harlow County has been noticed in the capital.", PHONE],
+	[STATE_CONTACT, "We have fugitives who shoot back and organizations that don't stop at one house. We'd like to put your company on a state contract. A large one.", PHONE],
+	[PLAYER, "We'll take it. We'll need to move closer to the work.", PHONE],
+	[ADVISOR, "The capital, huh? Hope they got decent barbecue up there. Bigger jobs, bigger teams. Hostages, too. That's a whole different kind of careful.", "", "contracts"],
+]
+
+## Chapter 4: federal contracts.
+const CHAPTER_4 := [
+	["", "[b]Chapter 4: Federal Money[/b]"],
+	[FED_CONTACT, "Mr. Shooter. I represent a directorate you won't find on an org chart. We have threats inside the country that local and state can't touch, and a budget that can.", PHONE],
+	[PLAYER, "Who gave you my name?", PHONE],
+	[FED_CONTACT, "Some old friends of yours at the agency. They speak highly of you. Mostly.", PHONE],
+	[ADVISOR, "Federal money. Now we're cookin'. Good gear, good pay, and folks on the other side who've trained as hard as we have. Don't you get comfortable.", "", "contracts"],
+]
+
+## Chapter 5: the Langley front.
+const CHAPTER_5 := [
+	["", "[b]Chapter 5: Black Ops[/b]"],
+	["", "A plain envelope. A business card: Langley Fruit & Novelty Importers, LLC. A phone number, and nothing else."],
+	[LANGLEY, "We import fruit. And novelties. Occasionally we need a shipment collected somewhere inconvenient, by people who were never there.", PHONE],
+	[PLAYER, "No badges, no press, no backup.", PHONE],
+	[LANGLEY, "You understand our business perfectly.", PHONE],
+	[ADVISOR, "Tier 1, John. Same work we used to do, 'cept now we send the invoice. Lord help us.", "", "contracts"],
+]
+

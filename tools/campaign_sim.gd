@@ -8,7 +8,8 @@ extends SceneTree
 ## offered), hires up to a full squad when it can afford to, and spends spare
 ## funds above a safety margin on training. It doesn't change gear.
 
-const MISSION_SCENE := "res://scenes/mission/mission.tscn"
+## Mission budget shared by all campaigns in a single invocation.
+const MAX_MISSIONS := 20
 const MISSION_TIME_LIMIT := 150.0
 ## Missions of payroll to keep in reserve beyond the rest of the term.
 const PAYROLL_MARGIN := 1
@@ -23,12 +24,17 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var campaigns := int(args[0]) if args.size() > 0 else 3
-	var missions := int(args[1]) if args.size() > 1 else 20
+	var campaigns := int(args[0]) if args.size() > 0 else 1
+	var missions := int(args[1]) if args.size() > 1 else MAX_MISSIONS
 	_game_state = root.get_node("GameState")
 	root.get_node("Events").mission_finished.connect(func(_r: Dictionary) -> void: _done = true)
+	var remaining := MAX_MISSIONS
 	for campaign in campaigns:
-		await _play_campaign(campaign + 1, missions)
+		if remaining <= 0 or missions <= 0:
+			break
+		var count := mini(missions, remaining)
+		await _play_campaign(campaign + 1, count)
+		remaining -= count
 	quit()
 
 
@@ -56,7 +62,7 @@ func _play_campaign(number: int, missions: int) -> void:
 			log.append("NO OPERATORS ($%d)" % gs.funds)
 			break
 		_done = false
-		change_scene_to_file(MISSION_SCENE)
+		change_scene_to_file(gs.current_map())
 		var elapsed := 0.0
 		while not _done and elapsed < MISSION_TIME_LIMIT:
 			await physics_frame
@@ -104,9 +110,15 @@ func _train_with_spare_funds() -> void:
 		return
 	var i := 0
 	var reserve: int = gs.payroll() * (gs.contract_missions_left() + PAYROLL_MARGIN)
-	while gs.funds - Training.COST > reserve:
+	if not gs.next_mout().is_empty() and gs.funds - int(gs.next_mout().upgrade_cost) > reserve:
+		gs.upgrade_mout()
+	var drills: Array[StringName] = Training.drill_ids()
+	var skipped := 0
+	while skipped < squad.size() * drills.size():
 		var op := squad[i % squad.size()]
-		var stat: StringName = OperatorData.STATS[(i / squad.size()) % OperatorData.STATS.size()]
-		if gs.train(op, stat) == 0:
-			break
+		var drill := drills[(i / squad.size()) % drills.size()]
 		i += 1
+		if gs.funds - int(Training.drill(drill, gs.mout_level).cost) <= reserve or gs.train(op, drill) == 0:
+			skipped += 1
+		else:
+			skipped = 0

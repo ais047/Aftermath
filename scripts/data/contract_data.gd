@@ -10,6 +10,8 @@ extends Resource
 ## Who's paying. Fictional agencies only.
 @export var agency := ""
 @export_multiline var description := ""
+## The story chapter it belongs to (see Chapters.LAST).
+@export var chapter := 1
 ## Lowest unit tier allowed to sign (index into Progression.TIERS).
 @export var required_tier := 0
 ## Contract terms the company must have finished before this is offered
@@ -21,9 +23,16 @@ extends Resource
 @export var mission_count := 3
 ## Flavour names, used in order and repeated if there are fewer than missions.
 @export var mission_names: Array[String] = []
+## Mission scenes, matched to mission_names and repeated the same way. Empty:
+## the default map.
+@export_file("*.tscn") var maps: Array[String] = []
 
 ## Mission tempo for this contract's missions: how the AI moves and clears.
 @export var posture := Posture.Kind.DYNAMIC
+## Bounty work: the hostiles are fugitives (Unit.HostileRole.FUGITIVE) who
+## hide, and give up, run or fight when found. Bring them in alive; one who
+## gets away fails the mission.
+@export var fugitive := false
 
 @export_group("Difficulty")
 ## Hostile stat quality, 0–1 (see Recruitment.generate).

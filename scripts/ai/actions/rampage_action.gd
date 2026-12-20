@@ -7,6 +7,7 @@ extends AIAction
 const WALK_SPEED := 0.55
 const VOLLEY_MIN := 4.0
 const VOLLEY_MAX := 9.0
+const NOTICE_RANGE := 10.0
 
 var _volley_timer := 0.0
 var _has_target := false
@@ -28,6 +29,16 @@ func enter() -> void:
 
 
 func tick(delta: float) -> void:
+	if unit.staged:
+		unit.stop()
+		_has_target = false
+		return
+	# A door going in close by turns his head; a quiet entry doesn't.
+	var contact := unit.perception.latest_unseen_contact()
+	if contact and unit.global_position.distance_to(contact.last_position) < NOTICE_RANGE:
+		unit.look_at_point(contact.last_position)
+	else:
+		unit.clear_look()
 	if not _has_target or unit.has_arrived():
 		_pick_destination()
 	_volley_timer -= delta
@@ -37,8 +48,7 @@ func tick(delta: float) -> void:
 
 
 func exit() -> void:
-	unit.tempo_override = 0.0
-	unit.stop()
+	let_go()
 
 
 func _pick_destination() -> void:

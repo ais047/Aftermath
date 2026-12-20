@@ -1,0 +1,104 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/iron.tres" id="iron"]
+
+[ext_resource type="Material" path="res://assets/materials/pine.tres" id="pine"]
+
+[ext_resource type="Material" path="res://assets/materials/steel.tres" id="steel"]
+
+[ext_resource type="Material" path="res://assets/materials/tyre.tres" id="tyre"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("pine")
+size = Vector3(2.2, 1.2, 1.16)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("iron")
+size = Vector3(1.14, 0.8, 0.045)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("steel")
+size = Vector3(0.94, 0.055, 0.04)
+
+[sub_resource type="BoxMesh" id="m3"]
+material = ExtResource("steel")
+size = Vector3(0.94, 0.055, 0.04)
+
+[sub_resource type="BoxMesh" id="m4"]
+material = ExtResource("steel")
+size = Vector3(0.94, 0.055, 0.04)
+
+[sub_resource type="BoxMesh" id="m5"]
+material = ExtResource("steel")
+size = Vector3(0.94, 0.055, 0.04)
+
+[sub_resource type="BoxMesh" id="m6"]
+material = ExtResource("steel")
+size = Vector3(0.94, 0.055, 0.04)
+
+[sub_resource type="BoxMesh" id="m7"]
+material = ExtResource("tyre")
+size = Vector3(0.49, 0.4, 0.05)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(2.2, 1.2, 1.16)
+
+[node name="generator" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(2.2, 1.16)
+placement = 3
+clearance = 0.8
+cover = 1
+room_kinds = PackedStringArray("compound", "yard")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.6, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(-0.36, 0.62, -0.58)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(-0.36, 0.3175, -0.6)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(-0.36, 0.4675, -0.6)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+
+[node name="Part4" type="MeshInstance3D" parent="."]
+position = Vector3(-0.36, 0.6175, -0.6)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m4")
+
+[node name="Part5" type="MeshInstance3D" parent="."]
+position = Vector3(-0.36, 0.7675, -0.6)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m5")
+
+[node name="Part6" type="MeshInstance3D" parent="."]
+position = Vector3(-0.36, 0.9175, -0.6)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m6")
+
+[node name="Part7" type="MeshInstance3D" parent="."]
+position = Vector3(0.69, 0.8, -0.58)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m7")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.6, 0)
+shape = SubResource("c0")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(0, 0, 1.34)

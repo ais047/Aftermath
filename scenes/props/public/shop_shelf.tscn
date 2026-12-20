@@ -1,0 +1,97 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/ash.tres" id="ash"]
+
+[ext_resource type="Material" path="res://assets/materials/iron.tres" id="iron"]
+
+[ext_resource type="Material" path="res://assets/materials/rust.tres" id="rust"]
+
+[ext_resource type="Material" path="res://assets/materials/siding.tres" id="siding"]
+
+[ext_resource type="Material" path="res://assets/materials/steel.tres" id="steel"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("siding")
+size = Vector3(2.6, 1.94, 0.8)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("iron")
+size = Vector3(2.48, 0.5044, 0.03)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("ash")
+size = Vector3(1.092, 0.4074, 0.04)
+
+[sub_resource type="BoxMesh" id="m3"]
+material = ExtResource("iron")
+size = Vector3(2.48, 0.5044, 0.03)
+
+[sub_resource type="BoxMesh" id="m4"]
+material = ExtResource("rust")
+size = Vector3(1.092, 0.4074, 0.04)
+
+[sub_resource type="BoxMesh" id="m5"]
+material = ExtResource("iron")
+size = Vector3(2.48, 0.5044, 0.03)
+
+[sub_resource type="BoxMesh" id="m6"]
+material = ExtResource("steel")
+size = Vector3(1.092, 0.4074, 0.04)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(2.6, 1.94, 0.8)
+
+[node name="shop_shelf" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(2.6, 0.8)
+placement = 2
+clearance = 0.8
+cover = 2
+room_kinds = PackedStringArray("shop", "lobby", "restaurant", "hospital", "theatre")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.97, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.316867, -0.4)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(-0.468, 0.268367, -0.412)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.963533, -0.4)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+
+[node name="Part4" type="MeshInstance3D" parent="."]
+position = Vector3(-0.468, 0.915033, -0.412)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m4")
+
+[node name="Part5" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.6102, -0.4)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m5")
+
+[node name="Part6" type="MeshInstance3D" parent="."]
+position = Vector3(-0.468, 1.5617, -0.412)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m6")
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.97, 0)
+shape = SubResource("c0")
+
+[node name="HideSpot" type="Marker3D" parent="."]
+position = Vector3(0, 0, 1.16)

@@ -1,0 +1,46 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/rust.tres" id="rust"]
+
+[ext_resource type="Material" path="res://assets/materials/sand.tres" id="sand"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("rust")
+size = Vector3(2.4, 0.018, 1.6)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("sand")
+size = Vector3(2.24, 0.005, 1.44)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("rust")
+size = Vector3(2.12, 0.005, 1.32)
+
+[node name="rug" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(2.4, 1.6)
+placement = 2
+clearance = 0
+cover = 0
+room_kinds = PackedStringArray("living", "lounge")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.009, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+metadata/paint = true
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.0205, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.0255, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+metadata/paint = true

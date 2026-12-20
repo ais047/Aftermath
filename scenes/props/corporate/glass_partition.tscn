@@ -1,0 +1,83 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
+
+[ext_resource type="Material" path="res://assets/materials/glass.tres" id="glass"]
+
+[ext_resource type="Material" path="res://assets/materials/steel.tres" id="steel"]
+
+[sub_resource type="BoxMesh" id="m0"]
+material = ExtResource("glass")
+size = Vector3(2.4, 2.2, 0.045)
+
+[sub_resource type="BoxMesh" id="m1"]
+material = ExtResource("steel")
+size = Vector3(0.08, 2.2, 0.12)
+
+[sub_resource type="BoxMesh" id="m2"]
+material = ExtResource("steel")
+size = Vector3(0.08, 2.2, 0.12)
+
+[sub_resource type="BoxMesh" id="m3"]
+material = ExtResource("steel")
+size = Vector3(2.4, 0.06, 0.1)
+
+[sub_resource type="BoxMesh" id="m4"]
+material = ExtResource("steel")
+size = Vector3(2.4, 0.06, 0.1)
+
+[sub_resource type="BoxMesh" id="m5"]
+material = ExtResource("steel")
+size = Vector3(2.4, 0.06, 0.1)
+
+[sub_resource type="BoxShape3D" id="c0"]
+size = Vector3(2.4, 0.5, 0.1)
+
+[node name="glass_partition" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("prop")
+footprint = Vector2(2.4, 0.12)
+placement = 2
+clearance = 0.8
+cover = 0
+room_kinds = PackedStringArray("office", "reception", "government")
+
+[node name="Part0" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.1, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m0")
+
+[node name="Part1" type="MeshInstance3D" parent="."]
+position = Vector3(-1.16, 1.1, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m1")
+metadata/paint = true
+
+[node name="Part2" type="MeshInstance3D" parent="."]
+position = Vector3(1.16, 1.1, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m2")
+metadata/paint = true
+
+[node name="Part3" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.07, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m3")
+metadata/paint = true
+
+[node name="Part4" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.03, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m4")
+metadata/paint = true
+
+[node name="Part5" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.17, 0)
+rotation = Vector3(0, 0, 0)
+mesh = SubResource("m5")
+metadata/paint = true
+
+[node name="Body0" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.25, 0)
+shape = SubResource("c0")

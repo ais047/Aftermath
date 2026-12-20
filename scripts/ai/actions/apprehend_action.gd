@@ -45,6 +45,9 @@ const ROLE_INTERVAL := 0.3
 ## No cuffing while an armed enemy was about this recently (s), this near (m).
 const DANGER_TIME := 4.0
 const DANGER_RANGE := 12.0
+## Nor while the team is still clearing the room he's in, or the one this unit
+## is in, for this long (s) at most.
+const ROOM_FIRST := 20.0
 
 var _target: Unit
 var _cuffing := 0.0
@@ -120,6 +123,7 @@ func _tick_arrest(delta: float) -> void:
 	_cuffing += delta
 	if _cuffing >= lerpf(CUFF_TIME_LOW, CUFF_TIME_HIGH, unit.data.grappling / 100.0):
 		_target.set_custody(Unit.Custody.IN_CUSTODY)
+		unit.call_out([Callouts.Call.CUFFED])
 		_cuffing = 0.0
 
 
@@ -172,11 +176,11 @@ func _move_to(point: Vector3, delta: float) -> void:
 func _find_target() -> Unit:
 	if unit.is_stunned() or unit.is_down() or _is_dangerous():
 		return null
-	if unit.brain.current == self and _wanted(_target) and unit.perception.contacts.has(_target):
+	if unit.brain.current == self and _wanted(_target) and unit.perception.contacts.has(_target) and not _room_first(_target):
 		return _target
 	for contact: Perception.Contact in unit.perception.contacts.values():
 		var other := contact.unit
-		if _wanted(other) and _rank(other) < CHASERS:
+		if _wanted(other) and _rank(other) < CHASERS and not _room_first(other):
 			return other
 	return null
 
@@ -225,6 +229,15 @@ func _rank(fugitive: Unit) -> int:
 		if other.global_position.distance_squared_to(fugitive.global_position) < mine:
 			closer += 1
 	return closer
+
+
+## Someone who has given up can wait on his knees: the room gets cleared before
+## anyone puts his gun away to cuff him.
+func _room_first(other: Unit) -> bool:
+	if other.custody != Unit.Custody.SURRENDERED:
+		return false
+	var cqb := unit.get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	return cqb != null and cqb.is_clearing(unit, other, ROOM_FIRST)
 
 
 ## Hands stay on the gun while anyone else is still fighting close by.

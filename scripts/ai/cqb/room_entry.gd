@@ -24,7 +24,7 @@ const FRONT := 2
 ## door, and are given this long (s) to get there before they start searching.
 const CORNER_REACH := 6.0
 const CORNER_GAP := 0.8
-const CORNER_TIME := 2.5
+const CORNER_TIME := 3.5
 ## A side with less room than this (m) beside the door has no corner to take.
 const CORNER_MIN := 1.2
 ## Speed when they go in hard.
@@ -56,6 +56,9 @@ var method := Breach.Method.OPEN
 var stage := ""
 var work_left := 0.0
 var flash_done := false
+## They opened the door themselves. And how long (s) they've fought from its edge.
+var forced := false
+var fought := 0.0
 ## Staying silent: pick locks, no flashbang (see is_quiet).
 var quiet := false
 ## How the player wants it done.

@@ -166,18 +166,59 @@ def raster(f,uv,size):
         face[y0:y1,x0:x1][ok]=i; bar[y0:y1,x0:x1][ok]=np.stack([u,v,w],-1)[ok]
     return face,bar
 
-def bake(raw,views,faces=900,size=512,mirror=True,merge=.075,light=.21,flat=True,zoom=None,graze=.12,marks=None):
+def spread(tex,face):
+    """Runs the colours on past the edges of the texture's islands."""
+    _,(iy,ix)=nd.distance_transform_edt(face<0,return_indices=True); return tex[iy,ix]
+
+def match(cc,p,both,want,head):
+    """Brings a repaired picture's colours to those of the pictures before it, which
+    are often lighter. The head's are only made lighter or darker as a whole, or hair
+    and skin run into each other; on the body each point is corrected like others of about its colour that
+    both show (`both`; `want` is their colour before)."""
+    pick=np.where(both)[0]
+    if len(pick)<500: return cc
+    pick=np.random.default_rng(0).choice(pick,min(len(pick),12000),replace=False); gain=(want[pick]+12)/(cc[pick]+12)
+    if head: return ((cc+12)*np.median(gain.mean(1)).clip(.85,1.2)-12).clip(0,255)
+    shade=np.unique((cc//6).astype(int),axis=0,return_inverse=True); _,k=cKDTree(cc[pick]).query(shade[0]*6.+3,k=250,workers=2)
+    cc=((cc+12)*np.median(gain[k],1).clip(.6,3)[shade[1].reshape(-1)]-12).clip(0,255)
+    # What's left is the light falling differently: evened out over whole areas.
+    light=(want[pick].sum(1)+40)/(cc[pick].sum(1)+40); _,k=cKDTree(p[pick]).query(p,k=120,workers=2); return (cc*np.median(light[k],1).clip(.75,1.33)[:,None]).clip(0,255)
+
+def corners(V,f,uv,mid,face,at,p,n,col,wt,painter,size):
+    """Adds the painter's views to the summed colours `col` and weights `wt`: the
+    body from the raised corners, then the head from close by. Each point mostly
+    takes the view that faces it best."""
+    import paint
+    sharp=8; seen=wt>1e-4; base=np.zeros_like(col); base[seen]=col[seen]/wt[seen][:,None]
+    w=np.minimum(wt,1.)**sharp; total=base*w[:,None]; feat=np.c_[p,n*.12]; top=p[:,1].max(); first=trust=None
+    head=np.clip((p[:,1]-(top-.175))/.02,0,1)
+    w*=(1-.5*head)**sharp; total*=((1-.5*head)**sharp)[:,None]
+    for k,(az,el,near_head) in enumerate(paint.VIEWS):
+        now=np.zeros_like(col); has=w>(.3*(1-.5*head))**sharp; now[has]=total[has]/w[has][:,None]; _,near=cKDTree(feat[has]).query(feat[~has],k=8,workers=2); now[~has]=np.median(now[has][near],1)
+        if first is None: first,trust=now.copy(),wt>.55
+        tex=np.zeros((size,size,3)); tex[at]=now; up=(V[:,1]>top-.19)&(np.abs(V[:,0])<.12); c=paint.camera(V[up] if near_head else V,az,el); drawing,hit=paint.draw(V,f[up[f].all(1)] if near_head else f,uv,spread(tex,face),c)
+        done=painter(drawing,hit,k,near_head)
+        if done is None: continue
+        inner=nd.binary_erosion(hit,iterations=3,border_value=1); dm=depth_map(mid,c); cc,new=view_colors(p,n,c,dm,np.dstack([done,inner.astype(float)]),.2)
+        # Not right behind an edge: a chin would leave its colour on the shoulder.
+        uv2,z=project(p,c); q=np.clip((uv2*len(dm)).astype(int),0,len(dm)-1); new=np.where(nd.maximum_filter(dm,7 if near_head else 5)[q[:,1],q[:,0]]-z>.03,0,new)
+        cc=match(cc,p,trust&(new>.35)&((head>.5)==near_head),first,near_head); new=(new*(1.6*head if near_head else 1-head))**sharp; total+=cc*new[:,None]; w+=new
+    # Seen only at a slant: better coloured like its surroundings.
+    return total,np.where(w>(.25*(1-.2*head))**sharp,w,0)
+
+def bake(raw,views,faces=900,size=512,mirror=True,merge=.075,light=.21,flat=True,zoom=None,graze=.12,marks=None,painter=None):
     """views: [(png, 'auto'|'front'|'back')]. `flat` paints in a few solid colours
     instead of keeping the picture; surfaces turned further than `graze` from
     a view aren't painted by it. `marks` (pairs of heights: on the mesh, in
-    the front picture) lines up the features and moves the mesh to match. Returns vertices, faces, uv, texture, info."""
+    the front picture) lines up the features and moves the mesh to match. `painter`
+    (paint.py) fills in what the pictures don't show. Returns vertices, faces, uv, texture, info."""
     hi=load(raw); low=decimate(smooth(decimate(hi,60000)),faces); mid=decimate(hi,40000) if len(hi.faces)>40000 else hi
     vm,f,uv=unwrap(low,size,zoom); V=np.asarray(low.vertices)[vm]
     face,bar=raster(f,uv,size); yy,xx=np.where(face>=0); fi=face[yy,xx]; b=bar[yy,xx]
     p=(V[f[fi]]*b[:,:,None]).sum(1)
     # normals and positions from the detailed mesh, for correct facing tests
     tree=cKDTree(mid.triangles_center); _,k=tree.query(p,workers=2); n=np.asarray(mid.face_normals)[k]
-    col=np.zeros((len(p),3)); wt=np.zeros(len(p)); info=[]
+    col=np.zeros((len(p),3)); wt=np.zeros(len(p)); info=[]; marked=None
     for png,kind in views:
         img,mask=picture(png)
         if marks and kind=='front':      # heights in 1/1024 of the picture, the top of the head and the collar stay
@@ -192,6 +233,7 @@ def bake(raw,views,faces=900,size=512,mirror=True,merge=.075,light=.21,flat=True
         col+=cc*w[:,None]; wt+=w
         if mirror:
             M=np.array([-1,1,1.]); cc,w=view_colors(p*M,n*M,c,dm,img); w=.03*w**2*(wt<.02); col+=cc*w[:,None]; wt+=w
+    if painter: col,wt=corners(V,f,uv,mid,face,(yy,xx),p,n,col,wt,painter,size)
     seen=wt>1e-4; col[seen]/=wt[seen][:,None]
     if not seen.all():
         feat=lambda i:np.c_[p[i],n[i]*.12]
@@ -200,5 +242,5 @@ def bake(raw,views,faces=900,size=512,mirror=True,merge=.075,light=.21,flat=True
     if flat: col,colours=flatten(p,n,col,merge,light)
     if marks: V=V+np.c_[lift*0,lift,lift*0]
     tex=np.zeros((size,size,3)); tex[yy,xx]=col
-    _,(iy,ix)=nd.distance_transform_edt(face<0,return_indices=True); tex=tex[iy,ix]
+    tex=spread(tex,face)
     return V,f,uv,tex.clip(0,255).astype('u1'),dict(views=info,seen=round(float(seen.mean()),2),tris=len(f),colours=colours)

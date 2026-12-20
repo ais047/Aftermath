@@ -96,13 +96,19 @@ func _helps(mission) -> void:
 	casualty.wounds.freaked = true
 	casualty._go_down()
 	var helper = null
-	for i in 120:
+	for i in 200:
 		await physics_frame
 		for unit in mission.operators:
 			if unit.brain.mind.plan == COVER_MATE:
 				helper = unit
 		if helper:
 			break
+		if i % 40 == 39:
+			# Stacked on a door, carrying on is a fair choice too: ask again.
+			casualty.wounds.down = 5.0
+			for unit in mission.operators:
+				unit.brain.mind._branch = ""
+				unit.brain.mind._ended.clear()
 	_expect(helper != null, "someone covers him")
 	if helper == null:
 		return

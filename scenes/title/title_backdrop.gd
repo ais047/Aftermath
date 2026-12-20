@@ -5,11 +5,12 @@ extends Node3D
 const VAN := "res://scenes/props/yard/van.tscn"
 const BARRIER := "res://scenes/props/compound/concrete_barrier.tscn"
 const CRATE := "res://scenes/props/yard/crate.tscn"
-## Position, turn in degrees, pose, then primary and armor.
+## Position, turn in degrees, pose, then the shared MOUT squad slot.
 const SQUAD: Array = [
-	[Vector3(1.2, 0, 1.5), 200.0, UnitModel.Pose.STAND, &"carbine", &"plate_carrier"],
-	[Vector3(2.5, 0, 0.9), 165.0, UnitModel.Pose.STAND, &"shotgun", &"soft_armor"],
-	[Vector3(3.5, 0, 1.9), 150.0, UnitModel.Pose.CROUCH, &"smg", &"soft_armor"],
+	[Vector3(1.2, 0, 1.5), 200.0, UnitModel.Pose.STAND, 0],
+	[Vector3(2.5, 0, 0.9), 165.0, UnitModel.Pose.STAND, 1],
+	[Vector3(3.5, 0, 1.9), 150.0, UnitModel.Pose.CROUCH, 2],
+	[Vector3(2.15, 0, 2.2), 185.0, UnitModel.Pose.CROUCH, 3],
 ]
 const DUSK := Color(0.055, 0.07, 0.095)
 
@@ -49,12 +50,10 @@ func _ready() -> void:
 	_place(CRATE, Vector3(4.7, 0, 1.0), 20.0)
 	for i in SQUAD.size():
 		var member: Array = SQUAD[i]
-		var kit := Loadout.new()
-		kit.primary = ItemCatalog.get_item(member[3])
-		kit.secondary = ItemCatalog.get_item(&"pistol")
-		kit.armor = ItemCatalog.get_item(member[4])
+		var slot: int = member[3]
+		var kit := PracticeRun.kit_for_slot(slot)
 		var model := UnitModel.new()
-		model.appearance_id = [0, 3, 8][i]
+		model.reference_slot = slot
 		model.build(UnitModel.Preset.OPERATOR, kit)
 		add_child(model)
 		model.position = member[0]

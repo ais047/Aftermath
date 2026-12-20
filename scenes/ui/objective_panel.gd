@@ -1,11 +1,12 @@
 class_name ObjectivePanel
 extends PanelContainer
 ## Tutorial tracker, top right: one short task at a time with keycaps. It
-## ticks itself off when done, or (for tips) waits for "Got it" or Enter.
+## ticks itself off when done. A tip goes on "Got it" or Enter, or by itself once
+## the player has carried on.
 ## Works while paused.
 ##
 ##   await panel.task("Select yourself", "%s yourself." % ObjectivePanel.key("Left-click"), done)
-##   await panel.tip("How the AI moves", "...")
+##   await panel.tip("How the AI moves", "...", moved_on)
 ##   panel.status("Find the shooters", "Shooters remaining: 2")
 
 signal acknowledged
@@ -18,6 +19,9 @@ var _body: RichTextLabel
 var _button: Button
 var _check: Label
 var _style: StyleBoxFlat
+## "Got it" was pressed on the tip that's up.
+var _got_it := false
+var _fade: Tween
 
 
 ## Bbcode for a key or mouse button drawn as a keycap.
@@ -70,6 +74,7 @@ func _ready() -> void:
 	_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_button.add_theme_font_size_override(&"font_size", 18)
 	_button.pressed.connect(acknowledged.emit)
+	acknowledged.connect(func() -> void: _got_it = true)
 	box.add_child(_button)
 	hide()
 
@@ -81,30 +86,35 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## Shows a task and waits until done() returns true (or stop() does).
+## Shows a task and waits until done() returns true (or stop() does). One that's
+## done already isn't shown.
 func task(title: String, text: String, done: Callable, stop := Callable()) -> void:
+	if done.call():
+		return
 	_present("OBJECTIVE  ·  " + title, text, false)
 	while not done.call() and not (stop.is_valid() and stop.call()):
 		await get_tree().process_frame
 	await _complete()
 
 
-## Shows a tip and waits for "Got it".
-func tip(title: String, text: String) -> void:
+## Shows a tip until "Got it", or until moved_on() returns true. `dismissed` is
+## called right then, before the tick and the fade.
+func tip(title: String, text: String, moved_on: Callable, dismissed: Callable) -> void:
 	_present("TIP  ·  " + title, text, true)
-	await acknowledged
+	_got_it = false
+	while not _got_it and not moved_on.call():
+		await get_tree().process_frame
+	dismissed.call()
 	await _complete()
 
 
 ## A standing objective with no completion (updated by the caller).
 func status(title: String, text: String) -> void:
-	_title.text = "OBJECTIVE  ·  " + title
-	_body.text = text
-	_button.hide()
-	_check.hide()
-	_style.border_color = ACCENT
-	modulate.a = 1.0
-	show()
+	title = "OBJECTIVE  ·  " + title
+	if not visible or _title.text != title:
+		_present(title, text, false)
+	elif _body.text != text:
+		_body.text = text
 
 
 func _present(title: String, text: String, with_button: bool) -> void:
@@ -113,18 +123,26 @@ func _present(title: String, text: String, with_button: bool) -> void:
 	_button.visible = with_button
 	_check.hide()
 	_style.border_color = ACCENT
+	_stop_fade()
 	modulate.a = 0.0
 	show()
-	var tween := create_tween()
-	tween.tween_property(self, ^"modulate:a", 1.0, 0.2)
+	_fade = create_tween()
+	_fade.tween_property(self, ^"modulate:a", 1.0, 0.2)
+
+
+func _stop_fade() -> void:
+	if _fade:
+		_fade.kill()
 
 
 func _complete() -> void:
 	_check.show()
 	_button.hide()
 	_style.border_color = DONE_COLOR
-	var tween := create_tween()
-	tween.tween_interval(0.5)
-	tween.tween_property(self, ^"modulate:a", 0.0, 0.2)
-	await tween.finished
+	_stop_fade()
+	modulate.a = 1.0
+	_fade = create_tween()
+	_fade.tween_interval(0.5)
+	_fade.tween_property(self, ^"modulate:a", 0.0, 0.2)
+	await _fade.finished
 	hide()

@@ -1,9 +1,10 @@
 extends SceneTree
 ## Plays the school's opening. Whatever was ordered first, you run to the
 ## officer and ask. Shots start on cue, and you don't go in until told to.
-##   godot4 --headless --fixed-fps 60 -s tools/officer_test.gd -- wait|early|during|play [trace frames]
+##   godot4 --headless --fixed-fps 60 -s tools/officer_test.gd -- wait|early|during|play|carry_on [trace frames]
 ## wait: no order for 20 s. early: sent inside while time was still frozen.
 ## during: sent inside while he's talking. play: keep giving orders to the end.
+## carry_on: the same, but tips are never clicked away: Space or an order has to do.
 
 const INSIDE_X := -14.0
 const WAIT := 20.0
@@ -11,6 +12,7 @@ const WAIT := 20.0
 var _shots: Array[float] = []
 var _clock := 0.0
 var _tips: Array[String] = []
+var _never_click := false
 
 
 func _initialize() -> void:
@@ -31,6 +33,9 @@ func _run() -> void:
 	var you = mission.operators[0]
 	var squad = mission.squad_command
 	var result := []
+	if mode == "carry_on":
+		mode = "play"
+		_never_click = true
 	var went_to_him := mode == "early"
 	mission.finished.connect(func(won): result.append(won))
 	var inside := Vector3(-8, 0, 0)
@@ -131,4 +136,13 @@ func _click_through(director) -> void:
 		var title: String = director.objectives._title.text
 		if not _tips.has(title):
 			_tips.append(title)
-		director.objectives.acknowledged.emit()
+		if not _never_click:
+			director.objectives.acknowledged.emit()
+		elif _tips.size() % 2:
+			paused = false
+		else:
+			# Any order will do.
+			var mission = director.mission
+			mission.squad_command.select(mission.operators)
+			mission.operators[0].give_order(mission.operators[0].global_position)
+			mission.squad_command.order_issued.emit(false)

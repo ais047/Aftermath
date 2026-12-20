@@ -20,6 +20,8 @@ class Contact:
 	var visible := false
 	## The gun was already on the spot when he came into view.
 	var expected := false
+	## He was first seen out of the corner of the eye.
+	var sideways := false
 
 
 @export var view_distance := 30.0
@@ -39,6 +41,15 @@ const REACQUIRE_GRACE := 0.6
 const EXPECTED_MIN := 0.9
 const EXPECTED_MAX := 0.5
 const EXPECTED_DEGREES := 12.0
+## Going into a room he's ready for someone anywhere in front of him.
+const ENTERING_DEGREES := 35.0
+const READY_TASKS: Array[String] = ["enter", "slice"]
+## Out of the corner of the eye: this far round to each side (degrees), up to this
+## far off (m), and it takes this much longer to sink in, worst Tactics to best.
+const CORNER_OF_EYE := 105.0
+const CORNER_RANGE := 11.0
+const CORNER_SLOW_MAX := 2.2
+const CORNER_SLOW_MIN := 1.4
 const NOTICED := 0.4
 ## best_target() is worked out this often (s), and what weighs in it (m).
 const TARGET_INTERVAL := 0.05
@@ -115,7 +126,9 @@ func _scan() -> void:
 				# Lost from view only a moment ago: still recognised, no new reaction delay.
 				if now - contact.last_sighted > REACQUIRE_GRACE:
 					contact.first_seen = now
-					contact.expected = unit.is_facing(other.global_position, EXPECTED_DEGREES)
+					var ready: bool = unit.cqb_task.get("kind", "") in READY_TASKS and unit.is_trained()
+					contact.expected = unit.is_facing(other.global_position, ENTERING_DEGREES if ready else EXPECTED_DEGREES)
+					contact.sideways = degrees_off(other) > fov_degrees * 0.5
 					contact_spotted.emit(other)
 			contact.last_seen = now
 			contact.last_sighted = now
@@ -137,11 +150,14 @@ func can_see(other: Unit) -> bool:
 	if distance > view_distance:
 		return false
 	if distance > awareness_radius:
-		var forward := unit.facing()
-		forward.y = 0.0
-		if forward.normalized().angle_to(to.normalized()) > deg_to_rad(fov_degrees * 0.5):
+		if degrees_off(other) > (CORNER_OF_EYE if distance < CORNER_RANGE else fov_degrees * 0.5):
 			return false
 	return has_line_of_sight(unit.eye_position(), other.eye_position())
+
+
+## How far round from where the unit faces someone is (degrees).
+func degrees_off(other: Unit) -> float:
+	return rad_to_deg(Flat.of(unit.facing()).angle_to(Flat.of(other.global_position - unit.global_position)))
 
 
 func has_line_of_sight(from: Vector3, to: Vector3) -> bool:
@@ -227,7 +243,8 @@ func _target_cost(enemy: Unit) -> float:
 ## Seconds from an enemy coming into view to being able to act on him. Less if
 ## the gun was already pointing there: that's what holding an angle is for.
 func reaction_to(contact: Contact) -> float:
-	return unit.data.reaction_time() * unit.status.slowness() * (lerpf(EXPECTED_MIN, EXPECTED_MAX, unit.data.tactics / 100.0) if contact.expected else 1.0)
+	var slow := lerpf(CORNER_SLOW_MAX, CORNER_SLOW_MIN, unit.data.tactics / 100.0) if contact.sideways else 1.0
+	return unit.data.reaction_time() * unit.status.slowness() * slow * (lerpf(EXPECTED_MIN, EXPECTED_MAX, unit.data.tactics / 100.0) if contact.expected else 1.0)
 
 
 ## Someone has come into view and it's sinking in: time to turn to him, though

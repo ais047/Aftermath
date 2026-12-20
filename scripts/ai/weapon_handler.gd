@@ -12,13 +12,19 @@ extends Node
 ##   magazine has to be before it's worth the time.
 ## - **Emergency reload:** empty with nothing to transition to. Under fire,
 ##   low Composure fumbles it (up to 60% slower).
-## - **Muzzle discipline:** never fires through a squadmate. `muzzle_blocked`
-##   tells the figure to dip the muzzle when a friend is just in front.
+## - **Rounds hit whatever is in the way** (Ballistics), teammates too, so:
+## - **Ready positions** (Carry): the gun is up only when there's something to
+##   point it at and no teammate in front of it. Otherwise it's at low ready, or
+##   high ready (muzzle up) right behind someone. It comes down before it would
+##   sweep across a teammate, and it has to be up again to shoot.
+## - **Line of fire:** nobody fires with a teammate in or near the line
+##   (friend_in_line). Wild panic fire doesn't look.
 
 ## The weapon in hand changed (the figure swaps its gun).
 signal weapon_changed(weapon: WeaponData)
+## A round just left the gun.
+signal fired(weapon: WeaponData)
 
-const MUZZLE_HEIGHT := 1.3
 ## Hold fire below this chance to hit: close the distance instead.
 const MIN_HIT_CHANCE := 0.15
 ## Draw the pistol rather than reload when the target is this close.
@@ -30,16 +36,51 @@ const LULL_TIME := 1.5
 ## Top off below this fraction of a magazine: low Tactics waits longer.
 const TOP_OFF_LOW_TACTICS := 0.4
 const TOP_OFF_HIGH_TACTICS := 0.85
-## A squadmate this close to the line of fire blocks the shot.
-const FRIENDLY_CLEARANCE := 0.45
-## A squadmate within this distance and angle in front: the muzzle dips.
-const MUZZLE_SWEEP_DISTANCE := 2.0
-const MUZZLE_SWEEP_DEGREES := 22.0
+## Topping off in turns: wait for a teammate this near (m), unless there's less than
+## this share of the magazine left or it's been quiet this long (s).
+const TURN_RANGE := 8.0
+const TURN_AMMO := 0.25
+const TURN_TIME := 7.0
+## A squadmate this near (m) the line of fire blocks the shot, worst Tactics to
+## best, and what nerves leave of that. Right up close it's less: they're beside us.
+const CLEAR_MIN := 0.3
+const CLEAR_MAX := 0.7
+const RATTLED_CLEAR := 0.6
+## Trained people hold off for someone this near the line, this far behind the target.
+const BEHIND_CLEAR := 0.4
+const BEHIND_RANGE := 8.0
+## How far off (m) they mind pointing a gun at a squadmate, worst Tactics to
+## best, and how wide of him (m, and at least this many degrees) it has to point.
+const FLAG_MIN := 1.5
+const FLAG_MAX := 7.0
+const FLAG_WIDTH := 0.45
+const FLAG_DEGREES := 8.0
+## Turning further than this (degrees), what's on the way counts too.
+const SWEEP_DEGREES := 20.0
+## Behind someone closer than this (m), the muzzle goes up instead of down.
+const HIGH_READY_DISTANCE := 1.4
+## The gun comes up once an angle is this nearly (degrees) in front.
+const UP_DEGREES := 50.0
+## From ready to up (s), worst Reflexes to best.
+const RAISE_MAX := 0.35
+const RAISE_MIN := 0.16
+const CARRY_INTERVAL := 0.06
+## Trained, with the gun up and this near him (degrees) when it's time to shoot, this
+## share of the aiming is done already, from just trained to the best Tactics.
+const PREAIMED_DEGREES := 8.0
+const PREAIMED_MIN := 0.4
+const PREAIMED_MAX := 0.9
+const CEASE_FIRE := 1.2
+## Hit chance on someone who only shows his head.
+const HEAD_ONLY := 0.5
+const EXPOSURE_INTERVAL := 0.2
 
 ## Entry tasks during which nobody starts a reload or a weapon change.
 const DOOR_TASKS: Array[String] = ["breach", "flash", "enter"]
 
 enum Slot { PRIMARY, SECONDARY }
+## Low ready: muzzle down. High ready: muzzle up, in close. Up: on the shoulder, aimed.
+enum Carry { LOW, HIGH, UP }
 
 var primary: WeaponData
 var secondary: WeaponData
@@ -52,8 +93,9 @@ var ammo: int:
 		return _mags[slot]
 	set(value):
 		_mags[slot] = value
-## A squadmate is right in front of the muzzle (the figure lowers it).
-var muzzle_blocked := false
+## How the gun is held, and how far up it is, 0-1 (UnitModel shows both).
+var carry := Carry.LOW
+var readiness := 0.0
 ## The last shot was refused because a squadmate was in the line of fire.
 var line_blocked := false
 
@@ -68,7 +110,10 @@ var _switched_midway := false
 var _aim_target: Unit
 var _aim_time := 0.0
 var _quiet_time := 0.0
-var _muzzle_scan := 0.0
+var _carry_scan := 0.0
+var _exposure := 1.0
+var _exposure_of: Unit
+var _exposure_at := -1.0
 
 @onready var unit: Unit = get_parent()
 
@@ -98,10 +143,11 @@ func _physics_process(delta: float) -> void:
 			weapon = primary if slot == Slot.PRIMARY else secondary
 			_aim_time = 0.0
 			weapon_changed.emit(weapon)
-	_muzzle_scan -= delta
-	if _muzzle_scan <= 0.0:
-		_muzzle_scan = 0.1
-		muzzle_blocked = _friend_in_front() != null
+	_carry_scan -= delta
+	if _carry_scan <= 0.0:
+		_carry_scan = CARRY_INTERVAL
+		carry = _choose_carry()
+	readiness = move_toward(readiness, 1.0 if carry == Carry.UP else 0.0, delta / lerpf(RAISE_MAX, RAISE_MIN, unit.data.reflexes / 100.0))
 	_manage_lull(delta)
 
 
@@ -119,8 +165,17 @@ func _manage_lull(delta: float) -> void:
 	# With a shot arm the pistol stays out.
 	if slot == Slot.SECONDARY and primary and (unit.wounds.arms == 0 or _mags[Slot.SECONDARY] == 0):
 		_start_switch(Slot.PRIMARY)
-	elif needs_reload():
+	elif needs_reload() and not _mate_is_reloading():
 		start_reload()
+
+
+## One at a time: a teammate close by has his gun down, and there's enough left to
+## wait for him. Untrained people don't think of it.
+func _mate_is_reloading() -> bool:
+	if not unit.is_trained() or ammo < weapon.magazine_size * TURN_AMMO or _quiet_time > TURN_TIME:
+		return false
+	return unit.teammates().any(func(mate: Unit) -> bool:
+		return mate.weapon.is_busy() and mate.global_position.distance_to(unit.global_position) < TURN_RANGE)
 
 
 func is_reloading() -> bool:
@@ -165,6 +220,9 @@ func start_reload() -> void:
 	var fumble := lerpf(1.6, 1.0, unit.data.composure / 100.0) if unit.is_under_fire() else 1.0
 	_reload_total = weapon.reload_time * fumble * unit.wounds.reload_drag()
 	_reload_left = _reload_total
+	# Topping off in a lull is nobody's business.
+	if unit.is_under_fire() or unit.perception.has_visible_enemy():
+		unit.call_out([Callouts.Call.RELOADING])
 
 
 ## Seconds to change weapons: Reflexes.
@@ -182,6 +240,8 @@ func _start_switch(to: Slot) -> void:
 	_switch_total = switch_time()
 	_switch_left = _switch_total
 	_switched_midway = false
+	if to == Slot.SECONDARY and unit.perception.has_visible_enemy():
+		unit.call_out([Callouts.Call.PISTOL])
 
 
 ## Taking a hit spoils the aim: the weapon must be brought back on target.
@@ -203,7 +263,8 @@ func try_fire(target: Unit, delta: float) -> bool:
 			_start_switch(Slot.SECONDARY)
 	if target != _aim_target:
 		_aim_target = target
-		_aim_time = 0.0
+		# The gun was up and on the spot already: that's what holding an angle is for.
+		_aim_time = weapon.ready_time * remap(unit.data.tactics, Unit.TRAINED, 100.0, PREAIMED_MIN, PREAIMED_MAX) if _is_preaimed(target) else 0.0
 	_aim_time += delta
 	if is_busy() or _cooldown > 0.0 or _aim_time < weapon.ready_time:
 		return false
@@ -219,11 +280,17 @@ func try_fire(target: Unit, delta: float) -> bool:
 	# Trained or not, nobody empties a magazine at a hopeless shot.
 	if is_hopeless(target):
 		return false
-	if friend_in_line(target.global_position):
+	if not unit.nerve.stage == Nerve.Stage.BROKEN and friend_in_line(target.global_position):
 		line_blocked = true
+		return false
+	if not is_up():
 		return false
 	_fire(target)
 	return true
+
+
+func _is_preaimed(target: Unit) -> bool:
+	return weapon != null and unit.is_trained() and is_up() and unit.is_facing(target.global_position, PREAIMED_DEGREES)
 
 
 ## Too far or too shaky to bother.
@@ -246,54 +313,110 @@ func hit_chance(target: Unit) -> float:
 		nerve *= Nerve.RATTLED_AIM
 	# Standing is steadiest; a slow, deliberate walk costs a little; a sprint a lot.
 	var speed := unit.get_real_velocity().length()
-	var steadiness := 1.0 if speed < 0.3 else lerpf(0.9, 0.6, clampf((speed - 1.5) / 3.0, 0.0, 1.0))
+	var steadiness := 1.0 if speed < 0.3 else lerpf(0.9, 0.6, clampf((speed - 1.0) / 2.2, 0.0, 1.0))
 	# Speed is security: a target moving fast is harder to hit.
-	var evasion := lerpf(1.0, 0.75, clampf(target.get_real_velocity().length() / 5.0, 0.0, 1.0))
+	var evasion := lerpf(1.0, 0.75, clampf(target.get_real_velocity().length() / 3.5, 0.0, 1.0))
 	var hurt := unit.wounds.aim(weapon.slot == ItemData.Slot.PRIMARY)
 	# Flat on the floor there's less to hit.
 	var low := DOWN_TARGET if target.is_down() else 1.0
-	return clampf(weapon.accuracy * skill * range_factor * nerve * steadiness * evasion * hurt * low * unit.status.aim(), 0.02, 0.98)
+	return clampf(weapon.accuracy * skill * range_factor * nerve * steadiness * evasion * hurt * low * unit.status.aim() * _showing(target), 0.02, 0.98)
 
 
-## The squadmate standing in the line of fire to `point`, or null. Shooting from
-## where the unit is, or from `standing_at`.
+## How much of him there is to hit over what's in the way: all, just the head, or
+## nothing at all.
+func _showing(target: Unit) -> float:
+	if target != _exposure_of or unit.time - _exposure_at > EXPOSURE_INTERVAL:
+		_exposure_of = target
+		_exposure_at = unit.time
+		match Ballistics.exposed(unit, target, Wounds.Zone.CHEST):
+			Wounds.Zone.CHEST: _exposure = 1.0
+			Wounds.Zone.HEAD: _exposure = HEAD_ONLY
+			_: _exposure = 0.0
+	return _exposure
+
+
+## The squadmate a round fired at `point` could hit, or null: standing in the way,
+## or so near the line that a miss might find them. Shooting from where the unit
+## is, or from `standing_at`. Trained people keep wider of their mates and mind
+## who is behind the target too. Nerves narrow it.
 func friend_in_line(point: Vector3, standing_at := Vector3.INF) -> Unit:
-	var at_point := unit.global_position if standing_at == Vector3.INF else standing_at
-	var from := Vector3(at_point.x, 0.0, at_point.z)
-	var to := Vector3(point.x, 0.0, point.z)
+	var from := Flat.of(unit.global_position if standing_at == Vector3.INF else standing_at)
+	var to := Flat.of(point)
 	var length := from.distance_to(to)
 	if length < 0.01:
 		return null
 	var direction := (to - from) / length
+	var clearance := lerpf(CLEAR_MIN, CLEAR_MAX, unit.data.tactics / 100.0) * (RATTLED_CLEAR if unit.nerve.stage != Nerve.Stage.STEADY else 1.0)
 	for other in unit.teammates():
-		var at := Vector3(other.global_position.x, 0.0, other.global_position.z) - from
+		# Rounds go over someone on the floor.
+		if other.is_down():
+			continue
+		var at := Flat.of(other.global_position) - from
 		var along := at.dot(direction)
-		if along < 0.2 or along > length - 0.3:
+		if along < 0.2:
 			continue
-		if (at - direction * along).length() < FRIENDLY_CLEARANCE:
+		var off := (at - direction * along).length()
+		if along < length:
+			if off < minf(clearance, 0.3 + along * 0.2):
+				return other
+		elif unit.is_trained() and off < BEHIND_CLEAR and along < length + BEHIND_RANGE \
+				and unit.perception.has_line_of_sight(point + Vector3.UP * 1.3, other.global_position + Vector3.UP * 1.3):
 			return other
 	return null
 
 
-## A squadmate close in front of the muzzle.
-func _friend_in_front() -> Unit:
-	var forward := unit.facing()
-	forward.y = 0.0
-	if forward.length_squared() < 0.0001:
-		return null
-	forward = forward.normalized()
+# --- Ready positions ----------------------------------------------------------------
+
+## How the gun should be held right now.
+func _choose_carry() -> Carry:
+	var fighting := _aim_target != null and is_instance_valid(_aim_target) and unit.brain.current is EngageAction \
+			and unit.perception.is_targeting(_aim_target)
+	var mate: Unit
+	if fighting and unit.is_facing(_aim_target.global_position, 15.0):
+		# On target: only the line to him counts.
+		mate = friend_in_line(_aim_target.global_position)
+	else:
+		mate = _flagged()
+	if mate:
+		return Carry.HIGH if Flat.distance(mate.global_position, unit.global_position) < HIGH_READY_DISTANCE else Carry.LOW
+	if fighting or unit.perception.has_visible_enemy():
+		return Carry.UP
+	var angle := unit.perception.angle_point
+	return Carry.UP if angle != Vector3.INF and unit.is_facing(angle, UP_DEGREES) else Carry.LOW
+
+
+## The squadmate the muzzle points at, or would sweep across on the way round to
+## where the unit is turning. Tactics decides how far off they mind.
+func _flagged() -> Unit:
+	var notice := lerpf(FLAG_MIN, FLAG_MAX, unit.data.tactics / 100.0)
+	var forward := Flat.of(unit.facing())
+	var turn := rad_to_deg(unit.turn_left())
+	if absf(turn) < SWEEP_DEGREES:
+		turn = 0.0
 	for other in unit.teammates():
-		var to := other.global_position - unit.global_position
-		to.y = 0.0
+		var to := Flat.of(other.global_position - unit.global_position)
 		var distance := to.length()
-		if distance < 0.05 or distance > MUZZLE_SWEEP_DISTANCE:
+		if distance < 0.05 or distance > notice or other.is_down():
 			continue
-		if forward.angle_to(to / distance) < deg_to_rad(MUZZLE_SWEEP_DEGREES):
+		var width := maxf(rad_to_deg(atan(FLAG_WIDTH / distance)), FLAG_DEGREES)
+		var off := rad_to_deg(forward.signed_angle_to(to, Vector3.UP))
+		var swept := turn != 0.0 and signf(off) == signf(turn) and absf(off) < absf(turn) + width
+		if (absf(off) < width or swept) and (distance < 1.5 or unit.perception.has_line_of_sight(unit.eye_position(), other.eye_position())):
 			return other
 	return null
 
 
-## Metres from the actual tracer segment to the bystander.
+## Up and steady enough to shoot.
+func is_up() -> bool:
+	return readiness >= 0.95
+
+
+## Shot one of our own: finger off the trigger for a moment.
+func cease_fire() -> void:
+	_cooldown = maxf(_cooldown, CEASE_FIRE)
+
+
+## Metres from the round's path to the bystander.
 const MISS_RADIUS := 1.05
 ## Hit chance against someone lying down.
 const DOWN_TARGET := 0.6
@@ -302,25 +425,36 @@ const DOWN_TARGET := 0.6
 func _fire(target: Unit) -> void:
 	ammo -= 1
 	_cooldown = 1.0 / weapon.fire_rate
-	var muzzle := unit.global_position + Vector3.UP * MUZZLE_HEIGHT + unit.facing() * 0.6
+	fired.emit(weapon)
 	var hit := randf() < hit_chance(target)
-	var zone := Wounds.roll(unit, target)
-	var aim_point := target.global_position + Vector3.UP * Wounds.height(zone if hit else Wounds.Zone.CHEST, target)
-	var end := aim_point
-	if not hit:
-		end += Vector3(randf_range(-1.0, 1.0), randf_range(-0.4, 0.6), randf_range(-1.0, 1.0))
+	var showing := Ballistics.exposed(unit, target, Wounds.roll(unit, target))
+	var zone := showing as Wounds.Zone if showing >= 0 else Wounds.Zone.CHEST
+	var from := Ballistics.origin(unit)
+	# The dice say whether it's good. Where it goes from there is up to what's in the way.
+	var landed := Ballistics.trace(unit, from, Ballistics.aim_point(target, zone)) if hit \
+			else Ballistics.trace(unit, from, Ballistics.wide(unit, target), target)
+	var struck: Unit = landed.body
+	if struck == target:
+		landed.zone = zone
+	var muzzle := from + unit.facing() * 0.6
+	var end: Vector3 = landed.point
 	if unit.training:
-		Paintball.spawn(unit, muzzle, end, target if hit else null, zone)
+		Paintball.spawn(unit, muzzle, landed)
 	else:
 		Tracer.spawn(unit.get_parent(), muzzle, end)
+		Impact.show_at(unit.get_parent(), landed)
 	Hearing.gunfire(unit)
-	target.notice_shot(unit, not hit)
+	target.notice_shot(unit, struck != target)
 	for other: Unit in unit.get_tree().get_nodes_in_group(&"units"):
-		if other == unit or other == target:
+		if other == unit or other == target or other == struck:
 			continue
 		var chest := other.eye_position() - Vector3.UP * 0.3
 		var near := Geometry3D.get_closest_point_to_segment(chest, muzzle, end)
 		if near.distance_to(chest) <= MISS_RADIUS and unit.perception.has_line_of_sight(near, chest):
 			other.notice_shot(unit)
-	if hit:
-		target.take_hit(weapon.damage, zone, unit)
+	if struck:
+		if struck != target:
+			struck.notice_shot(unit, false)
+		struck.take_hit(weapon.damage, landed.zone, unit)
+		if not unit.is_enemy(struck):
+			cease_fire()

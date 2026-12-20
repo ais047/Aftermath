@@ -1,7 +1,7 @@
 extends SceneTree
 ## Four operators in a room with an enemy: how many turn to him, trained and
 ## untrained. Once with him in plain sight, once just out of sight. Then a real
-## double right-click: the selected one runs to that exact spot.
+## double right-click: the selected one goes to that exact spot, running only on RUSH.
 ##   godot4 --headless --fixed-fps 60 -s tools/contact_test.gd
 
 const SPOTS := [Vector3(-1.5, 0, 3.8), Vector3(-0.3, 0, 3.0), Vector3(-1.5, 0, 1.8), Vector3(0.2, 0, 1.6)]
@@ -106,7 +106,10 @@ func _double_click(mission) -> void:
 	var others: Array = mission.operators.filter(func(u): return u != one).map(func(u): return u.global_position)
 	squad._click_order(at, false, false)
 	squad._click_order(at, false, false)
-	_expect(one.order_room == null and one.rushing, "it's a run, not a room clear")
+	_expect(one.order_room == null and not one.rushing, "it's a walk to the spot, not a room clear")
+	squad.set_hurry(true)
+	_expect(one.rushing, "and a run once told to rush")
+	squad.set_hurry(false)
 	for frame in 900:
 		await physics_frame
 		if frame > 20 and not one.has_order:

@@ -27,10 +27,14 @@ const DOORS := Vector3(-13.0, 0.0, 0.0)
 const TALK_DISTANCE := 1.4
 const TALK_REACH := 0.7
 ## Never stuck on the way to him: talk from wherever you are after this long.
-const TALK_RUN_LIMIT := 12.0
+const TALK_RUN_LIMIT := 18.0
 ## Seconds between shots inside while you wait to be told to move in.
 const SHOTS_MIN := 3.0
 const SHOTS_MAX := 5.5
+## A lesson left up while time runs goes by itself after this long (s), plus
+## this much for each letter in it.
+const READ_TIME := 1.5
+const READ_PER_LETTER := 0.035
 ## What an order is besides its points.
 const KEPT_WITH_ORDERS: Array[StringName] = [&"order_room", &"order_area", &"order_door", &"approach"]
 ## Where the officer is when the shooting starts: deep in the main hall.
@@ -143,16 +147,21 @@ func _run() -> void:
 	camera.follow([you])
 	var over := func() -> bool: return _mission_over
 
-	# Lessons, still frozen.
-	var camera_start := camera.global_position
+	# Lessons, still frozen. Doing what a later one asks passes the ones before.
+	var camera_start := camera.global_transform
+	var going := func() -> bool: return you.has_order or not get_tree().paused
 	await objectives.task("Look around",
 		"Pan %s or drag %s  ·  rotate %s %s  ·  zoom %s" % [k.call("W A S D"), k.call("Middle mouse"), k.call("Q"), k.call("E"), k.call("Wheel")],
-		func() -> bool: return camera.global_position.distance_to(camera_start) > 3.0, over)
+		func() -> bool:
+			return camera.global_position.distance_to(camera_start.origin) > 3.0 \
+				or camera.global_basis.z.angle_to(camera_start.basis.z) > 0.5 \
+				or not squad.selected.is_empty() or going.call(),
+		over)
 
 	var arrow := _label_marker(you, "▼", Vector3(0, 2.7, 0), Color(1.0, 0.85, 0.4))
 	await objectives.task("Select yourself",
 		"%s on yourself or press %s. A green ring means selected, and the camera follows whoever is selected." % [k.call("Left-click"), k.call("1")],
-		func() -> bool: return not squad.selected.is_empty(), over)
+		func() -> bool: return not squad.selected.is_empty() or going.call(), over)
 	_remove_marker(arrow)
 
 	_officer.set_meta(SquadCommand.PERSON_NAME, "Officer Kemp")
@@ -160,7 +169,7 @@ func _run() -> void:
 	arrow = _label_marker(_officer, "▼", Vector3(0, 2.2, 0), Color(1.0, 0.85, 0.4))
 	await objectives.task("Get to the officer",
 		"He's armed, and two is better than one. %s Officer Kemp to run over to him. Point at someone and they light up if you can go to them." % k.call("Right-click"),
-		func() -> bool: return you.has_order, over)
+		going, over)
 	_remove_marker(arrow)
 
 	await objectives.task("Go",
@@ -198,7 +207,7 @@ func _teach_next(you: Unit) -> void:
 			"The [color=#ff8070]Shots fired[/color] alert says where it came from. With lives at stake you don't clear room by room: you go straight to the shooting. You won't move without an order, so send yourself there.")
 	elif _once(&"doors", _room_name(you) == "Main hall"):
 		await _lesson("Doors",
-			"%s a door to go in through it, the way the [b]Quiet / Loud[/b] switch at the bottom says. Quiet tries the handle and picks the lock. Loud breaks it in, which is faster and turns heads. Click it or press %s to switch. %s twice to just run in." % [k.call("Right-click"), k.call("X"), k.call("Right-click")])
+			"%s a door to go in through it, the way the switches at the bottom say. [b]Quiet[/b] tries the handle and picks the lock, [b]Loud[/b] breaks it in (%s). [b]Rush[/b] runs straight in, [b]Methodical[/b] lines up first and searches properly (%s). With people dying in there, you rush." % [k.call("Right-click"), k.call("X"), k.call("C")])
 	elif _once(&"contact", you.perception.has_visible_enemy()):
 		await _lesson("Contact",
 			"You shoot on your own. [b]Reflexes[/b] decide how fast you react, [b]Aim[/b] how often you hit, [b]Composure[/b] how steady you stay under fire. Your job is to put yourself where you win the fight.")
@@ -334,12 +343,29 @@ func _once(key: StringName, condition: bool) -> bool:
 	return true
 
 
-## A tip with time frozen; time runs again after "Got it".
+## A tip with time frozen. "Got it" lets time run again, and so does just carrying
+## on: a new order does it, and so does Space, which leaves the tip up for as long
+## as it takes to read, or until there's something newer to teach.
 func _lesson(title: String, text: String) -> void:
-	get_tree().paused = true
-	await objectives.tip(title, text)
-	if not _mission_over:
-		get_tree().paused = false
+	var tree := get_tree()
+	tree.paused = true
+	# The dictionary is shared with the lambdas; plain locals would be copies.
+	var now := {ordered = false, frozen = true, ran = 0.0, known = _pending.size()}
+	var on_order := func(_queued: bool) -> void: now.ordered = true
+	mission.squad_command.order_issued.connect(on_order)
+	var read_time := READ_TIME + READ_PER_LETTER * text.length()
+	var moved_on := func() -> bool:
+		if not tree.paused:
+			now.frozen = false
+			now.ran += get_process_delta_time()
+		return now.ordered or _mission_over or now.ran > read_time \
+			or (now.ran > READ_TIME and _pending.size() > now.known)
+	var dismissed := func() -> void:
+		# Not if they let time run and stopped it again themselves.
+		if now.frozen and not _mission_over:
+			tree.paused = false
+	await objectives.tip(title, text, moved_on, dismissed)
+	mission.squad_command.order_issued.disconnect(on_order)
 
 
 ## A story scene with time frozen.

@@ -15,7 +15,7 @@ const AREA_THOROUGHNESS_MAX := 0.9
 ## Unchecked space closer than this isn't what a finished team watches.
 const DANGER_MIN_DISTANCE := 3.0
 ## Give up on an unchecked spot after this long and pick another.
-const SPOT_TIMEOUT := 6.0
+const SPOT_TIMEOUT := 9.0
 ## Or after standing on it this long without it clearing.
 const SPOT_STANDING_TIME := 0.8
 ## On the way to a spot, how often (s) to look for something worse, and how much
@@ -114,6 +114,8 @@ func run(entry: RoomEntry, delta: float) -> void:
 			face = face if face.length_squared() > 0.01 else entry.into,
 			speed = speed,
 		}
+		if entry.edges.has(unit):
+			unit.call_out([Callouts.Call.CORNER])
 
 
 ## The dead angles this member could go and check, worst first. How well that's
@@ -178,6 +180,7 @@ func _cover_someone(entry: RoomEntry, unit: Unit, speed: float) -> bool:
 		_clearance.angles.assign(unit, edge)
 		unit.cqb_task = {kind = "overwatch", label = "Cover", point = unit.global_position, watch = edge,
 				face = edge - unit.global_position, speed = speed}
+		unit.call_out([Callouts.Call.COVERING])
 		return true
 	return false
 
@@ -226,6 +229,7 @@ func _post_overwatch(entry: RoomEntry, speed: float) -> void:
 			face = doorway.global_position - best_post,
 			speed = speed,
 		}
+		best.call_out([Callouts.Call.WATCHING_DOOR])
 
 
 ## Every member has looked for a spot and none is left that they can reach:

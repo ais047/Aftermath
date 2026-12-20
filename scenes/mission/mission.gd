@@ -126,6 +126,9 @@ func _ready() -> void:
 	$UI.add_child(speech)
 	# Behind the rest of the HUD.
 	$UI.move_child(speech, 0)
+	if not autoplay:
+		var extra: Array = [] if tutorial else [["Esc", "main menu"], ["R", "new run"], ["F", "show everyone"]] if _practice else [["Esc", "abort the mission"]]
+		$UI.add_child(ControlsHelp.new(extra))
 	squad_command.abort_requested.connect(_on_abort_requested)
 	get_tree().process_frame.connect(_update_status)
 	Events.gunfire.connect(_on_gunfire)
@@ -157,11 +160,16 @@ func _ready() -> void:
 		$UI.add_child(bar)
 		bar.setup(squad_command)
 		speech.avoid.append(bar)
+		bar.look_at_requested.connect(func(unit: Unit) -> void: camera_rig.follow([unit]))
 		squad_command.manner = Posture.Approach.QUIET if posture == Posture.Kind.DELIBERATE else Posture.Approach.BREACH
+		squad_command.hurry = posture == Posture.Kind.ACTIVE_THREAT
 		var approach_switch := ApproachSwitch.new()
 		$UI.add_child(approach_switch)
 		approach_switch.setup(squad_command)
 		speech.avoid.append(approach_switch)
+		var tag := OrderTag.new()
+		$UI.add_child(tag)
+		tag.setup(squad_command)
 		fog = FogOfWar.new()
 		add_child(fog)
 		fog.setup(operators, hostiles, camera_rig.camera)
@@ -199,12 +207,8 @@ func _update_status() -> void:
 		threat = "Fugitive: %s" % _fugitive_status()
 	if rehearsal:
 		title = "REHEARSAL: " + title
-	status_label.text = "%s    Tempo: %s\nOperators %d/%d    %s    Cleared %d%%\n%s" % [
-		title, Posture.display_name(posture),
-		_alive(operators), operators.size(), threat,
-		roundi(clearance.progress() * 100.0),
-		"[Click / 1-0] select (twice: team)  [Tab] all  [G] group  [U] ungroup\n[Right-click] door: go in there, room: clear it, hallway: clear nearby, teammate: stack up on them  [twice] run to that spot  [X] quiet / loud\n[Ctrl] exact move  [Shift] waypoint  [Backspace] undo\n[WASD / Middle-drag] pan  [Q/E] rotate  [Wheel] zoom  [Space] pause%s" % ("" if tutorial else "  [Esc] main menu  [R] new run  [F] show everyone" if _practice else "  [Esc] abort"),
-	]
+	status_label.text = "%s\n%s tempo   ·   Operators %d/%d   ·   %s   ·   Cleared %d%%" % [
+		title, Posture.display_name(posture), _alive(operators), operators.size(), threat, roundi(clearance.progress() * 100.0)]
 
 
 ## Someone got back into a room we'd cleared: it goes dark again, and whoever is
@@ -358,6 +362,8 @@ func _shuffle(array: Array) -> void:
 func _spawn_unit(data: OperatorData, loadout: Loadout, team: Unit.Team, spawn: Node3D, fugitive := false) -> Unit:
 	var unit: Unit = UNIT_SCENE.instantiate()
 	unit.setup(data, loadout, team)
+	if _practice and team == Unit.Team.OPERATORS:
+		unit.practice_slot = operators.size()
 	unit.training = training
 	if team == Unit.Team.HOSTILES and hostile_type:
 		unit.looks = hostile_type.looks

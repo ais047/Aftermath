@@ -43,14 +43,19 @@ def concept(name):
     text=CHARACTER.format(chars[name]) if name in chars else PROP.format(props[name])
     return {k:v for k,v in graph(text,SEEDS.get(name,7)).items() if int(k)<20}
 
-def back(name):
-    o={k:v for k,v in graph('',5).items() if int(k)<20}
+def edit(picture,text,seed=5,strength=1.0):
+    """Qwen-Image-Edit on an uploaded picture. Below 1 it starts from the picture
+    itself, so everything stays where it is."""
+    o={k:v for k,v in graph('',seed).items() if int(k)<20}
     o['1']['inputs']['unet_name']='qwen_image_edit_fp8_e4m3fn.safetensors'
     o['2']['inputs']['lora_name']='Qwen-Image-Edit-Lightning-4steps-V1.0-bf16.safetensors'
-    o['30']={'class_type':'LoadImage','inputs':{'image':f'aftermath/{name}.png'}}
-    for k,t in(('6',BACK+BACKS.get(name,'')),('7','')): o[k]={'class_type':'TextEncodeQwenImageEdit','inputs':{'clip':['4',0],'prompt':t,'vae':['5',0],'image':['30',0]}}
+    o['30']={'class_type':'LoadImage','inputs':{'image':f'aftermath/{picture}'}}
+    for k,t in(('6',text),('7','')): o[k]={'class_type':'TextEncodeQwenImageEdit','inputs':{'clip':['4',0],'prompt':t,'vae':['5',0],'image':['30',0]}}
     o['8']={'class_type':'VAEEncode','inputs':{'pixels':['30',0],'vae':['5',0]}}
+    o['9']['inputs']['denoise']=strength
     return o
+
+def back(name): return edit(name+'.png',BACK+BACKS.get(name,''))
 
 def mesh(name):
     o={k:v for k,v in graph('',7).items() if int(k)>=20}

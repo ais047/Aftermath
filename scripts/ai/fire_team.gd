@@ -40,7 +40,7 @@ const BOUND_MIN := 8.0
 ## A door this close (m) is held while the file passes, for this long (s) at most,
 ## and the others are past once this much (m) further along.
 const HOLD_RANGE := 2.6
-const HOLD_LIMIT := 5.0
+const HOLD_LIMIT := 8.0
 const PAST := 0.8
 ## A smaller team than this has nobody to leave on a door.
 const HOLD_TEAM := 4
@@ -260,9 +260,8 @@ func _hold_doors(lead: Unit) -> void:
 	if _guard:
 		var gone := not moving or _guard not in file or not _guard.cqb_task.is_empty() or not _guard.following
 		if not gone and lead.time < _guard_until:
-			var mark := _behind(_guard) - PAST
-			if file.slice(file.find(_guard) + 1).any(func(mate: Unit) -> bool:
-					return mate.following and _behind(mate) > mark):
+			var mark := _back(_guard) - PAST
+			if file.any(func(mate: Unit) -> bool: return mate != _guard and mate.following and _back(mate) > mark):
 				return
 		if not gone:
 			members.erase(_guard)
@@ -275,9 +274,12 @@ func _hold_doors(lead: Unit) -> void:
 	var cqb := lead.get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
 	if clearance == null or cqb == null:
 		return
-	# Not the last in file: there has to be someone to hold it for.
-	for i in range(1, file.size() - 1):
-		var unit: Unit = file[i]
+	for unit: Unit in file.slice(1):
+		# There has to be someone to hold it for: further back, whatever their
+		# place in the file.
+		var back := _back(unit)
+		if not file.any(func(mate: Unit) -> bool: return mate != unit and mate.following and _back(mate) > back + PAST):
+			continue
 		if not unit.following or not unit.is_trained() or not unit.cqb_task.is_empty() or not unit.door_job.is_empty():
 			continue
 		for doorway: Doorway in lead.get_tree().get_nodes_in_group(&"doorways"):
@@ -290,6 +292,7 @@ func _hold_doors(lead: Unit) -> void:
 			_guard = unit
 			_guard_door = doorway
 			_guard_until = lead.time + HOLD_LIMIT
+			unit.call_out([Callouts.Call.HOLDING_DOOR])
 			return
 
 
@@ -329,6 +332,17 @@ func _behind(member: Unit) -> float:
 			best = distance
 			result = back
 	return result
+
+
+## The same, for those who haven't reached the start of the trail yet too.
+func _back(member: Unit) -> float:
+	var start := Flat.of(_trail[0])
+	var here := Flat.of(member.global_position)
+	var off := start.distance_to(here)
+	for point in _trail:
+		if Flat.of(point).distance_to(here) < off - 0.01:
+			return _behind(member)
+	return _behind(member) + off
 
 
 ## Rear security for the last in file; the rest look out to alternating sides.

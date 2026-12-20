@@ -7,7 +7,7 @@ const BAR_CELLS := 10
 ## What each stat does, for tooltips.
 const ABOUT := {
 	&"aim": "Hit chance with any weapon.",
-	&"reflexes": "How fast they act on a threat, and how fast the pistol comes out.",
+	&"reflexes": "How fast they act on a threat, turn to face it, and get the pistol out.",
 	&"mobility": "Top speed on their feet.",
 	&"strength": "Carrying kit without slowing down, kicking doors in, holding a suspect down.",
 	&"cardio": "How long they keep up the pace chasing a runner.",

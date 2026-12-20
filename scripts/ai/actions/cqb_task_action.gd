@@ -7,7 +7,7 @@ extends AIAction
 const LABELS := {"stack": "Stack", "enter": "Entry", "hold": "Hold room", "breach": "Breach", "flash": "Flashbang", "clear": "Clear corners", "overwatch": "Hold angle"}
 const ARRIVE_DISTANCE := 0.35
 ## Give up trying to reach the exact spot after this long.
-const REACH_TIMEOUT := 4.0
+const REACH_TIMEOUT := 6.0
 ## This far (m) past the door he's out of the fatal funnel and turns to his corner.
 const THRESHOLD := 0.25
 const CORNER_DEGREES := 15.0

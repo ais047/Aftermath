@@ -41,7 +41,7 @@ const PICK_TIME_MIN := 3.0
 const PRY_TIME_MAX := 3.2
 const PRY_TIME_MIN := 1.4
 ## Seconds to try the handle before deciding.
-const CHECK_TIME := 0.35
+const CHECK_TIME := 0.8
 ## How far each breach is heard (m), regardless of the listener's range.
 const NOISE_RANGE := {
 	Method.KICK: 20.0,

@@ -20,7 +20,22 @@ enum HostileRole { GUARD, ACTIVE_SHOOTER, FUGITIVE }
 ## shoot someone who is running or has given up.
 enum Custody { FREE, SURRENDERED, FLEEING, FIGHTING, IN_CUSTODY, ESCAPED }
 
-const BASE_SPEED := 4.0
+## Metres a second at full pace, for everyone. Methodical teams walk at well
+## under this (Posture); only a rush goes over it.
+const BASE_SPEED := 2.7
+## How fast people get going and pull up (m/s²).
+const SPEED_UP := 7.0
+const SLOW_DOWN := 14.0
+## How fast a body with a gun up comes round (degrees/s), worst Reflexes to best:
+## looking about, and with an enemy in sight or shooting at them. Getting the
+## turn going and stopping it takes time too (degrees/s²).
+const TURN_MIN := 130.0
+const TURN_MAX := 190.0
+const FIGHT_TURN_MIN := 180.0
+const FIGHT_TURN_MAX := 400.0
+const TURN_UP := 1000.0
+## Past this far off (degrees) a turn under way carries on round the way it's going.
+const ROUND_ANYWAY := 150.0
 const EYE_HEIGHT := 1.5
 ## Eye height crouched behind cover: low furniture hides the unit, and it
 ## can't see over it either.
@@ -31,7 +46,7 @@ const TRAINED := 50
 const UNDER_FIRE_WINDOW := 1.5
 ## Rushing pace in the open, from the worst Cardio to the best.
 const SPRINT_MIN := 1.15
-const SPRINT_MAX := 1.5
+const SPRINT_MAX := 1.4
 ## This close to a known enemy a rush slows to a fast walk, weapon up.
 const RUSH_CLOSE := 5.0
 const RUSH_CLOSE_PACE := 0.95
@@ -41,6 +56,8 @@ const RUSH_RELOAD_PACE := 0.65
 const RUSH_DOOR_TIME := 0.12
 ## Close enough to be handed a tool (m).
 const TOOL_REACH := 3.5
+## The same for lockpicks in a quiet rush: the others are strung out behind him.
+const PICK_REACH := 9.0
 const TEAM_COLORS := {
 	Team.OPERATORS: Color(0.25, 0.5, 0.85),
 	Team.HOSTILES: Color(0.8, 0.25, 0.2),
@@ -49,6 +66,8 @@ const TEAM_COLORS := {
 ## little less, so a stack doesn't fidget.
 const ELBOW_ROOM := 0.65
 const ELBOW_ROOM_STANDING := 0.6
+## Just standing about, with no place in a stack or an entry to keep.
+const ELBOW_ROOM_IDLE := 0.85
 ## This much too close (m) is a full push.
 const ELBOW_PRESS := 0.3
 ## How fast they step aside, and the most it slows someone behind a teammate
@@ -57,6 +76,11 @@ const STEP_ASIDE := 1.8
 const FILE_BRAKE := 0.6
 ## Caught on a corner this long (s): plan the path again from here.
 const SNAG_TIME := 0.3
+## A teammate's line of fire this close ahead (m) is waited for, this long (s) at
+## most, unless he's already this near it (m).
+const LANE_AHEAD := 0.9
+const LANE_WIDTH := 0.4
+const LANE_WAIT := 2.0
 const LAYER_WORLD := 1
 const LAYER_OPERATORS := 2
 const LAYER_HOSTILES := 4
@@ -68,7 +92,6 @@ const LAYER_HOSTILES := 4
 @export var posture := Posture.Kind.DYNAMIC:
 	get:
 		return Posture.APPROACH_KIND.get(approach, posture)
-@export var turn_speed := 10.0
 @export var show_debug := true
 
 var data: OperatorData
@@ -129,22 +152,26 @@ var order_area := Vector3.INF
 var order_door: Doorway
 ## How the player wants the current order done (Posture.Approach).
 var approach := Posture.Approach.AUTO
-## Ordered to rush (double right-click): sprint, no stacking, straight in.
+## Ordered to rush (the RUSH switch, or a double right-click): sprint, no
+## stacking, straight in.
 var rushing: bool:
 	get:
-		return approach == Posture.Approach.RUSH
+		return Posture.is_rush(approach)
 ## Story: only goes where it's told, never to the gunfire by itself.
 var orders_only := false
 ## Story: an active shooter who stays put and silent until the scene needs him.
 var staged := false
 ## Number on the squad bar and the 1–0 keys (operators only; 0 = none).
 var squad_number := 0
+## Assigned before spawning a MOUT operator; it picks their look. -1: by callsign.
+var practice_slot := -1
 
 ## Working a closed door in the way: { door, method, left, stage }. stage is
 ## "check" (trying the handle), "open" or "breach". Empty when not.
 var door_job: Dictionary = {}
 var _door_scan := 0.0
 var _snagged := 0.0
+var _lane_wait := 0.0
 ## Stunned by a flashbang or charge until this time (see stun).
 var stunned_until := -1000.0
 ## Flashed, hit, startled: passing effects still wearing off.
@@ -164,6 +191,10 @@ var crouching := false:
 var _moving := false
 var _has_look_target := false
 var _look_target := Vector3.ZERO
+## How fast the body is turning now (radians/s, with its direction).
+var _turn_rate := 0.0
+## Where the body is turning to (yaw).
+var _turn_goal := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 @onready var visual: Node3D = $Visual
@@ -209,6 +240,10 @@ func _ready() -> void:
 		perception.hearing_range = 12.0
 	weapon.setup(loadout.primary, loadout.secondary)
 	weapon.weapon_changed.connect(model.show_weapon)
+	weapon.fired.connect(model.recoil)
+	damaged.connect(model.flinch)
+	if team == Team.OPERATORS:
+		perception.contact_spotted.connect(_call_contact)
 	nerve.setup(data)
 	brain.setup()
 
@@ -249,10 +284,13 @@ func _physics_process(delta: float) -> void:
 				to_next = onto
 			if to_next.length_squared() > 0.0001:
 				horizontal = to_next.normalized() * move_speed()
-	if nerve.stagger > 0.0 or nerve.hesitate > 0.0 or is_down():
+	if nerve.stagger > 0.0 or nerve.hesitate > 0.0 or is_down() or _waits_for_shooter(horizontal, delta):
 		horizontal = Vector3.ZERO
 	else:
 		horizontal = _make_room(horizontal)
+		var now := Vector3(velocity.x, 0.0, velocity.z)
+		var change := SPEED_UP if horizontal.length() > now.length() else SLOW_DOWN
+		horizontal = now.move_toward(horizontal, change * delta)
 	velocity.x = horizontal.x
 	velocity.z = horizontal.z
 	velocity.y = 0.0 if is_on_floor() else velocity.y - _gravity * delta
@@ -300,7 +338,7 @@ func _update_status_label() -> void:
 func _make_room(step: Vector3) -> Vector3:
 	var walking := step.length_squared() > 0.01
 	var ahead := step.normalized()
-	var reach := ELBOW_ROOM if walking else ELBOW_ROOM_STANDING
+	var reach := ELBOW_ROOM if walking else ELBOW_ROOM_STANDING if not cqb_task.is_empty() or not door_job.is_empty() or brain.current is ApprehendAction else ELBOW_ROOM_IDLE
 	var push := Vector3.ZERO
 	var brake := 0.0
 	for other in teammates():
@@ -326,6 +364,29 @@ func _make_room(step: Vector3) -> Vector3:
 	if not walking:
 		return push
 	return (step * (1.0 - brake * FILE_BRAKE) + push).limit_length(step.length())
+
+
+## The next step would take him across a teammate's line of fire: trained people
+## wait, for a moment. Not in a doorway or when he's being shot at himself.
+func _waits_for_shooter(step: Vector3, delta: float) -> bool:
+	if step.length_squared() < 0.01 or not is_trained() or is_under_fire() or rushing \
+			or cqb_task.get("kind", "") in ["enter", "withdraw"]:
+		_lane_wait = maxf(_lane_wait - delta, 0.0)
+		return false
+	var here := Vector2(global_position.x, global_position.z)
+	var ahead := here + Vector2(step.x, step.z).normalized() * LANE_AHEAD
+	for mate in teammates():
+		var target := mate.perception.best_target() if mate.brain.current is EngageAction else null
+		if target == null:
+			continue
+		var from := Vector2(mate.global_position.x, mate.global_position.z)
+		var to := Vector2(target.global_position.x, target.global_position.z)
+		if here.distance_to(Geometry2D.get_closest_point_to_segment(here, from, to)) > LANE_WIDTH \
+				and Geometry2D.segment_intersects_segment(here, ahead, from, to) != null:
+			_lane_wait += delta
+			return _lane_wait < LANE_WAIT
+	_lane_wait = maxf(_lane_wait - delta * 0.5, 0.0)
+	return false
 
 
 # --- Movement and facing --------------------------------------------------------
@@ -436,6 +497,7 @@ func face_direction(direction: Vector3, instant := false) -> void:
 	guard_direction = direction.normalized()
 	if instant:
 		visual.rotation.y = atan2(-direction.x, -direction.z)
+		_turn_rate = 0.0
 
 
 func facing() -> Vector3:
@@ -466,9 +528,42 @@ func _update_facing(delta: float, horizontal: Vector3) -> void:
 		direction = guard_direction
 	direction.y = 0.0
 	if direction.length_squared() < 0.0001:
+		_turn_rate = 0.0
+		_turn_goal = visual.rotation.y
 		return
-	var yaw := atan2(-direction.x, -direction.z)
-	visual.rotation.y = lerp_angle(visual.rotation.y, yaw, 1.0 - exp(-turn_speed * delta))
+	_turn_goal = atan2(-direction.x, -direction.z)
+	_turn_toward(_turn_goal, delta)
+
+
+## How far round it still is to where the body is turning (radians, signed).
+func turn_left() -> float:
+	return angle_difference(visual.rotation.y, _turn_goal)
+
+
+## The fastest this unit can turn right now (degrees/s).
+func turn_limit() -> float:
+	var skill := data.reflexes / 100.0
+	if is_under_fire() or perception.has_visible_enemy():
+		return lerpf(FIGHT_TURN_MIN, FIGHT_TURN_MAX, skill)
+	return lerpf(TURN_MIN, TURN_MAX, skill)
+
+
+## One step of the turn: winds up, and slows in time to stop on the mark.
+func _turn_toward(yaw: float, delta: float) -> void:
+	var off := angle_difference(visual.rotation.y, yaw)
+	if absf(off) > deg_to_rad(ROUND_ANYWAY) and _turn_rate * off < 0.0:
+		off -= signf(off) * TAU
+	var gain := deg_to_rad(TURN_UP)
+	var limit := deg_to_rad(turn_limit())
+	var wanted := signf(off) * minf(limit, sqrt(2.0 * gain * absf(off)))
+	# Slowing down may take a little more than speeding up, or they'd swing past.
+	var easing := absf(wanted) < absf(_turn_rate)
+	_turn_rate = move_toward(_turn_rate, wanted, gain * (1.6 if easing else 1.0) * delta)
+	var turn := _turn_rate * delta
+	if turn * off > 0.0 and absf(turn) >= absf(off):
+		turn = off
+		_turn_rate = off / delta
+	visual.rotation.y = wrapf(visual.rotation.y + turn, -PI, PI)
 
 
 ## Being shot at by someone he can't see comes before whatever he was covering,
@@ -656,16 +751,22 @@ func _work_door(delta: float) -> void:
 	match door_job.stage:
 		"check":
 			door_job.stage = "breach"
+			door.tried = true
 			if door.locked:
 				var alone: Array[Unit] = [self]
 				door_job.method = Breach.force(alone, _keeping_quiet(), posture)[1]
-				if door_job.method == Breach.Method.KICK and _tool_beside(UtilityData.Kind.HALIGAN):
+				if _keeping_quiet() and _tool_beside(UtilityData.Kind.LOCKPICK, PICK_REACH):
+					door_job.method = Breach.Method.PICK
+				elif door_job.method == Breach.Method.KICK and _tool_beside(UtilityData.Kind.HALIGAN):
 					door_job.method = Breach.Method.PRY
 				door_job.left = Breach.work_time(self, door_job.method)
+				call_out([Callouts.Call.LOCKED, Callouts.METHODS[door_job.method]])
 			else:
-				door_job.method = Breach.Method.KICK if approach == Posture.Approach.BREACH else Breach.Method.OPEN
+				door_job.method = Breach.Method.KICK if approach in [Posture.Approach.BREACH, Posture.Approach.RUSH] else Breach.Method.OPEN
 				door_job.left = RUSH_DOOR_TIME if posture == Posture.Kind.ACTIVE_THREAT \
 						else Breach.WORK_TIME[door_job.method] - Breach.CHECK_TIME
+				if not rushing:
+					call_out([Callouts.Call.UNLOCKED, Callouts.METHODS[door_job.method]])
 		_:
 			if Breach.perform(self, door, door_job.method):
 				door_job = {}
@@ -674,14 +775,14 @@ func _work_door(delta: float) -> void:
 
 
 ## A teammate at his elbow has one to pass him.
-func _tool_beside(kind: UtilityData.Kind) -> bool:
+func _tool_beside(kind: UtilityData.Kind, reach := TOOL_REACH) -> bool:
 	return teammates().any(func(other: Unit) -> bool:
-		return other.global_position.distance_to(global_position) < TOOL_REACH and Breach.has_utility(other, kind))
+		return other.global_position.distance_to(global_position) < reach and Breach.has_utility(other, kind))
 
 
 func _keeping_quiet() -> bool:
 	if approach != Posture.Approach.AUTO:
-		return approach == Posture.Approach.QUIET
+		return Posture.is_quiet(approach)
 	var cqb := get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
 	return cqb != null and cqb.is_quiet()
 
@@ -809,6 +910,19 @@ func shout(text: String, priority := SpeechLayer.Priority.COMMAND, seconds := 2.
 	get_tree().call_group(&"speech", &"say", self, text, TEAM_COLORS[team].lightened(0.55), priority, seconds)
 
 
+## Tells the team something (Callouts decides if and how it's said). Several
+## calls go in one breath. `detail` fills in a name, a room or a direction.
+func call_out(calls: Array, detail := "") -> void:
+	var cqb := get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	if cqb and team == Team.OPERATORS:
+		cqb.callouts.say(self, calls, detail, _keeping_quiet() and cqb.can_whisper())
+
+
+func _call_contact(enemy: Unit) -> void:
+	if enemy.is_threat() and not enemy.is_down():
+		call_out([Callouts.Call.CONTACT], Callouts.direction(self, enemy.global_position))
+
+
 ## Hit or near-missed recently. Composure decides how much this costs in
 ## accuracy (WeaponHandler.hit_chance).
 func is_under_fire() -> bool:
@@ -851,7 +965,8 @@ func take_hit(amount: float, zone: Wounds.Zone, source: Unit) -> void:
 	# A hit throws off your aim: re-acquire before the next shot.
 	weapon.flinch()
 	feel(Nerve.Event.HIT, source)
-	if source:
+	var ours := source != null and not is_enemy(source)
+	if source and not ours:
 		perception.report_contact(source, source.global_position)
 	if health <= 0.0:
 		die(source)
@@ -861,7 +976,7 @@ func take_hit(amount: float, zone: Wounds.Zone, source: Unit) -> void:
 		if wounds.add(zone, taken, data, nerve.supported):
 			_go_down()
 		elif not was_down:
-			shout(Wounds.CRIES[zone], SpeechLayer.Priority.DANGER, 1.5)
+			shout("Check your fire!" if ours else Wounds.CRIES[zone], SpeechLayer.Priority.DANGER, 1.5)
 
 
 ## Off their feet. A suspect who has lost it is done fighting, unless he's an
@@ -958,7 +1073,7 @@ func die(killer: Unit) -> void:
 	debug_label.text = "%s\n%s" % [data.callsign, "Out" if training else "KIA"]
 	status.clear()
 	_update_status_label()
-	if killer:
+	if killer and is_enemy(killer):
 		killer.kills += 1
 	died.emit(self, killer)
 	Events.unit_killed.emit(self, killer)

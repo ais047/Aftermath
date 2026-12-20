@@ -46,7 +46,8 @@ func _run() -> void:
 	var screen: Vector2 = root.get_camera_3d().unproject_position(target.global_position + Vector3.UP)
 	# Headless has no cursor for the hover to follow: point it by hand.
 	squad._hover_on(squad._person_at(screen))
-	var hint: String = squad._hover_label.text if squad._hover_label.visible else ""
+	var found = squad._person_at(screen)
+	var hint: String = squad.person_hint(found) if found else ""
 	var lit: bool = target.find_children("*", "MeshInstance3D", true, false).any(func(m): return m.material_overlay != null)
 	await _mouse(screen, MOUSE_BUTTON_RIGHT)
 	await _mouse(screen, MOUSE_BUTTON_RIGHT)

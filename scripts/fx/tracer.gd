@@ -2,7 +2,7 @@ class_name Tracer
 extends MeshInstance3D
 ## A bullet line that shows for a moment.
 
-const LIFETIME := 0.06
+const LIFETIME := 0.09
 
 static var _material: StandardMaterial3D
 

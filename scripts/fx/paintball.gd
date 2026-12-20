@@ -1,8 +1,8 @@
 class_name Paintball
 extends MeshInstance3D
 ## A training round: a ball of paint that flies where a bullet would have gone
-## and leaves a splat, on the person it hit or the wall behind them. Looks
-## only; the hit itself is decided by WeaponHandler. Operators fire yellow,
+## and leaves a splat on whoever or whatever it hits. Looks only; where it goes
+## is decided by Ballistics. Operators fire yellow,
 ## role players pink, so the walls show who shot what.
 
 const COLORS := {
@@ -12,8 +12,6 @@ const COLORS := {
 const RADIUS := 0.06
 ## Metres per second: slow enough to see.
 const SPEED := 45.0
-## A miss flies on this far (m) looking for something to hit.
-const REACH := 30.0
 ## The oldest splats go once there are more than this.
 const MAX_SPLATS := 200
 const SPLATS := &"paint_splats"
@@ -21,16 +19,12 @@ const SPLATS := &"paint_splats"
 static var _materials := {}
 
 
-## Fires one from `shooter`. `target` is who it hit, or null for a miss.
-static func spawn(shooter: Unit, from: Vector3, to: Vector3, target: Unit, zone := Wounds.Zone.CHEST) -> void:
+## Fires one from `shooter`. `landed` is where it ends up (Ballistics.trace).
+static func spawn(shooter: Unit, from: Vector3, landed: Dictionary) -> void:
+	var to: Vector3 = landed.point
+	var target: Unit = landed.body
 	var color: Color = COLORS[shooter.team]
 	var parent := shooter.get_parent()
-	var wall := {}
-	if target == null:
-		var beyond := from + (to - from).normalized() * REACH
-		wall = shooter.get_world_3d().direct_space_state.intersect_ray(
-			PhysicsRayQueryParameters3D.create(from, beyond, Unit.LAYER_WORLD))
-		to = wall.position if not wall.is_empty() else beyond
 	var ball := Paintball.new()
 	ball.mesh = _blob(color, RADIUS)
 	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -43,9 +37,9 @@ static func spawn(shooter: Unit, from: Vector3, to: Vector3, target: Unit, zone 
 	flight.tween_property(ball, ^"global_position", to, from.distance_to(to) / SPEED)
 	flight.tween_callback(func() -> void:
 		if is_instance_valid(target):
-			target.model.mark(color, from, zone)
-		elif not wall.is_empty():
-			_on_wall(parent, color, to, wall.normal)
+			target.model.mark(color, from, landed.zone)
+		elif landed.object:
+			_on_wall(parent, color, to, landed.normal)
 		ball.queue_free())
 
 

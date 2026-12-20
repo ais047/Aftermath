@@ -8,12 +8,13 @@ extends Node3D
 ##   one (Alt-click for just that operator). Shift adds or removes.
 ## - 1–0 select an operator by number; press it twice for its team.
 ## - Tab selects everyone. Left-click empty ground to deselect.
+## - Drag a box to select everyone in it.
 ## - G groups the selection into a fire team; U takes it out of its team.
 ##
 ## Ordering:
-## - Right-click a door or opening: go in through that one, quietly or loudly
-##   as the switch at the bottom of the screen says (ApproachSwitch, X). Loud
-##   runs straight in when lives are at stake and the way is open.
+## - Right-click a door or opening: go in through that one, the way the switches
+##   at the bottom of the screen say (ApproachSwitch): quiet or loud (X),
+##   methodical or rush (C).
 ## - right-click a teammate: stack up on them (join their team, in file behind
 ##   them). Anyone else who lights up: go to them.
 ## - Right-click inside a room: clear it. The team goes to the room, stacks,
@@ -22,9 +23,13 @@ extends Node3D
 ## - Right-click a hallway: go there and clear the stretch around the click
 ##   (a ring shows how far), then hold facing the likeliest danger.
 ## - Right-click outside, or Ctrl+right-click anywhere: just move there.
-## - Right-click twice: run straight to that exact spot, no stacking and no
-##   clearing. On a door: rush in through it.
+## - Right-click twice: go to that exact spot rather than clear the room, at the
+##   pace the switch says.
+## - Hold the right button and drag: go to that exact spot and face that way.
 ## - Shift+right-click queues a waypoint. Backspace removes the last one.
+## - H drops their orders and holds where they are; V forms the team up.
+##
+## What a right-click would do under the cursor is in `hint` (OrderTag shows it).
 ##
 ## A whole team selected gets one team order (the leader leads, the rest
 ## follow in file). Selected units outside a team, or only part of a team,
@@ -48,6 +53,9 @@ const PERSON_COLOR := Color(0.45, 1.0, 0.6)
 ## How the player wants doors and rooms done: QUIET or BREACH (loud). Set by the
 ## ApproachSwitch or X, and stays until changed.
 var manner := Posture.Approach.BREACH
+## METHODICAL (false): stack on doors, search rooms properly. RUSH (true): run
+## there, straight in, a fast look. Set by the ApproachSwitch or C.
+var hurry := false
 
 const GROUND_MASK := 1
 ## How close (m) a click must land to an operator to select it.
@@ -63,6 +71,14 @@ const DOUBLE_TAP_MS := 400
 ## Two right-clicks this close together (pixels) are a double-click.
 const DOUBLE_CLICK_PIXELS := 24.0
 const DOOR_COLOR := Color(0.45, 0.9, 1.0)
+const MOVE_COLOR := Color(0.75, 1.0, 0.8)
+## A drag this long (pixels) is a drag, not a shaky click. One that sets a
+## facing is also at least this long on the ground (m).
+const DRAG_PIXELS := 18.0
+const FACE_DRAG := 0.7
+## The ring that shows where an order landed: how long (s), and how wide (m).
+const PING_TIME := 0.45
+const PING_RADIUS := 0.75
 ## A click this far (m) either side of an open doorway still means the doorway.
 const DOORWAY_DEPTH := 0.5
 ## Where a team sent to a door heads for: beside it, out of the opening.
@@ -88,7 +104,9 @@ var _paths: MeshInstance3D
 var _mesh := ImmediateMesh.new()
 var _hover: MeshInstance3D
 var _hover_mesh := ImmediateMesh.new()
-var _hover_label: Label3D
+## What a right-click does under the cursor, and its colour. "" for nothing.
+var hint := ""
+var hint_color := Color.WHITE
 var _hover_room: Room
 var _hover_door: Doorway
 var _cqb: CqbCoordinator
@@ -98,6 +116,15 @@ var _last_person: Node3D
 var _hover_person: Node3D
 var _clearance: ClearanceMap
 var _last_number := -1
+## Where each mouse button went down on the map (INF: it isn't down), and the box
+## being dragged.
+var _left_from := Vector2.INF
+var _right_from := Vector2.INF
+var _box: Panel
+## Where the right button went down on the ground, and the way being dragged.
+var _face_from := Vector3.INF
+var _face_toward := Vector3.ZERO
+var _pings: Array[Dictionary] = []
 var _last_number_time := 0
 
 
@@ -117,15 +144,15 @@ func _ready() -> void:
 	_hover.material_override = material
 	_hover.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_hover)
-	_hover_label = Label3D.new()
-	_hover_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_hover_label.no_depth_test = true
-	_hover_label.font_size = 56
-	_hover_label.outline_size = 14
-	_hover_label.pixel_size = 0.006
-	_hover_label.modulate = ROOM_COLOR
-	_hover_label.hide()
-	add_child(_hover_label)
+	_box = Panel.new()
+	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(SELECTED_COLOR, 0.1)
+	style.border_color = Color(SELECTED_COLOR, 0.8)
+	style.set_border_width_all(2)
+	_box.add_theme_stylebox_override(&"panel", style)
+	_box.hide()
+	add_child(_box)
 
 
 func setup(p_operators: Array[Unit], p_squad: SquadCoordinator = null) -> void:
@@ -169,33 +196,48 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		abort_requested.emit()
 		return
-	if event is InputEventMouseButton and event.pressed:
+	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			_click_select(event.position, event.shift_pressed, event.alt_pressed)
+			if event.pressed:
+				_left_from = event.position
+			else:
+				_end_left(event.position, event.shift_pressed, event.alt_pressed)
 			get_viewport().set_input_as_handled()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
-			_click_order(event.position, event.shift_pressed, event.ctrl_pressed)
+			if event.pressed:
+				# At once, not on release: a drag changes it afterwards.
+				_click_order(event.position, event.shift_pressed, event.ctrl_pressed)
+				_right_from = event.position if not event.shift_pressed and not selected.is_empty() else Vector2.INF
+				_face_from = _ground_point(event.position) if _right_from != Vector2.INF else Vector3.INF
+				_face_toward = Vector3.ZERO
+			else:
+				_end_right()
 			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and (_left_from != Vector2.INF or _right_from != Vector2.INF):
+		_drag(event.position)
 	elif event.is_action_pressed("select_all"):
-		select(alive_operators())
+		select_everyone()
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("cancel_orders"):
-		# Undo one waypoint at a time, newest first.
-		for unit in selected:
-			unit.remove_last_order()
+		undo()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("hold_here"):
+		hold()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("form_up"):
+		form_up()
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("group_units"):
-		if squad and not selected.is_empty():
-			squad.make_team(selected.duplicate())
-			selection_changed.emit()
+		make_team()
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ungroup_units"):
-		if squad:
-			squad.ungroup(selected)
-			selection_changed.emit()
+		split()
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("switch_manner"):
 		set_manner(Posture.Approach.BREACH if manner == Posture.Approach.QUIET else Posture.Approach.QUIET)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("switch_pace"):
+		set_hurry(not hurry)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo \
 			and event.keycode >= KEY_0 and event.keycode <= KEY_9:
@@ -204,6 +246,134 @@ func _unhandled_input(event: InputEvent) -> void:
 		if index < operators.size() and not operators[index].is_dead:
 			_number_pressed(index, event.shift_pressed)
 			get_viewport().set_input_as_handled()
+
+
+# --- Orders that aren't a click on the map (OrderBar has a button for each) ---------
+
+func select_everyone() -> void:
+	select(alive_operators())
+
+
+## Drops what they were doing. They stay put and cover what they can see.
+func hold() -> void:
+	for group: Variant in _order_groups():
+		if group is FireTeam:
+			(group as FireTeam).halt()
+	for unit in selected:
+		if unit.fire_team and unit.fire_team.leader() == unit:
+			unit.fire_team.halt()
+		unit.clear_orders()
+		unit.following = false
+		unit.order_room = null
+		unit.order_area = Vector3.INF
+		unit.order_door = null
+		unit.cqb_task = {}
+		unit.approach = Posture.Approach.AUTO
+		unit.stop()
+
+
+func form_up() -> void:
+	var done := {}
+	for unit in selected:
+		if unit.fire_team and not done.has(unit.fire_team):
+			done[unit.fire_team] = true
+			unit.fire_team.form_up()
+
+
+## One waypoint at a time, newest first.
+func undo() -> void:
+	for unit in selected:
+		unit.remove_last_order()
+
+
+func make_team() -> void:
+	if squad and not selected.is_empty():
+		squad.make_team(selected.duplicate())
+		selection_changed.emit()
+
+
+func split() -> void:
+	if squad:
+		squad.ungroup(selected)
+		selection_changed.emit()
+
+
+## Whether one of these orders would do anything now.
+func can(order: StringName) -> bool:
+	match order:
+		&"select_everyone":
+			return selected.size() < alive_operators().size()
+		&"hold":
+			return selected.any(func(unit: Unit) -> bool: return unit.has_order or not unit.cqb_task.is_empty())
+		&"undo":
+			return selected.any(func(unit: Unit) -> bool: return unit.has_order)
+		&"form_up":
+			return selected.any(func(unit: Unit) -> bool: return unit.fire_team != null and unit.fire_team.alive_members().size() > 1)
+		&"split":
+			return squad != null and selected.any(func(unit: Unit) -> bool: return unit.fire_team != null)
+		&"make_team":
+			return squad != null and selected.size() > 1 and not (selected[0].fire_team != null \
+					and selected[0].fire_team.alive_members().size() == selected.size() \
+					and selected.all(func(unit: Unit) -> bool: return unit.fire_team == selected[0].fire_team))
+	return true
+
+
+# --- Dragging ----------------------------------------------------------------------
+
+func _drag(at: Vector2) -> void:
+	if _left_from != Vector2.INF:
+		_box.visible = _left_from.distance_to(at) > DRAG_PIXELS
+		_box.position = _left_from.min(at)
+		_box.size = (at - _left_from).abs()
+	if _right_from != Vector2.INF and _face_from != Vector3.INF:
+		var camera := get_viewport().get_camera_3d()
+		var toward: Variant = Plane(Vector3.UP, _face_from).intersects_ray(camera.project_ray_origin(at), camera.project_ray_normal(at))
+		var way: Vector3 = toward - _face_from if toward != null else Vector3.ZERO
+		_face_toward = way if _right_from.distance_to(at) > DRAG_PIXELS and way.length() > FACE_DRAG else Vector3.ZERO
+
+
+## The left button came up: a box if it was dragged, else a click.
+func _end_left(at: Vector2, additive: bool, single: bool) -> void:
+	var from := _left_from
+	_left_from = Vector2.INF
+	_box.hide()
+	if from == Vector2.INF:
+		return
+	if from.distance_to(at) <= DRAG_PIXELS:
+		_click_select(at, additive, single)
+		return
+	var box := Rect2(from, Vector2.ZERO).expand(at)
+	var camera := get_viewport().get_camera_3d()
+	select(alive_operators().filter(func(unit: Unit) -> bool:
+		return box.intersects(SpeechLayer.figure_rect(unit, camera, PERSON_HEIGHT))), additive)
+
+
+## The right button came up after a drag: that spot, facing that way, instead of
+## what the click alone would have meant.
+func _end_right() -> void:
+	var point := _face_from
+	var toward := _face_toward
+	_right_from = Vector2.INF
+	_face_from = Vector3.INF
+	_face_toward = Vector3.ZERO
+	if toward == Vector3.ZERO or selected.is_empty():
+		return
+	order_facing(point, toward)
+
+
+## Sends the selection to this exact spot, to face `toward` when they get there.
+func order_facing(point: Vector3, toward: Vector3) -> void:
+	var map := get_world_3d().navigation_map
+	var side := Flat.of(toward).normalized().cross(Vector3.UP)
+	var groups := _order_groups()
+	for i in groups.size():
+		# Side by side, so nobody stands in front of anybody's gun.
+		var spot := NavigationServer3D.map_get_closest_point(map, point + side * (i - (groups.size() - 1) * 0.5) * FORMATION_SPACING)
+		if groups[i] is FireTeam:
+			(groups[i] as FireTeam).nearest_first(spot)
+		_give(groups[i], [Vector3(spot.x, 0.0, spot.z)] as Array[Vector3], false, null, Vector3.INF, null, _approach_for(hurry), toward)
+	_ping(point, MOVE_COLOR)
+	order_issued.emit(false)
 
 
 func _number_pressed(index: int, additive: bool) -> void:
@@ -218,8 +388,8 @@ func _number_pressed(index: int, additive: bool) -> void:
 		select([unit] as Array[Unit], additive)
 
 
-func _process(_delta: float) -> void:
-	_draw_paths()
+func _process(delta: float) -> void:
+	_draw_paths(delta)
 	_update_hover()
 
 
@@ -251,27 +421,30 @@ func _click_order(screen_position: Vector2, queued: bool, exact: bool) -> void:
 	if selected.is_empty():
 		return
 	var now := Time.get_ticks_msec()
-	var rush := not queued and now - _last_order_time < DOUBLE_TAP_MS \
+	var twice := not queued and now - _last_order_time < DOUBLE_TAP_MS \
 		and screen_position.distance_to(_last_order_at) < DOUBLE_CLICK_PIXELS
 	_last_order_time = now
 	_last_order_at = screen_position
-	var approach := Posture.Approach.RUSH if rush else _click_approach()
+	var approach := _approach_for(hurry)
 	var person: Node3D = null if exact else _person_at(screen_position)
-	if rush and _last_person:
+	if twice and _last_person:
 		# The second click of two on someone: they're already on their way.
 		return
 	_last_person = person
 	if person:
+		_ping(person.global_position, PERSON_COLOR)
 		_go_to_person(person, queued, approach)
 		return
 	var hit := _ground_point(screen_position)
 	var doorway: Doorway = null if exact else _doorway_at(screen_position, hit)
 	if doorway:
-		order_through(doorway, queued, approach if rush else _click_approach(doorway))
+		_ping(doorway.global_position, DOOR_COLOR)
+		order_through(doorway, queued, approach)
 		return
 	if hit == Vector3.INF:
 		return
-	var room: Room = null if exact or rush else _room_at(hit)
+	var room: Room = null if exact or twice else _room_at(hit)
+	_ping(hit, ROOM_COLOR if room else MOVE_COLOR)
 	var area := hit if room and room.hallway else Vector3.INF
 	var destination := hit if room == null or room.hallway else room.floor_point(get_world_3d().navigation_map)
 	var groups := _order_groups()
@@ -343,15 +516,11 @@ func _hover_on(person: Node3D) -> void:
 		_light(_hover_person, Color.TRANSPARENT)
 	_hover_person = person
 	if person == null:
-		_hover_label.hide()
 		return
 	_light(person, PERSON_COLOR)
 	_hover_door = null
 	_hover_room = null
 	_hover_mesh.clear_surfaces()
-	_hover_label.text = person_hint(person)
-	_hover_label.modulate = PERSON_COLOR
-	_hover_label.show()
 
 
 func _light(person: Node3D, color: Color) -> void:
@@ -404,39 +573,47 @@ func order_through(doorway: Doorway, queued := false, approach := Posture.Approa
 
 ## No stacking: a rush, or lives at stake and the player hasn't said how.
 func _runs_in(approach: Posture.Approach) -> bool:
-	return approach == Posture.Approach.RUSH or (approach == Posture.Approach.AUTO and _cqb != null \
+	return Posture.is_rush(approach) or (approach == Posture.Approach.AUTO and _cqb != null \
 		and not Posture.settings(_cqb.posture).stack)
 
 
-## How a click is carried out. With lives at stake, loud means running straight
-## in, except that one click on a closed door still stacks on it: at a run
-## they'd be through it before you could change your mind.
-func _click_approach(doorway: Doorway = null) -> Posture.Approach:
-	if manner == Posture.Approach.BREACH and _runs_in(Posture.Approach.AUTO) \
-			and (doorway == null or not doorway.has_closed_door()):
-		return Posture.Approach.AUTO
+## Both switches as one approach.
+func _approach_for(rush: bool) -> Posture.Approach:
+	if rush:
+		return Posture.Approach.QUIET_RUSH if manner == Posture.Approach.QUIET else Posture.Approach.RUSH
 	return manner
 
 
 ## Quiet or loud, from now on and for what the selection is already doing.
 func set_manner(value: Posture.Approach) -> void:
 	manner = value
-	for unit in selected:
-		if not unit.is_dead and not unit.rushing and (unit.has_order or not unit.cqb_task.is_empty()):
-			# Lined up on a door, loud means break it in even with lives at stake.
-			var doing := value if unit.order_door or not unit.cqb_task.is_empty() else _click_approach()
-			if _cqb:
-				_cqb.change_approach(unit, doing)
+	for unit in _busy_selected():
+		# Someone sent off at a run keeps running.
+		_cqb.change_approach(unit, _approach_for(unit.rushing))
 	manner_changed.emit()
 
 
+## Methodical or rush, from now on and for what the selection is already doing.
+func set_hurry(value: bool) -> void:
+	hurry = value
+	for unit in _busy_selected():
+		_cqb.change_approach(unit, _approach_for(hurry))
+	manner_changed.emit()
+
+
+func _busy_selected() -> Array[Unit]:
+	return selected.filter(func(unit: Unit) -> bool:
+		return _cqb != null and not unit.is_dead and (unit.has_order or not unit.cqb_task.is_empty()))
+
+
 ## Gives one group (a FireTeam or a Unit) its order along these points.
-func _give(group: Variant, points: Array[Vector3], queued: bool, room: Room, area: Vector3, doorway: Doorway, approach: Posture.Approach) -> void:
+func _give(group: Variant, points: Array[Vector3], queued: bool, room: Room, area: Vector3, doorway: Doorway,
+		approach: Posture.Approach, facing := Vector3.ZERO) -> void:
 	var lead: Unit
 	if group is FireTeam:
 		var team := group as FireTeam
 		lead = team.leader()
-		team.order(points[0], Vector3.ZERO, queued, room, area, approach)
+		team.order(points[0], facing, queued, room, area, approach)
 		for i in range(1, points.size()):
 			team.order(points[i], Vector3.ZERO, true, room, area, approach)
 	else:
@@ -445,7 +622,7 @@ func _give(group: Variant, points: Array[Vector3], queued: bool, room: Room, are
 		if lead.fire_team and lead.fire_team.leader() == lead:
 			lead.fire_team.halt()
 		for i in points.size():
-			lead.give_order(points[i], Vector3.ZERO, queued or i > 0)
+			lead.give_order(points[i], facing, queued or i > 0)
 		lead.order_room = room
 		lead.order_area = area
 		if fresh:
@@ -472,12 +649,20 @@ func _order_groups() -> Array:
 	return groups
 
 
-## Which way through a doorway an order means: into the side that still needs
-## clearing (unless we're standing in it, and the click means "out"). If
-## that doesn't settle it, the side with the shorter walk is the near one.
+## Which way through a doorway an order means. Doors work from both sides: from
+## inside the building, it's on from the side we get to first. From outside, it's
+## into the side that still needs clearing, even if the short way there is
+## through the building. If that doesn't settle it, the shorter walk does.
 func _way_in(doorway: Doorway, from: Vector3) -> Vector3:
 	var best := doorway.normal()
 	var here := _room_at(from)
+	if here or doorway.room_positive and doorway.room_negative:
+		var reached: Array[Vector3] = []
+		for into: Vector3 in [best, -best]:
+			if not _goes_through(doorway, _path(from, doorway.global_position - into * DOOR_SHORT)):
+				reached.append(into)
+		if reached.size() == 1:
+			return reached[0]
 	var positive := _needs_clearing(doorway.room_positive) and doorway.room_positive != here
 	var negative := _needs_clearing(doorway.room_negative) and doorway.room_negative != here
 	if positive != negative:
@@ -490,6 +675,13 @@ func _way_in(doorway: Doorway, from: Vector3) -> Vector3:
 			shortest = length
 			best = into
 	return best
+
+
+func _goes_through(doorway: Doorway, path: PackedVector3Array) -> bool:
+	for i in range(1, path.size()):
+		if doorway.crossing_side(path[i - 1], path[i]) != 0.0:
+			return true
+	return false
 
 
 func _needs_clearing(room: Room) -> bool:
@@ -509,10 +701,11 @@ func _path_length(path: PackedVector3Array) -> float:
 ## rooms nobody has cleared: round the corners of the building if need be.
 ## Every bend is a waypoint: going round is often nearly as short as cutting
 ## through, and the path must not flip halfway. Empty if the straight path is
-## fine, or there's no way round.
+## fine, there's no way round, or they're inside already: then they work their
+## way through, they don't go out and round.
 func _way_around(from: Vector3, to: Vector3) -> Array[Vector3]:
 	var none: Array[Vector3] = []
-	if not _enters_unchecked(_path(from, to)):
+	if _room_at(from) or not _enters_unchecked(_path(from, to)):
 		return none
 	var rooms := get_tree().get_nodes_in_group(&"rooms")
 	if rooms.is_empty():
@@ -647,12 +840,17 @@ func _ground_point(screen_position: Vector2) -> Vector3:
 func _update_hover() -> void:
 	var room: Room = null
 	var hit := Vector3.INF
+	hint = ""
+	if not selected.is_empty() and Input.is_key_pressed(KEY_CTRL):
+		_say("Move here", MOVE_COLOR)
+	if _face_toward != Vector3.ZERO:
+		_say("Go there and face this way", MOVE_COLOR)
 	if not selected.is_empty() and not Input.is_key_pressed(KEY_CTRL):
 		var mouse := get_viewport().get_mouse_position()
 		var person := _person_at(mouse)
 		_hover_on(person)
 		if person:
-			_hover_label.global_position = person.global_position + Vector3.UP * 3.3
+			_say(person_hint(person), PERSON_COLOR)
 			return
 		hit = _ground_point(mouse)
 		var doorway := _doorway_at(mouse, hit)
@@ -661,6 +859,7 @@ func _update_hover() -> void:
 			return
 		if hit != Vector3.INF:
 			room = _room_at(hit)
+			_say(room_hint(room), ROOM_COLOR if room else MOVE_COLOR)
 			if fog and room and not fog.knows_room(room):
 				room = null
 	else:
@@ -670,8 +869,6 @@ func _update_hover() -> void:
 		_hover_door = null
 		_hover_room = null
 		_hover_mesh.clear_surfaces()
-	# Rooms are only outlined: the fog shows what has been cleared.
-	_hover_label.hide()
 	if room and room.hallway:
 		_hover_area(room, hit)
 		return
@@ -697,7 +894,7 @@ func _update_hover() -> void:
 
 ## Outlines a doorway, and says how the team would go in right now.
 func _hover_doorway(doorway: Doorway) -> void:
-	_hover_label.text = door_hint(doorway)
+	_say(door_hint(doorway), DOOR_COLOR)
 	if doorway == _hover_door:
 		return
 	_hover_door = doorway
@@ -713,22 +910,46 @@ func _hover_doorway(doorway: Doorway) -> void:
 			var across := doorway.normal() * shift
 			_line_to(_hover_mesh, corners[i] + across, corners[(i + 1) % 4] + across, DOOR_COLOR)
 	_hover_mesh.surface_end()
-	_hover_label.modulate = DOOR_COLOR
-	_hover_label.global_position = base + Vector3.UP * (Door.WALL_HEIGHT + 0.3)
-	_hover_label.show()
 
 
-## What right-clicking this doorway does in the current situation.
+## What the tag at the cursor says. A drag that sets a facing has the last word.
+func _say(text: String, color: Color) -> void:
+	if _face_toward != Vector3.ZERO and hint != "":
+		return
+	hint = ("Then: " + text.left(1).to_lower() + text.substr(1)) if text and Input.is_key_pressed(KEY_SHIFT) else text
+	hint_color = color
+
+
+## What right-clicking inside this room (null: outside) does.
+func room_hint(room: Room) -> String:
+	if room == null:
+		return "Move here"
+	if not _needs_clearing(room):
+		return "Go to: %s" % _name_of(room)
+	var how := "Rush" if hurry else "Clear"
+	if manner == Posture.Approach.QUIET:
+		how += " quietly"
+	return "%s this stretch" % how if room.hallway else "%s: %s" % [how, _name_of(room)]
+
+
+## What right-clicking this doorway does, and whether it's known to be locked.
 func door_hint(doorway: Doorway) -> String:
+	var hint := _door_action(doorway)
+	if doorway.has_closed_door() and doorway.door_node.tried:
+		hint += " (locked)" if doorway.door_node.locked else " (unlocked)"
+	return hint
+
+
+func _door_action(doorway: Doorway) -> String:
 	var lead := selected[0]
 	var room := _room_past(doorway, _way_in(doorway, lead.global_position))
 	if room == null:
 		return "Go outside"
 	if not _needs_clearing(room):
 		return "Go through: %s" % _name_of(room)
-	var approach := _click_approach(doorway)
+	var approach := _approach_for(hurry)
 	if _runs_in(approach):
-		return "Rush in: %s" % _name_of(room)
+		return ("Rush in quietly: %s" if Posture.is_quiet(approach) else "Rush in: %s") % _name_of(room)
 	if approach == Posture.Approach.QUIET:
 		return "Go in quietly: %s" % _name_of(room)
 	return ("Stack and breach: %s" if doorway.has_closed_door() else "Stack and enter: %s") % _name_of(room)
@@ -757,11 +978,42 @@ func _hover_area(room: Room, center: Vector3) -> void:
 	_hover_mesh.surface_end()
 
 
+func _ping(at: Vector3, color: Color) -> void:
+	_pings.append({at = at, color = color, age = 0.0})
+
+
+## The rings where orders landed, and the arrow being dragged. Returns whether
+## it started a surface.
+func _draw_marks(delta: float) -> bool:
+	for ping in _pings:
+		ping.age += delta
+	_pings = _pings.filter(func(ping: Dictionary) -> bool: return ping.age < PING_TIME)
+	if _pings.is_empty() and _face_toward == Vector3.ZERO:
+		return false
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	for ping in _pings:
+		var done: float = ping.age / PING_TIME
+		for shrink: float in [0.0, 0.06]:
+			var radius := PING_RADIUS * (1.0 - done * 0.7) - shrink
+			for i in 24:
+				_line(ping.at + Vector3(cos(TAU * i / 24), 0.0, sin(TAU * i / 24)) * radius,
+						ping.at + Vector3(cos(TAU * (i + 1) / 24), 0.0, sin(TAU * (i + 1) / 24)) * radius, Color(ping.color, 1.0 - done * done))
+	if _face_toward != Vector3.ZERO:
+		var way := Flat.of(_face_toward).normalized()
+		var side := way.cross(Vector3.UP)
+		var tip := _face_from + way * maxf(1.4, _face_toward.length())
+		for shift: float in [-0.03, 0.0, 0.03]:
+			_line(_face_from + side * shift, tip + side * shift, MOVE_COLOR)
+			for wing: float in [-1.0, 1.0]:
+				_line(tip + side * shift, tip - way * 0.45 + side * (wing * 0.3 + shift), MOVE_COLOR)
+	return true
+
+
 ## Draws each operator's planned route: the live path to the current order,
 ## then straight legs between queued waypoints, with a cross at each.
-func _draw_paths() -> void:
+func _draw_paths(delta: float) -> void:
 	_mesh.clear_surfaces()
-	var any := false
+	var any := _draw_marks(delta)
 	for unit in alive_operators():
 		if not unit.has_order:
 			continue

@@ -60,8 +60,12 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
-## Puts a line over a speaker, replacing what they were saying.
+## Puts a line over a speaker, replacing what they were saying, unless it's only
+## chatter and that mattered more.
 func say(speaker: Node3D, text: String, color: Color, priority: Priority, seconds := 2.5) -> void:
+	if priority == Priority.CHATTER and _lines.any(func(line: Line) -> bool:
+			return line.speaker == speaker and line.priority > priority):
+		return
 	hush(speaker)
 	var line := Line.new()
 	line.speaker = speaker

@@ -1,7 +1,7 @@
 extends SceneTree
 ## Sends the squad in through the house's back door the way a click does, and
 ## checks they use that door and go in the right way for the situation.
-##   godot4 --headless --fixed-fps 60 -s tools/door_test.gd -- quiet|picked|blown|loud|raid|rush|single|askquiet|nopick|notools|hard|clicks|menu|arrest|school_quiet|school_hard|school_auto|school_menu [trace every n frames]
+##   godot4 --headless --fixed-fps 60 -s tools/door_test.gd -- quiet|picked|blown|loud|raid|rush|quietrush|switch|single|askquiet|nopick|notools|hard|clicks|bothways|inside|menu|arrest|school_quiet|school_hard|school_auto|school_menu [trace every n frames]
 
 var _mode := "quiet"
 
@@ -28,6 +28,14 @@ func _run() -> void:
 	if _mode == "arrest":
 		await _check_arrest(mission)
 		return
+	if _mode == "bothways":
+		mission.queue_free()
+		await process_frame
+		await _check_both_ways()
+		return
+	if _mode == "inside":
+		await _check_inside(mission)
+		return
 	if _mode == "clicks":
 		await _check_clicks(mission)
 		return
@@ -49,15 +57,16 @@ func _run() -> void:
 		mission.cqb.posture = 1
 		for member in mission.operators:
 			member.posture = 1
-	doorway.door_node.locked = _mode in ["picked", "askquiet", "blown", "loud", "rush", "nopick", "notools"]
+	doorway.door_node.locked = _mode in ["picked", "askquiet", "blown", "loud", "rush", "quietrush", "nopick", "notools"]
 	squad.select(mission.operators.slice(0, 1 if _mode == "single" else 4))
 	print("HINT ", squad.door_hint(doorway))
-	squad.order_through(doorway, false, {"rush": 3, "askquiet": 1, "nopick": 1, "hard": 2, "notools": 2}.get(_mode, 0))
+	squad.order_through(doorway, false, {"rush": 3, "quietrush": 4, "switch": 2, "askquiet": 1, "nopick": 1, "hard": 2, "notools": 2}.get(_mode, 0))
 	if _mode == "askquiet":
 		# Shooting somewhere else doesn't change a quiet entry that was asked for.
 		mission.cqb.notice_noise()
 	if _mode == "loud":
 		mission.cqb.notice_noise()
+	var hurried := false
 	var seen := {}
 	var opened := -1
 	var led := false
@@ -75,6 +84,12 @@ func _run() -> void:
 		if _mode == "blown" and seen.has("Pick lock") and not seen.has("found out"):
 			seen["found out"] = true
 			mission.cqb.notice_noise()
+		# Told to rush while they're lined up on the door.
+		if _mode == "switch" and not hurried and mission.operators[0].cqb_task.get("kind", "") == "stack":
+			hurried = true
+			squad.set_hurry(true)
+			seen.clear()
+			continue
 		led = led or mission.operators[0].cqb_task.get("kind", "") in ["stack", "breach"]
 		# Nobody may be inside before the chosen door is open.
 		if opened < 0:
@@ -100,7 +115,9 @@ func _run() -> void:
 				"loud": ok = ok and seen.has("Check door") and seen.has("Pry door") and not seen.has("Kick door") and flashes == 1
 				"raid": ok = ok and flashes == 1
 				"rush": ok = ok and flashes == 0 and not seen.has("Stack")
-			if strayed or led == (_mode == "rush"):
+				"quietrush": ok = ok and flashes == 0 and not seen.has("Stack") and seen.has("Pick lock") and not seen.has("Kick door")
+				"switch": ok = ok and hurried and flashes == 0 and not seen.has("Stack")
+			if strayed or led == (_mode in ["rush", "quietrush", "switch"]):
 				ok = false
 				print("strayed ", strayed, ", leader stacked ", led)
 			# The team's own update ends the rush a frame later, and whoever is
@@ -164,7 +181,7 @@ func _check_school() -> void:
 
 ## Real mouse and key events, with the clock running or frozen: the switch at
 ## the bottom sets how a click on a door is done, stays set for the next one,
-## changes an order already given, and a second click on the door rushes.
+## changes an order already given, a second click keeps the pace, and C rushes.
 func _check_menu(mission) -> void:
 	var squad = mission.squad_command
 	var doorway = mission.get_node("Level/Doorways/" + ("LibraryDoor" if _mode.begins_with("school") else "Porch"))
@@ -201,8 +218,17 @@ func _check_menu(mission) -> void:
 	var door_at: Vector2 = root.get_camera_3d().unproject_position(doorway.global_position + Vector3.UP)
 	await _mouse(door_at, MOUSE_BUTTON_RIGHT)
 	await _mouse(door_at, MOUSE_BUTTON_RIGHT)
-	var rushed: bool = lead.approach == 3
-	print("DOOR %s %s double click rushes %s" % [_mode, "OK" if ok and rushed else "WRONG", rushed])
+	# Twice is no faster than the switch says.
+	var rushed: bool = not lead.rushing
+	await _key(KEY_C)
+	await _key(KEY_X)
+	rushed = rushed and squad.hurry and lead.approach == 3
+	OS.delay_msec(450)
+	await _mouse(door_at, MOUSE_BUTTON_RIGHT)
+	rushed = rushed and lead.approach == 3 and lead.order_door == null
+	await _key(KEY_C)
+	rushed = rushed and not squad.hurry and lead.approach == 2
+	print("DOOR %s %s double click keeps the pace, C rushes %s" % [_mode, "OK" if ok and rushed else "WRONG", rushed])
 	quit(0 if ok and rushed else 1)
 
 
@@ -263,6 +289,57 @@ func _check_arrest(mission) -> void:
 	print("DOOR arrest STUCK ", mission.cqb.describe())
 	for member in mission.operators:
 		print("DOOR   ", member.activity(), " at ", member.global_position)
+	quit(1)
+
+
+## Nothing cleared yet, from every room: an order through any door starts on the
+## side they get to first, so never by going through it and turning back.
+func _check_both_ways() -> void:
+	var tried := 0
+	var wrong := 0
+	for map_name in ["house", "mout_house", "gang_bar", "farmhouse"]:
+		var mission = load("res://scenes/mission/maps/%s.tscn" % map_name).instantiate()
+		root.add_child(mission)
+		await mission.started
+		var squad = mission.squad_command
+		for doorway in get_nodes_in_group("doorways"):
+			for room in get_nodes_in_group("rooms"):
+				var from: Vector3 = room.floor_point(squad.get_world_3d().navigation_map)
+				var into: Vector3 = squad._way_in(doorway, from)
+				var near: Vector3 = doorway.global_position - into * 0.9
+				var path = squad._path(from, near)
+				tried += 1
+				if squad._goes_through(doorway, path) or not squad._way_around(from, near).is_empty() \
+						or (squad._room_past(doorway, into) == room):
+					wrong += 1
+					print("  %s: %s from %s" % [map_name, doorway.name, room.name])
+		mission.queue_free()
+		await process_frame
+	print("DOOR bothways %s tried %d wrong %d" % ["OK" if wrong == 0 else "WRONG", tried, wrong])
+	quit(0 if wrong == 0 else 1)
+
+
+## In by the back, then told to take the front door: through the house, not out
+## and round.
+func _check_inside(mission) -> void:
+	var squad = mission.squad_command
+	var front = mission.get_node("Level/Doorways/Porch")
+	var start: Vector3 = mission.get_node("Level/Rooms/Twinbedroom").floor_point(squad.get_world_3d().navigation_map)
+	for i in mission.operators.size():
+		mission.operators[i].global_position = start + Vector3(0.6 * (i % 2), 0, 0.6 * (i / 2))
+	await physics_frame
+	squad.select(mission.operators)
+	print("HINT ", squad.door_hint(front))
+	squad.order_through(front, false, 2)
+	for frame in 5400:
+		await physics_frame
+		var out: bool = mission.operators.any(func(m): return squad._room_at(m.global_position) == null \
+				and m.global_position.distance_to(front.global_position) > 1.0)
+		if front.door_node.is_open or out:
+			print("DOOR inside %s front door open %s after %.1fs" % ["OK" if front.door_node.is_open else "WRONG", front.door_node.is_open, frame / 60.0])
+			quit(0 if front.door_node.is_open else 1)
+			return
+	print("DOOR inside TIMEOUT")
 	quit(1)
 
 

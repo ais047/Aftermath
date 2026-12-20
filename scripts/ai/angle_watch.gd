@@ -38,9 +38,18 @@ const CONTACT_RANGE := 12.0
 const HALF_AT := 5.0
 ## Sticking with an angle beats swinging to one only slightly worse.
 const STICK := 1.4
+## And much more so this soon (s) after picking it: look properly before turning
+## to the next. An enemy who only just ducked away still gets through.
+const SETTLE := 1.5
+const SETTLE_STICK := 2.2
+## What an angle straight behind is worth next to one straight ahead: coming
+## round takes time.
+const BEHIND := 0.65
 ## A teammate has it: what it's still worth, worst Tactics to best.
 const SHARED_MIN := 0.9
-const SHARED_MAX := 0.3
+const SHARED_MAX := 0.15
+## A teammate stands in front of it: the same, for the best Tactics.
+const BLOCKED := 0.35
 ## Two angles this close (m) are the same one.
 const SAME := 1.3
 ## Trained people don't all turn to the same enemy: this many guns on him is
@@ -78,6 +87,7 @@ const FRONT_DEGREES := 25.0
 
 var _map: ClearanceMap
 var _held := {}  # Unit -> Vector3
+var _held_since := {}  # Unit -> when he picked it
 var _corners := {}  # Unit -> { time, points }
 var _assigned := {}  # Unit -> Vector3
 
@@ -88,6 +98,7 @@ func _init(map: ClearanceMap) -> void:
 
 func release(unit: Unit) -> void:
 	_held.erase(unit)
+	_held_since.erase(unit)
 	_corners.erase(unit)
 	_assigned.erase(unit)
 
@@ -113,12 +124,17 @@ func pick(unit: Unit, floor_threat: Vector3) -> Vector3:
 		var score: float = dangers[point] / (1.0 + Flat.distance(unit.global_position, point) / HALF_AT)
 		if _covered_by_other(unit, point):
 			score *= lerpf(SHARED_MIN, SHARED_MAX, unit.data.tactics / 100.0)
+		# Past a teammate's back isn't an angle he can do anything about.
+		if unit.weapon.friend_in_line(point):
+			score *= lerpf(1.0, BLOCKED, unit.data.tactics / 100.0)
 		if _assigned.has(unit) and Flat.distance(_assigned[unit], point) < SAME:
 			score *= ASSIGNED
 		elif _in_sector(unit, point):
 			score *= lerpf(1.0, OWN_SECTOR, unit.data.tactics / 100.0)
 		if _held.has(unit) and Flat.distance(_held[unit], point) < SAME:
-			score *= STICK
+			score *= SETTLE_STICK if unit.time - float(_held_since.get(unit, -INF)) < SETTLE else STICK
+		else:
+			score *= lerpf(1.0, BEHIND, Flat.of(unit.facing()).angle_to(Flat.of(point - unit.global_position)) / PI)
 		if score > best_score:
 			best_score = score
 			best = point
@@ -127,6 +143,8 @@ func pick(unit: Unit, floor_threat: Vector3) -> Vector3:
 	if best == Vector3.INF:
 		_held.erase(unit)
 	else:
+		if not _held.has(unit) or Flat.distance(_held[unit], best) >= SAME:
+			_held_since[unit] = unit.time
 		_held[unit] = best
 	return best
 

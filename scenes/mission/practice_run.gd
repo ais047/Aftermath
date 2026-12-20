@@ -8,7 +8,7 @@ const TITLE_SCENE := "res://scenes/title/title.tscn"
 ## Primary and armor for each operator in turn, so every model gets used.
 const KITS: Array = [
 	[&"smg", &"soft_armor"], [&"carbine", &"plate_carrier"],
-	[&"shotgun", &"soft_armor"], [&"carbine", &""],
+	[&"shotgun", &"soft_armor"], [&"pistol", &""],
 ]
 ## The squad is above average: every stat around this, give or take, with some
 ## missions behind them.
@@ -62,13 +62,23 @@ func squad() -> Array[OperatorData]:
 		if taken.has(op.callsign):
 			continue
 		taken[op.callsign] = true
-		var kit: Array = KITS[result.size()]
-		op.loadout = ItemCatalog.starter_loadout()
-		op.loadout.primary = ItemCatalog.get_item(kit[0])
-		op.loadout.utility.append(ItemCatalog.get_item(&"lockpick" if result.size() % 2 == 0 else &"haligan") as UtilityData)
-		op.loadout.armor = ItemCatalog.get_item(kit[1]) if kit[1] != &"" else null
+		op.loadout = kit_for_slot(result.size())
 		result.append(op)
 	return result
+
+
+## Shared by the test house and the title squad.
+static func kit_for_slot(slot: int) -> Loadout:
+	var kit: Array = KITS[slot]
+	var loadout := ItemCatalog.starter_loadout()
+	if kit[0] == &"pistol":
+		loadout.primary = null
+		loadout.secondary = ItemCatalog.get_item(&"pistol")
+	else:
+		loadout.primary = ItemCatalog.get_item(kit[0])
+	loadout.utility.append(ItemCatalog.get_item(&"lockpick" if slot % 2 == 0 else &"haligan") as UtilityData)
+	loadout.armor = ItemCatalog.get_item(kit[1]) if kit[1] != &"" else null
+	return loadout
 
 
 func set_revealed(on: bool) -> void:

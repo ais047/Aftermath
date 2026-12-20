@@ -12,14 +12,15 @@ trap 'rm -rf "$OUT"' EXIT
 
 list() {
 	local m
-	for m in quiet picked blown loud raid rush single askquiet nopick notools hard arrest menu school_quiet school_hard school_auto; do
+	for m in quiet picked blown loud raid rush quietrush switch bothways inside single askquiet nopick notools hard arrest menu school_quiet school_hard school_auto; do
 		echo "door_$m door_test -- $m"
 	done
 	for m in 2 3 4; do echo "entry_$m entry_test -- $m"; done
 	for m in "loud 60" "quiet 60" "rush 60" "loud 60 0 early"; do echo "flow_${m// /_} flow_test -- $m"; done
 	for m in file wall moving lead; do echo "stack_$m stack_test -- $m"; done
-	for m in contact mind save fog nerve wound wound_mission phone team; do echo "$m ${m}_test"; done
-	echo "officer officer_test -- play"
+	for m in figure turn bullet controls contact mind save fog nerve wound wound_mission phone team; do echo "$m ${m}_test"; done
+	for m in locked unlocked quiet nopicks alone; do echo "callout_$m callout_test -- $m"; done
+	for m in play carry_on; do echo "officer_$m officer_test -- $m"; done
 }
 
 run_one() {
@@ -28,7 +29,7 @@ run_one() {
 	timeout 280 "$GODOT" --headless --fixed-fps 60 -s "tools/$script.gd" "$@" >"$log" 2>&1
 	local code=$?
 	if [[ $code == 124 ]] || grep -qE "FAILED|WRONG|SCRIPT ERROR|TIMEOUT|STUCK" "$log" \
-			|| ! grep -qE "OK|finished|^(DOOR|FLOW|ENTRY|CONTACT|STACK|MIND|OFFICER|PHONE|LEG|Composure)" "$log"; then
+			|| ! grep -qE "OK|finished|^(DOOR|FLOW|ENTRY|CONTACT|STACK|MIND|OFFICER|PHONE|LEG|Composure|CALLOUT|TURN|FIGURE|BULLET|CONTROLS)" "$log"; then
 		echo "FAILED  $name"
 		grep -E "FAILED|WRONG|SCRIPT ERROR|TIMEOUT|STUCK" "$log" | head -5 | cut -c1-300 | sed 's/^/        /'
 	else

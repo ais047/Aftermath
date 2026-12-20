@@ -28,6 +28,8 @@ const SWING_ANGLES := [PI * 0.96, PI * 0.75, OPEN_ANGLE]
 const HINGE_OUT := 0.2
 
 var doorway: Doorway
+## Someone has tried the handle, so the team knows if it's locked.
+var tried := false
 var locked := false
 var is_open := false
 ## Blown off its hinges by a charge.

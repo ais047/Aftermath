@@ -1,0 +1,216 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scenes/title/character_viewer.gd" id="1"]
+
+[sub_resource type="SystemFont" id="ConsoleFont"]
+font_names = PackedStringArray("Cascadia Mono", "DejaVu Sans Mono", "Consolas", "monospace")
+font_weight = 500
+
+[sub_resource type="StyleBoxFlat" id="ControlNormal"]
+bg_color = Color(0.1, 0.14, 0.13, 1)
+border_width_bottom = 1
+border_color = Color(0.33, 0.44, 0.39, 1)
+content_margin_left = 16.0
+content_margin_right = 16.0
+content_margin_top = 7.0
+content_margin_bottom = 7.0
+
+[sub_resource type="StyleBoxFlat" id="ControlHover"]
+bg_color = Color(0.18, 0.24, 0.21, 1)
+border_width_bottom = 2
+border_color = Color(0.59, 0.76, 0.64, 1)
+content_margin_left = 16.0
+content_margin_right = 16.0
+content_margin_top = 7.0
+content_margin_bottom = 7.0
+
+[sub_resource type="StyleBoxFlat" id="ControlFocus"]
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.72, 0.85, 0.74, 1)
+
+[sub_resource type="StyleBoxFlat" id="PopupPanel"]
+bg_color = Color(0.07, 0.1, 0.09, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.35, 0.48, 0.4, 1)
+content_margin_left = 8.0
+content_margin_right = 8.0
+content_margin_top = 8.0
+content_margin_bottom = 8.0
+
+[sub_resource type="Theme" id="FieldTheme"]
+Button/fonts/font = SubResource("ConsoleFont")
+Button/colors/font_color = Color(0.83, 0.88, 0.84, 1)
+Button/styles/normal = SubResource("ControlNormal")
+Button/styles/pressed = SubResource("ControlHover")
+Button/styles/hover = SubResource("ControlHover")
+Button/styles/focus = SubResource("ControlFocus")
+CheckButton/fonts/font = SubResource("ConsoleFont")
+CheckButton/colors/font_color = Color(0.83, 0.88, 0.84, 1)
+CheckButton/styles/normal = SubResource("ControlNormal")
+CheckButton/styles/pressed = SubResource("ControlHover")
+CheckButton/styles/hover = SubResource("ControlHover")
+CheckButton/styles/focus = SubResource("ControlFocus")
+OptionButton/fonts/font = SubResource("ConsoleFont")
+OptionButton/colors/font_color = Color(0.83, 0.88, 0.84, 1)
+OptionButton/styles/normal = SubResource("ControlNormal")
+OptionButton/styles/pressed = SubResource("ControlHover")
+OptionButton/styles/hover = SubResource("ControlHover")
+OptionButton/styles/focus = SubResource("ControlFocus")
+PopupMenu/fonts/font = SubResource("ConsoleFont")
+PopupMenu/colors/font_color = Color(0.83, 0.88, 0.84, 1)
+PopupMenu/styles/panel = SubResource("PopupPanel")
+PopupMenu/styles/hover = SubResource("ControlHover")
+
+[sub_resource type="Environment" id="Studio"]
+background_mode = 1
+background_color = Color(0.105, 0.137, 0.124, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.82, 0.87, 0.97, 1)
+ambient_light_energy = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Slate"]
+albedo_color = Color(0.19, 0.23, 0.21, 1)
+roughness = 0.92
+
+[sub_resource type="CylinderMesh" id="Base"]
+material = SubResource("Slate")
+top_radius = 0.85
+bottom_radius = 0.87
+height = 0.06
+radial_segments = 80
+
+[node name="CharacterViewer" type="ColorRect"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.044, 0.060, 0.055, 1)
+theme = SubResource("FieldTheme")
+script = ExtResource("1")
+
+[node name="Layout" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 68.0
+offset_top = 38.0
+offset_right = -68.0
+offset_bottom = -40.0
+theme_override_constants/separation = 24
+
+[node name="Header" type="HBoxContainer" parent="Layout"]
+[node name="Heading" type="Label" parent="Layout/Header"]
+size_flags_horizontal = 3
+theme_override_fonts/font = SubResource("ConsoleFont")
+theme_override_font_sizes/font_size = 42
+uppercase = true
+text = "Character viewer"
+
+[node name="Back" type="Button" parent="Layout/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(160, 52)
+theme_override_font_sizes/font_size = 23
+text = "Back to title"
+
+[node name="Content" type="HBoxContainer" parent="Layout"]
+size_flags_vertical = 3
+theme_override_constants/separation = 44
+
+[node name="ModelColumn" type="VBoxContainer" parent="Layout/Content"]
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.45
+theme_override_constants/separation = 12
+
+[node name="Studio" type="SubViewportContainer" parent="Layout/Content/ModelColumn"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+stretch = true
+mouse_default_cursor_shape = 6
+tooltip_text = "Drag to rotate. Scroll to zoom."
+
+[node name="Viewport" type="SubViewport" parent="Layout/Content/ModelColumn/Studio"]
+own_world_3d = true
+msaa_3d = 1
+handle_input_locally = false
+
+[node name="Environment" type="WorldEnvironment" parent="Layout/Content/ModelColumn/Studio/Viewport"]
+environment = SubResource("Studio")
+
+[node name="Camera" type="Camera3D" parent="Layout/Content/ModelColumn/Studio/Viewport"]
+unique_name_in_owner = true
+projection = 1
+size = 2.24
+current = true
+
+[node name="Key" type="DirectionalLight3D" parent="Layout/Content/ModelColumn/Studio/Viewport"]
+rotation = Vector3(-0.68, 2.57, 0)
+light_color = Color(0.99, 0.98, 0.93, 1)
+light_energy = 1.15
+shadow_enabled = true
+
+[node name="Rim" type="DirectionalLight3D" parent="Layout/Content/ModelColumn/Studio/Viewport"]
+rotation = Vector3(-0.34, -0.65, 0)
+light_color = Color(0.68, 0.85, 0.80, 1)
+light_energy = 0.6
+
+[node name="Base" type="MeshInstance3D" parent="Layout/Content/ModelColumn/Studio/Viewport"]
+position = Vector3(0, -0.035, 0)
+mesh = SubResource("Base")
+
+[node name="Turntable" type="Node3D" parent="Layout/Content/ModelColumn/Studio/Viewport"]
+unique_name_in_owner = true
+
+[node name="Controls" type="HBoxContainer" parent="Layout/Content/ModelColumn"]
+alignment = 1
+theme_override_constants/separation = 12
+
+[node name="Left" type="Button" parent="Layout/Content/ModelColumn/Controls"]
+unique_name_in_owner = true
+text = "Rotate left"
+custom_minimum_size = Vector2(138, 46)
+theme_override_font_sizes/font_size = 20
+
+[node name="Right" type="Button" parent="Layout/Content/ModelColumn/Controls"]
+unique_name_in_owner = true
+text = "Rotate right"
+custom_minimum_size = Vector2(138, 46)
+theme_override_font_sizes/font_size = 20
+
+[node name="Zoom" type="CheckButton" parent="Layout/Content/ModelColumn/Controls"]
+unique_name_in_owner = true
+text = "Close-up"
+theme_override_font_sizes/font_size = 20
+
+[node name="Profile" type="VBoxContainer" parent="Layout/Content"]
+size_flags_horizontal = 3
+theme_override_constants/separation = 16
+
+[node name="Selector" type="OptionButton" parent="Layout/Content/Profile"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 56)
+theme_override_font_sizes/font_size = 26
+
+[node name="Portrait" type="TextureRect" parent="Layout/Content/Profile"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Role" type="Label" parent="Layout/Content/Profile"]
+unique_name_in_owner = true
+theme_override_colors/font_color = Color(0.66, 0.79, 0.69, 1)
+theme_override_fonts/font = SubResource("ConsoleFont")
+theme_override_font_sizes/font_size = 23
+
+[node name="Bio" type="Label" parent="Layout/Content/Profile"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 150)
+autowrap_mode = 3
+vertical_alignment = 0
+theme_override_font_sizes/font_size = 26

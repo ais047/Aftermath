@@ -43,7 +43,7 @@ const NAMES := {
 ## The longest a plan is kept (s); ones not listed last as long as the situation.
 const LASTS := {
 	Plan.HOLD_GROUND: 5.0, Plan.FALL_BACK: 7.0, Plan.COVER_MATE: 9.0, Plan.WAIT_FOR_MATE: 5.0,
-	Plan.AMBUSH: 14.0, Plan.SLIP_AWAY: 60.0,
+	Plan.AMBUSH: 30.0, Plan.SLIP_AWAY: 60.0,
 }
 ## Plans that put a unit's orders aside for now.
 const DEFIES_ORDERS := [Plan.HOLD_GROUND, Plan.FALL_BACK, Plan.COVER_MATE, Plan.WAIT_FOR_MATE,

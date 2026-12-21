@@ -18,10 +18,7 @@ cover = 2
 room_kinds = PackedStringArray("garage", "workshop")
 
 [node name="Model0" parent="." instance=ExtResource("model")]
-transform = Transform3D(1.3, 0, 0, 0, 2.16, 0, 0, 0, 0.882, -0.65, 0, -0.016)
-
-[node name="Model1" parent="." instance=ExtResource("model")]
-transform = Transform3D(1.3, 0, 0, 0, 2.16, 0, 0, 0, 0.882, 0.65, 0, -0.016)
+transform = Transform3D(2.6, 0, 0, 0, 2.16, 0, 0, 0, 0.882, 0, 0, -0.016)
 
 [node name="Body0" type="CollisionShape3D" parent="."]
 position = Vector3(0, 1.08, 0)

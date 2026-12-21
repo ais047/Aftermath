@@ -9,7 +9,7 @@ A car is its outline from the side (forward, up), as wide at each point as
 `wide` (by height) less `nip` (by distance along). `paint` then cuts windows and
 seams into the panels, and `hull` adds the parts that stick out. Metres, floor
 at 0; the driver's side is -X. Written in a unit box facing -Z that Car and
-kit.py stretch to size. Needs numpy scipy pillow trimesh (through build.py)."""
+kit.py stretch to size. Needs numpy scipy pillow."""
 import json,sys
 from pathlib import Path
 import numpy as np

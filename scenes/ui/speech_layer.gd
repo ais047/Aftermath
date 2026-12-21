@@ -19,6 +19,12 @@ enum Priority {
 	STORY,  ## Scripted scenes.
 }
 
+## How it's said, which shows in the bubble: a shout is bigger, a whisper small
+## and faint, a radio call tagged.
+enum Voice { TALK, SHOUT, WHISPER, RADIO }
+const VOICE_TAGS := {Voice.WHISPER: "whisper", Voice.RADIO: "radio"}
+const RADIO_COLOR := Color(0.55, 0.85, 1.0)
+
 const MAX_SHOWN := 3
 const GAP := 8.0
 const MARGIN := 12.0
@@ -62,7 +68,7 @@ func _ready() -> void:
 
 ## Puts a line over a speaker, replacing what they were saying, unless it's only
 ## chatter and that mattered more.
-func say(speaker: Node3D, text: String, color: Color, priority: Priority, seconds := 2.5) -> void:
+func say(speaker: Node3D, text: String, color: Color, priority: Priority, seconds := 2.5, voice := Voice.TALK) -> void:
 	if priority == Priority.CHATTER and _lines.any(func(line: Line) -> bool:
 			return line.speaker == speaker and line.priority > priority):
 		return
@@ -74,7 +80,7 @@ func say(speaker: Node3D, text: String, color: Color, priority: Priority, second
 	line.color = color
 	_count += 1
 	line.order = _count
-	line.panel = _make_panel(text, color, priority)
+	line.panel = _make_panel(text, color, priority, voice)
 	add_child(line.panel)
 	_lines.append(line)
 	_lines.sort_custom(func(a: Line, b: Line) -> bool:
@@ -200,14 +206,16 @@ func _draw() -> void:
 		draw_line(from, line.anchor, Color(line.color, 0.8), 2.0, true)
 
 
-func _make_panel(text: String, color: Color, priority: Priority) -> PanelContainer:
+func _make_panel(text: String, color: Color, priority: Priority, voice := Voice.TALK) -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var important := priority >= Priority.SUSPECT
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.05, 0.07, 0.1, 0.92)
-	style.border_color = Color(color, 1.0 if important else 0.45)
-	style.set_border_width_all(2 if important else 1)
+	style.border_color = Color(RADIO_COLOR if voice == Voice.RADIO else color, 1.0 if important or voice == Voice.SHOUT else 0.45)
+	if voice == Voice.WHISPER:
+		style.bg_color.a = 0.6
+	style.set_border_width_all(2 if important or voice != Voice.TALK else 1)
 	style.set_corner_radius_all(6)
 	style.content_margin_left = 10
 	style.content_margin_right = 10
@@ -217,14 +225,27 @@ func _make_panel(text: String, color: Color, priority: Priority) -> PanelContain
 	var label := Label.new()
 	label.text = text
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.add_theme_color_override(&"font_color", color)
-	var font_size := 22 if important else 18
+	label.add_theme_color_override(&"font_color", Color(color, 0.7) if voice == Voice.WHISPER else color)
+	var font_size := 22 if important or voice == Voice.SHOUT else 15 if voice == Voice.WHISPER else 18
 	label.add_theme_font_size_override(&"font_size", font_size)
 	# Wrap only what's too long for one line.
 	if label.get_theme_default_font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > MAX_WIDTH:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.custom_minimum_size.x = MAX_WIDTH
-	panel.add_child(label)
+	if not VOICE_TAGS.has(voice):
+		panel.add_child(label)
+		return panel
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override(&"separation", 0)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var tag := Label.new()
+	tag.text = VOICE_TAGS[voice]
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tag.add_theme_font_size_override(&"font_size", 11)
+	tag.add_theme_color_override(&"font_color", Color(RADIO_COLOR if voice == Voice.RADIO else color, 0.7))
+	box.add_child(tag)
+	box.add_child(label)
+	panel.add_child(box)
 	return panel
 
 

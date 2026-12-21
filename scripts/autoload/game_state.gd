@@ -15,9 +15,8 @@ const MAX_COMPANY_NAME_LENGTH := 40
 const DEFAULT_MAP := "res://scenes/mission/mission.tscn"
 const MAX_SQUAD_SIZE := 4
 const STARTING_FUNDS := 2000
-## Ray's stats: an old team sergeant. Sharp and steady, not as quick as he was.
-## Missions Ray is out when he goes down (he's never killed).
-const INJURY_MISSIONS := 2
+## Most missions anyone is out for wounds (recovery_for).
+const RECOVERY_MAX := 5
 const XP_PER_MISSION := 40
 const XP_PER_KILL := 30
 const XP_SUCCESS_BONUS := 30
@@ -46,7 +45,8 @@ var armory: Array[StringName] = []
 ## Operators picked for the next mission. Empty means "first available".
 var squad: Array[OperatorData] = []
 ## The recruit currently on offer.
-var candidate: OperatorData
+## The last person a recruit draw brought in (shown on the Recruit tab).
+var last_recruit: OperatorData
 ## Short text summary of the last mission, for the hub.
 var last_result_summary := ""
 var rng := RandomNumberGenerator.new()
@@ -107,8 +107,8 @@ func new_campaign() -> void:
 	armory.clear()
 	last_result_summary = ""
 	_unlock_tier_items(0)
-	# The company starts with nobody: the first operator must be hired.
-	candidate = _generate_unique(Progression.recruit_quality(rng, tier))
+	# The company starts with nobody: the first operator must be recruited.
+	last_recruit = null
 	Events.roster_changed.emit()
 	Events.funds_changed.emit(funds)
 	Events.reputation_changed.emit(reputation, tier)
@@ -169,7 +169,7 @@ func active_roster_size() -> int:
 
 func can_hire() -> bool:
 	return active_roster_size() < roster_cap() \
-		and (can_afford(candidate_cost()) or needs_emergency_hire())
+		and (can_afford(recruit_cost()) or needs_emergency_hire()) and recruits_left() > 0
 
 
 ## Nobody can deploy (all dead or injured). Hiring is then allowed on credit,
@@ -236,21 +236,44 @@ func can_deploy() -> bool:
 
 # --- Roster -----------------------------------------------------------------
 
-func candidate_cost() -> int:
-	return Recruitment.hire_cost(candidate)
+## What a recruit draw costs at this standing.
+func recruit_cost() -> int:
+	return RecruitPool.draw_cost(tier)
 
 
-func hire_candidate() -> bool:
+## Everyone the company has ever had from the cast, the fallen included: a
+## draw never brings any of them (no duplicates, and the dead stay dead).
+func taken_characters() -> Array:
+	return roster.filter(func(op: OperatorData) -> bool: return op.character_id != &"") \
+		.map(func(op: OperatorData) -> StringName: return op.character_id)
+
+
+func recruits_left() -> int:
+	return RecruitPool.CHARACTERS.size() - taken_characters().size()
+
+
+## A recruit draw (RecruitPool.draw): pays for it (on credit if nobody can
+## deploy) and puts whoever comes on the roster. Null if it can't be done.
+func recruit() -> OperatorData:
 	if not can_hire():
-		return false
-	if not spend(candidate_cost()):
+		return null
+	var op := RecruitPool.draw(rng, tier, taken_characters())
+	if op == null:
+		return null
+	if not spend(recruit_cost()):
 		# Emergency hire on credit.
-		funds -= candidate_cost()
+		funds -= recruit_cost()
 		Events.funds_changed.emit(funds)
-	roster.append(candidate)
-	candidate = _generate_unique(Progression.recruit_quality(rng, tier))
+	_issue_tool(op)
+	roster.append(op)
+	last_recruit = op
 	Events.roster_changed.emit()
-	return true
+	return op
+
+
+## A recruit draw; for the tools (campaign_sim, save_test).
+func hire_candidate() -> bool:
+	return recruit() != null
 
 
 ## Puts an operator through a drill (Training.drill_ids). Returns the points
@@ -312,6 +335,22 @@ func _clear_rehearsal() -> void:
 
 
 ## Switches the item in a slot to the next one the armory has.
+## Fits or takes off the suppressor on the gun in that slot.
+func toggle_suppressor(op: OperatorData, slot: ItemData.Slot) -> void:
+	if op == null or &"suppressor" not in armory or op.loadout.get_slot(slot) == null:
+		return
+	op.loadout.toggle_attachment(slot, &"suppressor")
+	Events.roster_changed.emit()
+
+
+## Puts the operator on the next job: rifleman, point man, breacher, medic, marksman.
+func cycle_position(op: OperatorData) -> void:
+	if op == null:
+		return
+	op.position = ((op.position + 1) % OperatorData.Position.size()) as OperatorData.Position
+	Events.roster_changed.emit()
+
+
 func cycle_equipment(op: OperatorData, slot: ItemData.Slot) -> void:
 	if slot == ItemData.Slot.UTILITY:
 		_cycle_utility(op)
@@ -320,6 +359,11 @@ func cycle_equipment(op: OperatorData, slot: ItemData.Slot) -> void:
 	if options.is_empty():
 		return
 	var index := options.find(op.loadout.get_slot(slot))
+	# A helmet can be left off: after the last one comes none.
+	if slot == ItemData.Slot.HELMET and index == options.size() - 1:
+		op.loadout.helmet = null
+		Events.roster_changed.emit()
+		return
 	op.loadout.equip(options[(index + 1) % options.size()])
 	Events.roster_changed.emit()
 
@@ -369,7 +413,18 @@ func mission_squad() -> Array[OperatorData]:
 
 
 func build_run_loadout(op: OperatorData) -> Loadout:
-	return op.loadout.copy()
+	var loadout := op.loadout.copy()
+	# Radios aren't part of a kit: once the company has them, everyone gets one.
+	if &"radio" in armory and not loadout.has_radio():
+		loadout.utility.append(ItemCatalog.get_item(&"radio") as UtilityData)
+	# The breacher never goes without a tool for a locked door.
+	if op.position == OperatorData.Position.BREACHER and &"haligan" in armory \
+			and not loadout.has_kind(UtilityData.Kind.HALIGAN) and not loadout.has_kind(UtilityData.Kind.BREACHING_CHARGE):
+		loadout.utility.append(ItemCatalog.get_item(&"haligan") as UtilityData)
+	# The medic never goes without his kit.
+	if op.position == OperatorData.Position.MEDIC and &"medkit" in armory and not loadout.has_kind(UtilityData.Kind.MEDKIT):
+		loadout.utility.append(ItemCatalog.get_item(&"medkit") as UtilityData)
+	return loadout
 
 
 # --- Mission results ----------------------------------------------------------
@@ -394,20 +449,26 @@ func apply_mission_result(result: Dictionary) -> void:
 			squad.erase(op)
 			lines.append("%s was killed in action." % op.callsign)
 			continue
-		if entry.health_fraction < 0.5:
+		var where: String = entry.get("wounds", "")
+		if entry.health_fraction < 0.5 or where != "":
 			injured += 1
 			op.status = OperatorData.Status.INJURED
-			op.recovery_missions = INJURY_MISSIONS
+			op.recovery_missions = recovery_for(entry.health_fraction)
 			squad.erase(op)
-			var where: String = entry.get("wounds", "")
-			lines.append("%s is injured (%sout %d missions)." % [op.callsign,
-				"shot in the %s, " % where.replace(", ", " and ") if where else "", INJURY_MISSIONS])
+			lines.append("%s is injured (%sout %d mission%s)." % [op.callsign,
+				"shot in the %s, " % where.replace(", ", " and ") if where else "", op.recovery_missions, "" if op.recovery_missions == 1 else "s"])
 		var xp: int = XP_PER_MISSION + XP_PER_KILL * entry.kills + (XP_SUCCESS_BONUS if success else 0)
 		var levels := op.add_xp(xp)
 		for i in levels:
 			Training.level_up(op, rng)
 		if levels > 0:
 			lines.append("%s reached level %d." % [op.callsign, op.level])
+
+	# Cohesion: everyone who went knows the others a little better.
+	for op in deployed:
+		for mate in deployed:
+			if mate != op:
+				op.worked_alongside(mate)
 
 	for op in roster:
 		if op.status == OperatorData.Status.INJURED and op not in deployed:
@@ -436,6 +497,12 @@ func apply_mission_result(result: Dictionary) -> void:
 
 	last_result_summary = "  ".join(lines)
 	Events.roster_changed.emit()
+
+
+## Missions an operator sits out after being shot, by how much health he came
+## back with: a graze is one, nearly dead is RECOVERY_MAX.
+func recovery_for(health_fraction: float) -> int:
+	return clampi(1 + roundi((1.0 - health_fraction) * (RECOVERY_MAX - 1)), 1, RECOVERY_MAX)
 
 
 func _complete_contract(lines: PackedStringArray) -> void:
@@ -475,8 +542,7 @@ func _check_promotion(lines: PackedStringArray) -> void:
 		var info := tier_info()
 		_unlock_tier_items(tier)
 		lines.append("PROMOTED: %s is now a %s, relocating to %s." % [company_name, info.name, info.location])
-	# A bigger name attracts a better class of recruit.
-	candidate = _generate_unique(Progression.recruit_quality(rng, tier))
+	# A bigger name draws better odds (RecruitPool.odds).
 	Events.reputation_changed.emit(reputation, tier)
 
 
@@ -489,8 +555,6 @@ func _unlock_tier_items(for_tier: int) -> void:
 func _generate_unique(quality: float) -> OperatorData:
 	var op := Recruitment.generate(rng, quality)
 	var taken := roster.map(func(o: OperatorData) -> String: return o.callsign)
-	if candidate:
-		taken.append(candidate.callsign)
 	var base := op.callsign
 	var n := 2
 	while op.callsign in taken:

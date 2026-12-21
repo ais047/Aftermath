@@ -10,9 +10,12 @@ const LYING := 0.45
 const TALL := 1.75
 const KNEELING := 1.2
 const FLAT := 0.42
+const SITTING := 0.95
 ## A round this high up someone (share of their height) hits the head or the body.
 const HEAD_FROM := 0.87
 const BODY_FROM := 0.5
+## Below BODY_FROM and above this (share of height), near the middle: the hips.
+const HIP_FROM := 0.42
 ## A body shot this far (m) off centre hits the arm.
 const ARM_FROM := 0.19
 ## The gun is this far (m) below the eyes.
@@ -101,15 +104,16 @@ static func _meets(other: Unit, from: Vector3, direction: Vector3) -> float:
 
 
 static func _tall(other: Unit) -> float:
-	return FLAT if other.is_down() else KNEELING if other.crouching else TALL
+	return FLAT if other.is_down() else SITTING if other.wounds.is_sitting() else KNEELING if other.crouching else TALL
 
 
 static func _zone_at(other: Unit, point: Vector3, direction: Vector3) -> Wounds.Zone:
 	var up := (point.y - other.global_position.y) / _tall(other)
 	if up > HEAD_FROM and not other.is_down():
 		return Wounds.Zone.HEAD
-	if up < BODY_FROM and not other.is_down():
-		return Wounds.Zone.LEG
 	var flat := Flat.of(direction).normalized()
 	var off := Flat.of(other.global_position - point)
-	return Wounds.Zone.ARM if (off - flat * off.dot(flat)).length() > ARM_FROM else Wounds.Zone.CHEST
+	var aside := (off - flat * off.dot(flat)).length()
+	if up < BODY_FROM and not other.is_down():
+		return Wounds.Zone.HIP if up > HIP_FROM and aside < ARM_FROM and not other.wounds.is_sitting() else Wounds.Zone.LEG
+	return Wounds.Zone.ARM if aside > ARM_FROM else Wounds.Zone.CHEST

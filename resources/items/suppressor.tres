@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="AttachmentData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/attachment_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = &"suppressor"
+display_name = "Suppressor"
+slot = 4
+cost = 400
+weight = 0.4
+kind = 0
+ready_penalty = 0.03
+description = "A can on the muzzle. Shots are heard from a fraction as far and keep a quiet approach quiet unless somebody actually hears them. The carbine's round still cracks; the shotgun is muffled at best. A little longer and heavier to swing."

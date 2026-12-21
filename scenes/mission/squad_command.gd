@@ -66,7 +66,7 @@ const PATH_HEIGHT := 0.08
 const SELECTED_COLOR := Color(0.4, 1.0, 0.5)
 const UNSELECTED_COLOR := Color(0.4, 0.65, 1.0, 0.6)
 const ROOM_COLOR := Color(1.0, 0.82, 0.4)
-## Two presses of a number key within this many ms select the team.
+## Two right-clicks within this many ms are a double-click.
 const DOUBLE_TAP_MS := 400
 ## Two right-clicks this close together (pixels) are a double-click.
 const DOUBLE_CLICK_PIXELS := 24.0
@@ -115,7 +115,6 @@ var _last_order_at := Vector2.INF
 var _last_person: Node3D
 var _hover_person: Node3D
 var _clearance: ClearanceMap
-var _last_number := -1
 ## Where each mouse button went down on the map (INF: it isn't down), and the box
 ## being dragged.
 var _left_from := Vector2.INF
@@ -125,7 +124,6 @@ var _box: Panel
 var _face_from := Vector3.INF
 var _face_toward := Vector3.ZERO
 var _pings: Array[Dictionary] = []
-var _last_number_time := 0
 
 
 func _ready() -> void:
@@ -176,6 +174,21 @@ func select(units: Array[Unit], additive := false) -> void:
 	selection_changed.emit()
 
 
+## The player picks teams, never one man: these and everyone in their teams.
+func select_teams(units: Array[Unit], additive := false) -> void:
+	select(teams_of(units), additive)
+
+
+func teams_of(units: Array[Unit]) -> Array[Unit]:
+	var result: Array[Unit] = []
+	for unit in units:
+		var group: Array[Unit] = unit.fire_team.alive_members() if unit.fire_team else [unit] as Array[Unit]
+		for member in group:
+			if member not in result:
+				result.append(member)
+	return result
+
+
 func alive_operators() -> Array[Unit]:
 	var result: Array[Unit] = []
 	for unit in operators:
@@ -201,7 +214,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.pressed:
 				_left_from = event.position
 			else:
-				_end_left(event.position, event.shift_pressed, event.alt_pressed)
+				_end_left(event.position, event.shift_pressed)
 			get_viewport().set_input_as_handled()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -240,11 +253,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		set_hurry(not hurry)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo \
-			and event.keycode >= KEY_0 and event.keycode <= KEY_9:
-		# 1–9 are operators 1–9, 0 is the tenth.
-		var index: int = (event.keycode - KEY_1) if event.keycode != KEY_0 else 9
-		if index < operators.size() and not operators[index].is_dead:
-			_number_pressed(index, event.shift_pressed)
+			and event.keycode >= KEY_1 and event.keycode <= KEY_9:
+		# 1 is Alpha, 2 Bravo, and so on.
+		var index: int = event.keycode - KEY_1
+		var teams := live_teams()
+		if index < teams.size():
+			select(teams[index].alive_members(), event.shift_pressed)
 			get_viewport().set_input_as_handled()
 
 
@@ -292,10 +306,23 @@ func make_team() -> void:
 		selection_changed.emit()
 
 
+## Each selected team splits in two, alternate men going to the new one, so both
+## halves keep a man from the front.
 func split() -> void:
-	if squad:
-		squad.ungroup(selected)
-		selection_changed.emit()
+	if squad == null:
+		return
+	var teams: Array[FireTeam] = []
+	for unit in selected:
+		if unit.fire_team and unit.fire_team not in teams and unit.fire_team.alive_members().size() > 1:
+			teams.append(unit.fire_team)
+	for team in teams:
+		var half: Array[Unit] = []
+		var alive := team.alive_members()
+		for i in alive.size():
+			if i % 2 == 1:
+				half.append(alive[i])
+		squad.make_team(half)
+	selection_changed.emit()
 
 
 ## Whether one of these orders would do anything now.
@@ -310,11 +337,10 @@ func can(order: StringName) -> bool:
 		&"form_up":
 			return selected.any(func(unit: Unit) -> bool: return unit.fire_team != null and unit.fire_team.alive_members().size() > 1)
 		&"split":
-			return squad != null and selected.any(func(unit: Unit) -> bool: return unit.fire_team != null)
+			return squad != null and selected.any(func(unit: Unit) -> bool: return unit.fire_team != null and unit.fire_team.alive_members().size() > 1)
 		&"make_team":
-			return squad != null and selected.size() > 1 and not (selected[0].fire_team != null \
-					and selected[0].fire_team.alive_members().size() == selected.size() \
-					and selected.all(func(unit: Unit) -> bool: return unit.fire_team == selected[0].fire_team))
+			# Two teams or more to merge.
+			return squad != null and selected.any(func(unit: Unit) -> bool: return unit.fire_team != selected[0].fire_team)
 	return true
 
 
@@ -333,19 +359,21 @@ func _drag(at: Vector2) -> void:
 
 
 ## The left button came up: a box if it was dragged, else a click.
-func _end_left(at: Vector2, additive: bool, single: bool) -> void:
+func _end_left(at: Vector2, additive: bool) -> void:
 	var from := _left_from
 	_left_from = Vector2.INF
 	_box.hide()
 	if from == Vector2.INF:
 		return
 	if from.distance_to(at) <= DRAG_PIXELS:
-		_click_select(at, additive, single)
+		_click_select(at, additive)
 		return
 	var box := Rect2(from, Vector2.ZERO).expand(at)
 	var camera := get_viewport().get_camera_3d()
-	select(alive_operators().filter(func(unit: Unit) -> bool:
-		return box.intersects(SpeechLayer.figure_rect(unit, camera, PERSON_HEIGHT))), additive)
+	var boxed: Array[Unit] = []
+	boxed.assign(alive_operators().filter(func(unit: Unit) -> bool:
+		return box.intersects(SpeechLayer.figure_rect(unit, camera, PERSON_HEIGHT))))
+	select_teams(boxed, additive)
 
 
 ## The right button came up after a drag: that spot, facing that way, instead of
@@ -376,16 +404,14 @@ func order_facing(point: Vector3, toward: Vector3) -> void:
 	order_issued.emit(false)
 
 
-func _number_pressed(index: int, additive: bool) -> void:
-	var unit := operators[index]
-	var now := Time.get_ticks_msec()
-	var double := index == _last_number and now - _last_number_time < DOUBLE_TAP_MS
-	_last_number = index
-	_last_number_time = now
-	if double and unit.fire_team:
-		select(unit.fire_team.alive_members(), additive)
-	else:
-		select([unit] as Array[Unit], additive)
+## The teams with someone still standing, Alpha first.
+func live_teams() -> Array[FireTeam]:
+	var result: Array[FireTeam] = []
+	if squad:
+		for team in squad.teams:
+			if not team.alive_members().is_empty():
+				result.append(team)
+	return result
 
 
 func _process(delta: float) -> void:
@@ -393,7 +419,7 @@ func _process(delta: float) -> void:
 	_update_hover()
 
 
-func _click_select(screen_position: Vector2, additive: bool, single: bool) -> void:
+func _click_select(screen_position: Vector2, additive: bool) -> void:
 	var hit := _ground_point(screen_position)
 	if hit == Vector3.INF:
 		return
@@ -405,9 +431,7 @@ func _click_select(screen_position: Vector2, additive: bool, single: bool) -> vo
 			nearest = unit
 			nearest_distance = distance
 	if nearest:
-		var group: Array[Unit] = [nearest]
-		if nearest.fire_team and not single:
-			group = nearest.fire_team.alive_members()
+		var group := teams_of([nearest] as Array[Unit])
 		if additive and nearest in selected:
 			for unit in group:
 				_deselect(unit)

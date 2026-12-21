@@ -19,7 +19,7 @@ class Ear:
 	var heard: Array = []
 	var clock := 0
 
-	func say(speaker, text, _color, _priority, _seconds := 2.5) -> void:
+	func say(speaker, text, _color, _priority, _seconds := 2.5, _voice := 0) -> void:
 		heard.append([clock, speaker.data.callsign, text])
 
 

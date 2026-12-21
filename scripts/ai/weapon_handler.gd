@@ -64,6 +64,10 @@ const UP_DEGREES := 50.0
 ## From ready to up (s), worst Reflexes to best.
 const RAISE_MAX := 0.35
 const RAISE_MIN := 0.16
+## Coming through a door, a teammate this near (m) and this close to the line of the
+## gun (degrees) keeps it down.
+const AHEAD_RANGE := 4.0
+const AHEAD_DEGREES := 25.0
 const CARRY_INTERVAL := 0.06
 ## Trained, with the gun up and this near him (degrees) when it's time to shoot, this
 ## share of the aiming is done already, from just trained to the best Tactics.
@@ -100,6 +104,11 @@ var readiness := 0.0
 var line_blocked := false
 
 var _mags: Array[int] = [0, 0]
+
+
+## Rounds in the gun in `of` (in hand or not).
+func rounds(of: Slot) -> int:
+	return _mags[of]
 var _cooldown := 0.0
 var _reload_left := 0.0
 var _reload_total := 1.0
@@ -109,6 +118,16 @@ var _switch_to := Slot.PRIMARY
 var _switched_midway := false
 var _aim_target: Unit
 var _aim_time := 0.0
+## Shooting someone who hasn't seen and reacted to us yet (_surprise).
+const SURPRISE_AIM := 1.5
+## The drop: inside this range (m) a shot at an unaware man who's standing
+## still hits at least this often (worst Aim to best).
+const DROP_RANGE := 10.0
+const DROP_HIT_MIN := 0.6
+const DROP_HIT_MAX := 0.9
+## And this share of those go at the head (worst Aim to best).
+const DROP_HEAD_MIN := 0.2
+const DROP_HEAD_MAX := 0.5
 var _quiet_time := 0.0
 var _carry_scan := 0.0
 var _exposure := 1.0
@@ -134,6 +153,7 @@ func _physics_process(delta: float) -> void:
 		_reload_left -= delta
 		if _reload_left <= 0.0:
 			ammo = weapon.magazine_size
+			Sfx.play(unit, &"mag_in")
 	if _switch_left > 0.0:
 		_switch_left -= delta
 		# Halfway: the old gun is away and the new one comes up.
@@ -186,6 +206,27 @@ func is_switching() -> bool:
 	return _switch_left > 0.0
 
 
+## A gun he had hidden comes out (Unit.draw_hidden_gun): it's his pistol now,
+## full, and it takes `seconds` to get it up.
+func reveal(gun: WeaponData, seconds: float) -> void:
+	secondary = gun
+	slot = Slot.SECONDARY
+	weapon = gun
+	_mags[Slot.SECONDARY] = gun.magazine_size
+	weapon_changed.emit(gun)
+	pick_up(seconds)
+
+
+## Snatching the gun up off the floor (RearmAction): like a switch to the gun
+## he had, `seconds` before he can shoot, and it comes up from low.
+func pick_up(seconds: float) -> void:
+	_switch_to = slot
+	_switch_total = seconds
+	_switch_left = seconds
+	_switched_midway = false
+	readiness = 0.0
+
+
 ## Reloading or changing weapons: can't shoot right now.
 func is_busy() -> bool:
 	return is_reloading() or is_switching()
@@ -220,6 +261,7 @@ func start_reload() -> void:
 	var fumble := lerpf(1.6, 1.0, unit.data.composure / 100.0) if unit.is_under_fire() else 1.0
 	_reload_total = weapon.reload_time * fumble * unit.wounds.reload_drag()
 	_reload_left = _reload_total
+	Sfx.play(unit, &"mag_out")
 	# Topping off in a lull is nobody's business.
 	if unit.is_under_fire() or unit.perception.has_visible_enemy():
 		unit.call_out([Callouts.Call.RELOADING])
@@ -248,13 +290,14 @@ func _start_switch(to: Slot) -> void:
 ## Composure decides how much: a steady operator barely flinches.
 func flinch() -> void:
 	if weapon:
-		_aim_time = minf(_aim_time, weapon.ready_time * unit.data.composure / 100.0)
+		_aim_time = minf(_aim_time, ready_time() * unit.data.composure / 100.0)
 
 
 ## Call every physics tick while engaging. Returns true if a shot was fired.
 func try_fire(target: Unit, delta: float) -> bool:
 	line_blocked = false
-	if not unit.is_threat() or not target.is_threat() or unit.nerve.stagger > 0.0 or unit.is_stunned() or unit.is_down() or weapon == null:
+	if not unit.is_threat() or not target.is_threat() or unit.nerve.stagger > 0.0 or unit.is_stunned() or unit.is_down() or weapon == null \
+			or unit.is_held() or unit.holding:
 		return false
 	var close := unit.global_position.distance_to(target.global_position) <= TRANSITION_RANGE
 	# Out mid-fight: draw the pistol if it's close enough to matter.
@@ -264,9 +307,9 @@ func try_fire(target: Unit, delta: float) -> bool:
 	if target != _aim_target:
 		_aim_target = target
 		# The gun was up and on the spot already: that's what holding an angle is for.
-		_aim_time = weapon.ready_time * remap(unit.data.tactics, Unit.TRAINED, 100.0, PREAIMED_MIN, PREAIMED_MAX) if _is_preaimed(target) else 0.0
+		_aim_time = ready_time() * remap(unit.data.tactics, Unit.TRAINED, 100.0, PREAIMED_MIN, PREAIMED_MAX) if _is_preaimed(target) else 0.0
 	_aim_time += delta
-	if is_busy() or _cooldown > 0.0 or _aim_time < weapon.ready_time:
+	if is_busy() or _cooldown > 0.0 or _aim_time < ready_time() + _careful_aim(target):
 		return false
 	if ammo <= 0:
 		# The pistol's dry too: back to the rifle if it has rounds, else reload.
@@ -276,6 +319,8 @@ func try_fire(target: Unit, delta: float) -> bool:
 			start_reload()
 		return false
 	if not unit.is_facing(target.global_position, 12.0):
+		return false
+	if _holding_fire(target):
 		return false
 	# Trained or not, nobody empties a magazine at a hopeless shot.
 	if is_hopeless(target):
@@ -287,6 +332,94 @@ func try_fire(target: Unit, delta: float) -> bool:
 		return false
 	_fire(target)
 	return true
+
+
+## A teammate has hold of him: the good ones slow down for one aimed shot at the
+## head (Aim and Tactics); everyone else just shoots, and a miss can find the man
+## holding him.
+func is_careful_shot(target: Unit) -> bool:
+	return target.is_held() and not unit.is_enemy(target.held_by) and unit.is_trained() and unit.data.aim >= CAREFUL_AIM_SKILL
+
+
+## He's down and nothing is pressing (operators): not under fire, steady, and no
+## other enemy on his feet in view. Time for aimed shots, at the head, rather than
+## rounds into the floor around him. In the thick of it they shoot as before.
+func is_finishing_shot(target: Unit) -> bool:
+	if not target.is_down() or unit.team != Unit.Team.OPERATORS or unit.is_under_fire() \
+			or unit.nerve.stage != Nerve.Stage.STEADY:
+		return false
+	for contact: Perception.Contact in unit.perception.contacts.values():
+		if contact.visible and contact.unit != target and is_instance_valid(contact.unit) \
+				and contact.unit.is_threat() and not contact.unit.is_down():
+			return false
+	return true
+
+
+## Shit's hitting the fan, and a man on the floor gets shot rather than secured:
+## this operator is under fire, rattled (Nerve past STEADY), at Active threat
+## tempo, or someone else is up and armed in view. Untrained people (below
+## Unit.TRAINED Tactics) always keep shooting. Otherwise a downed hostile isn't
+## a target: someone walks up, kicks his gun away and cuffs him (ApprehendAction).
+## Hostiles always shoot.
+func lethal_on_downed() -> bool:
+	if unit.team != Unit.Team.OPERATORS or not unit.is_trained() or unit.posture == Posture.Kind.ACTIVE_THREAT \
+			or unit.is_under_fire() or unit.nerve.stage != Nerve.Stage.STEADY:
+		return true
+	for contact: Perception.Contact in unit.perception.contacts.values():
+		if contact.visible and is_instance_valid(contact.unit) and contact.unit.is_threat() and not contact.unit.is_down():
+			return true
+	return false
+
+
+## Extra seconds on the sights for a careful shot: less once he's on the floor and
+## the man on top of him is out of the way.
+func _careful_aim(target: Unit) -> float:
+	if is_finishing_shot(target):
+		return FINISH_AIM
+	if not is_careful_shot(target):
+		return 0.0
+	return CAREFUL_AIM * (PINNED_AIM if target.pinned else 1.0)
+
+
+## Pinned, disarmed, under a teammate: the trained give him a moment to give up.
+func _holding_fire(target: Unit) -> bool:
+	return target.pinned and target.is_held() and not unit.is_enemy(target.held_by) and unit.is_trained() \
+			and target.time - target.pinned_at < PINNED_GRACE
+
+
+## Seconds to bring the gun in hand onto a target: a suppressor makes it a little longer.
+func ready_time() -> float:
+	return (weapon.ready_time + (SUPPRESSOR_SWING if is_suppressed() else 0.0)) * lerpf(1.0, Unit.LETHARGIC_READY, unit.lethargy())
+
+
+## Taken off him in a fight (GrappleAction): no guns at all from here on.
+func disarm() -> void:
+	primary = null
+	secondary = null
+	weapon = null
+	ammo = 0
+	_reload_left = 0.0
+	_switch_left = 0.0
+	unit.model.drop_guns()
+
+
+## One round into a man pinned under him (GrappleAction). False if he can't.
+func point_blank(enemy: Unit) -> bool:
+	if weapon == null or ammo <= 0 or is_busy() or _cooldown > 0.0:
+		return false
+	ammo -= 1
+	_cooldown = 1.0 / weapon.fire_rate
+	fired.emit(weapon)
+	var quiet := is_suppressed()
+	Sfx.play(unit, Sfx.gun_name(weapon, unit.training, quiet))
+	Hearing.gunfire(unit, SUPPRESSED_HEARD.get(weapon.id, 0.5) if quiet else 1.0)
+	enemy.take_hit(weapon.damage, Wounds.Zone.CHEST, unit)
+	return true
+
+
+## A suppressor on the gun in hand.
+func is_suppressed() -> bool:
+	return weapon != null and unit.loadout != null and unit.loadout.is_suppressed(weapon.slot)
 
 
 func _is_preaimed(target: Unit) -> bool:
@@ -318,8 +451,34 @@ func hit_chance(target: Unit) -> float:
 	var evasion := lerpf(1.0, 0.75, clampf(target.get_real_velocity().length() / 3.5, 0.0, 1.0))
 	var hurt := unit.wounds.aim(weapon.slot == ItemData.Slot.PRIMARY)
 	# Flat on the floor there's less to hit.
-	var low := DOWN_TARGET if target.is_down() else 1.0
-	return clampf(weapon.accuracy * skill * range_factor * nerve * steadiness * evasion * hurt * low * unit.status.aim() * _showing(target), 0.02, 0.98)
+	var low := (FINISH_TARGET if is_finishing_shot(target) else DOWN_TARGET) if target.is_down() else 1.0
+	# A marksman who's done it a lot makes the long shots.
+	var reach := lerpf(1.0, MARKSMAN_AIM, unit.data.position_skill(OperatorData.Position.MARKSMAN)) if distance > MARKSMAN_RANGE else 1.0
+	var drained := lerpf(1.0, Unit.LETHARGIC_AIM, unit.lethargy())
+	var chance := weapon.accuracy * skill * range_factor * nerve * steadiness * evasion * hurt * low * reach * drained * _surprise(target) * unit.status.aim() * _showing(target)
+	# A man who doesn't know you're there, close and standing still, is all but
+	# a sure thing whoever you are: no one's shooting back yet.
+	if is_drop_shot(target):
+		# Still his own state: flashed, hurt, shaken or drained, he misses anyway.
+		chance = maxf(chance, lerpf(DROP_HIT_MIN, DROP_HIT_MAX, unit.data.aim / 100.0) * range_factor * _showing(target) \
+				* nerve * hurt * drained * unit.status.aim())
+	return clampf(chance, 0.02, 0.98)
+
+
+## He hasn't seen and reacted to us yet: a shot into someone who doesn't know
+## we're there, or has his back to us, goes where it's meant to (SURPRISE_AIM).
+## Either side: the man with the drop has the edge.
+func _surprise(target: Unit) -> float:
+	var contact: Perception.Contact = target.perception.contacts.get(unit)
+	if contact and contact.visible and target.time - contact.first_seen >= target.perception.reaction_to(contact):
+		return 1.0
+	return SURPRISE_AIM
+
+
+## Close, unaware and keeping still: the drop (DROP_RANGE).
+func is_drop_shot(target: Unit) -> bool:
+	return _surprise(target) > 1.0 and unit.global_position.distance_to(target.global_position) < DROP_RANGE \
+			and target.get_real_velocity().length() < 1.0
 
 
 ## How much of him there is to hit over what's in the way: all, just the head, or
@@ -369,6 +528,8 @@ func friend_in_line(point: Vector3, standing_at := Vector3.INF) -> Unit:
 
 ## How the gun should be held right now.
 func _choose_carry() -> Carry:
+	if unit.brain.current is SuppressAction:
+		return Carry.UP
 	var fighting := _aim_target != null and is_instance_valid(_aim_target) and unit.brain.current is EngageAction \
 			and unit.perception.is_targeting(_aim_target)
 	var mate: Unit
@@ -379,10 +540,39 @@ func _choose_carry() -> Carry:
 		mate = _flagged()
 	if mate:
 		return Carry.HIGH if Flat.distance(mate.global_position, unit.global_position) < HIGH_READY_DISTANCE else Carry.LOW
-	if fighting or unit.perception.has_visible_enemy():
+	if fighting or unit.perception.has_visible_enemy() or _going_in():
 		return Carry.UP
 	var angle := unit.perception.angle_point
 	return Carry.UP if angle != Vector3.INF and unit.is_facing(angle, UP_DEGREES) else Carry.LOW
+
+
+## Going through a door, or about to: trained people have the gun up before they
+## see anyone, all the way to where they're going.
+func _going_in() -> bool:
+	if not unit.is_trained():
+		return false
+	var task := unit.cqb_task
+	match task.get("kind", ""):
+		"enter":
+			return not _mate_ahead()
+		"slice":
+			return true
+		"stack":
+			# The front two, once the door is open; the man covering a door
+			# being breached, before.
+			return task.has("watch") and (task.get("cover_door", false) or not (task.doorway as Doorway).has_closed_door()) \
+					and Flat.distance(unit.global_position, task.point) < RoomEntry.SLOT_ARRIVED
+	return false
+
+
+## One of ours is in front and moving about: the gun waits until he's out of the way.
+func _mate_ahead() -> bool:
+	var forward := Flat.of(unit.facing())
+	for other in unit.teammates():
+		var to := Flat.of(other.global_position - unit.global_position)
+		if to.length() < AHEAD_RANGE and rad_to_deg(forward.angle_to(to)) < AHEAD_DEGREES and not other.is_down():
+			return true
+	return false
 
 
 ## The squadmate the muzzle points at, or would sweep across on the way round to
@@ -418,24 +608,74 @@ func cease_fire() -> void:
 
 ## Metres from the round's path to the bystander.
 const MISS_RADIUS := 1.05
+## Past this range (m) a marksman of rank 5 hits this many times as often; each
+## hit that far is marksman XP.
+const MARKSMAN_RANGE := 12.0
+## A suppressor: seconds more to swing the gun, and how far its shots are heard
+## (share of an open shot) by gun. The carbine's round still cracks, and nothing
+## quiets a shotgun much.
+const SUPPRESSOR_SWING := 0.03
+const SUPPRESSED_HEARD := {&"pistol": 0.25, &"smg": 0.25, &"carbine": 0.5, &"shotgun": 0.6}
+const MARKSMAN_AIM := 1.4
+## A careful shot at a man in a teammate's clinch: this much longer on the sights,
+## this much likelier to hit, and at least this long between shots. Aim it takes.
+const CAREFUL_AIM := 0.45
+const CAREFUL_HIT := 1.3
+const CAREFUL_GAP := 0.5
+const CAREFUL_AIM_SKILL := 60
+## On the floor under a teammate: this share of the careful aim, and the trained hold
+## fire this long (s) to let him give up.
+const PINNED_AIM := 0.4
+const PINNED_GRACE := 2.0
 ## Hit chance against someone lying down.
 const DOWN_TARGET := 0.6
+## Suppressive fire (fire_blind): this share of the gun's rate, spread this far
+## (m) either side of the spot.
+const SUPPRESS_RATE := 0.5
+const SUPPRESS_SPREAD := 0.6
+## Down, and nothing pressing (is_finishing_shot): this hit chance against him
+## instead, this long more on the sights and between shots, and this share of
+## rounds aimed at the head (worst Aim to best).
+const FINISH_TARGET := 1.0
+const FINISH_AIM := 0.4
+const FINISH_GAP := 0.6
+const FINISH_HEAD_MIN := 0.35
+const FINISH_HEAD_MAX := 0.85
 
 
 func _fire(target: Unit) -> void:
 	ammo -= 1
 	_cooldown = 1.0 / weapon.fire_rate
 	fired.emit(weapon)
-	var hit := randf() < hit_chance(target)
-	var showing := Ballistics.exposed(unit, target, Wounds.roll(unit, target))
+	var quiet := is_suppressed()
+	Sfx.play(unit, Sfx.gun_name(weapon, unit.training, quiet))
+	var careful := is_careful_shot(target)
+	var finishing := is_finishing_shot(target)
+	if careful:
+		_cooldown = maxf(_cooldown, CAREFUL_GAP)
+		_aim_time = ready_time()
+	if finishing:
+		_cooldown = maxf(_cooldown, FINISH_GAP)
+		_aim_time = ready_time()
+	var hit := randf() < minf(hit_chance(target) * (CAREFUL_HIT if careful else 1.0), 0.98)
+	var head := careful or finishing and randf() < lerpf(FINISH_HEAD_MIN, FINISH_HEAD_MAX, unit.data.aim / 100.0) \
+			or is_drop_shot(target) and randf() < lerpf(DROP_HEAD_MIN, DROP_HEAD_MAX, unit.data.aim / 100.0)
+	var showing := Ballistics.exposed(unit, target, Wounds.Zone.HEAD if head else Wounds.roll(unit, target))
 	var zone := showing as Wounds.Zone if showing >= 0 else Wounds.Zone.CHEST
 	var from := Ballistics.origin(unit)
 	# The dice say whether it's good. Where it goes from there is up to what's in the way.
 	var landed := Ballistics.trace(unit, from, Ballistics.aim_point(target, zone)) if hit \
 			else Ballistics.trace(unit, from, Ballistics.wide(unit, target), target)
-	var struck: Unit = landed.body
-	if struck == target:
+	if landed.body == target:
 		landed.zone = zone
+	_release(from, landed, target, quiet)
+
+
+## What a round does once it's on its way: the tracer or paint, the noise, the
+## near misses it suppresses and whoever it hits. `target` is who it was meant
+## for (null: a spot, SuppressAction).
+func _release(from: Vector3, landed: Dictionary, target: Unit, quiet: bool) -> void:
+	var struck: Unit = landed.body
 	var muzzle := from + unit.facing() * 0.6
 	var end: Vector3 = landed.point
 	if unit.training:
@@ -443,8 +683,13 @@ func _fire(target: Unit) -> void:
 	else:
 		Tracer.spawn(unit.get_parent(), muzzle, end)
 		Impact.show_at(unit.get_parent(), landed)
-	Hearing.gunfire(unit)
-	target.notice_shot(unit, struck != target)
+		if landed.body or landed.object:
+			Sfx.play(unit, &"hit_body" if landed.body else &"hit_wall", landed.point)
+	Hearing.gunfire(unit, SUPPRESSED_HEARD.get(weapon.id, 0.5) if quiet else 1.0)
+	for door: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):
+		door.note_round(muzzle, end)
+	if target:
+		target.notice_shot(unit, struck != target)
 	for other: Unit in unit.get_tree().get_nodes_in_group(&"units"):
 		if other == unit or other == target or other == struck:
 			continue
@@ -456,5 +701,26 @@ func _fire(target: Unit) -> void:
 		if struck != target:
 			struck.notice_shot(unit, false)
 		struck.take_hit(weapon.damage, landed.zone, unit)
+		if target and struck == target and unit.global_position.distance_to(target.global_position) > MARKSMAN_RANGE:
+			unit.earn(OperatorData.Position.MARKSMAN, 1)
 		if not unit.is_enemy(struck):
 			cease_fire()
+
+
+## A round sent at a spot, not a man (SuppressAction): somewhere around `point`,
+## SUPPRESS_SPREAD m either way. It goes on past it and finds whoever is in the
+## way; near misses keep heads down. False if the gun isn't ready.
+func fire_blind(point: Vector3) -> bool:
+	if weapon == null or ammo <= 0 or is_busy() or _cooldown > 0.0 or not is_up() \
+			or unit.is_held() or unit.holding or unit.is_stunned() or unit.is_down() or friend_in_line(point) != null:
+		return false
+	ammo -= 1
+	_cooldown = 1.0 / (weapon.fire_rate * SUPPRESS_RATE)
+	fired.emit(weapon)
+	var quiet := is_suppressed()
+	Sfx.play(unit, Sfx.gun_name(weapon, unit.training, quiet))
+	var from := Ballistics.origin(unit)
+	var across := Flat.of(point - from).normalized().cross(Vector3.UP)
+	var aim := point + across * randf_range(-SUPPRESS_SPREAD, SUPPRESS_SPREAD) + Vector3.UP * randf_range(-0.4, 0.4)
+	_release(from, Ballistics.trace(unit, from, aim), null, quiet)
+	return true

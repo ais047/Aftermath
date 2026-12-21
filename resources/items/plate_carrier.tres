@@ -4,6 +4,8 @@
 
 [resource]
 script = ExtResource("1_script")
+coverage = 0.8
+rifle_rated = true
 id = &"plate_carrier"
 display_name = "Plate Carrier"
 slot = 2

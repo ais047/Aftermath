@@ -32,6 +32,16 @@ const HUNT_INTERVAL := 10.0
 
 ## Who the hostiles are on this map (empty: ordinary suspects).
 @export var hostile_type: HostileTypeData
+## Closed doors to the outside are locked, as on almost any building. Turn it
+## off for places that aren't (a trap house, somewhere wide open).
+@export var exterior_doors_locked := true
+## Share of hostiles with no gun showing, when the map has no hostile_type, and
+## the share of those with a handgun hidden on them.
+const SUSPECT_UNARMED := 0.1
+const FUGITIVE_UNARMED := 0.5
+const CONCEALED := 0.5
+## The job is bringing fugitives in (an escape fails it).
+var fugitives_job := false
 
 @export_group("Practice")
 ## Fewest and most hostiles in a practice run (PracticeRun). Zero: a real
@@ -50,6 +60,10 @@ const HUNT_INTERVAL := 10.0
 var operators: Array[Unit] = []
 var hostiles: Array[Unit] = []
 var autoplay := false
+## The AI plays the mission (AiCommander), with the HUD there for the player to
+## watch and step in: every mission but the prologue, unless autoplay drives it.
+var ai_command := false
+var commander: AiCommander
 var posture := Posture.Kind.DYNAMIC
 
 ## Fog of war (off in autoplay, where nobody is watching).
@@ -103,6 +117,7 @@ func _ready() -> void:
 		GameState.ensure_campaign()
 	_rng = _practice.rng if _practice else GameState.rng
 	autoplay = GameState.autoplay or "--autoplay" in OS.get_cmdline_user_args()
+	ai_command = not tutorial and not autoplay and (AiCommander.headless_too or DisplayServer.get_name() != "headless")
 	if not tutorial and _practice == null and GameState.active_contract == null:
 		# Testing convenience when this scene is run directly (F6): sign the
 		# first contract and hire a squad (a new company has nobody).
@@ -127,17 +142,32 @@ func _ready() -> void:
 	# Behind the rest of the HUD.
 	$UI.move_child(speech, 0)
 	if not autoplay:
-		var extra: Array = [] if tutorial else [["Esc", "main menu"], ["R", "new run"], ["F", "show everyone"]] if _practice else [["Esc", "abort the mission"]]
+		var extra: Array = [] if tutorial else [["Esc", "main menu"], ["R", "new run"], ["F", "show everyone"], ["T", "squad tactics"], ["I", "diagnosis"]] if _practice else [["Esc", "abort the mission"]]
+		if ai_command:
+			extra = extra + [["Y", "AI / your command"], ["[ ]", "game speed"], ["B", "body cam"], ["N", "next body cam"]]
 		$UI.add_child(ControlsHelp.new(extra))
+		if _practice:
+			$UI.add_child(_practice.make_selector())
+			# The diagnosis test: what's going on inside everyone's head.
+			var diagnosis := DiagnosisPanel.new()
+			$UI.add_child(diagnosis)
+			diagnosis.setup(self)
+			if _practice.needs_setup():
+				$UI.add_child(_practice.make_setup())
+	if _practice and not _practice.ready_to_go and (autoplay or not _practice.needs_setup()):
+		_practice.start()
 	squad_command.abort_requested.connect(_on_abort_requested)
 	get_tree().process_frame.connect(_update_status)
 	Events.gunfire.connect(_on_gunfire)
 	await _bake_navigation()
 	# Doors go in after the bake, so paths run through doorways and units
 	# open or breach the doors when they get there.
+	_lock_outside_doors()
 	for doorway in get_tree().get_nodes_in_group(&"doorways"):
 		(doorway as Doorway).build_door()
 	clearance.build(get_world_3d().navigation_map)
+	if _practice and not _practice.ready_to_go:
+		await _practice.setup_done
 	if tutorial:
 		_spawn_player_character()
 	else:
@@ -149,12 +179,37 @@ func _ready() -> void:
 		operators[i].squad_number = i + 1
 	squad_command.setup(operators, coordinator)
 	cqb.setup(operators, posture, clearance)
+	cqb.hostiles = hostiles
 	coordinator.route_completed.connect(_on_route_completed)
-	coordinator.setup(operators, _route_points() if autoplay else ([] as Array[Vector3]))
-	if not autoplay:
-		# The squad starts as one team; the player can split it (G / U).
-		if operators.size() > 1:
+	# The AI commander plays both kinds (the route is only a fallback for a map
+	# with no rooms to clear).
+	coordinator.setup(operators, _route_points() if autoplay and get_tree().get_nodes_in_group(&"rooms").is_empty() else ([] as Array[Vector3]))
+	if autoplay and not tutorial:
+		# Even one man alone: the commander only gives orders to teams.
+		if not operators.is_empty():
 			coordinator.make_team(operators)
+		commander = AiCommander.new()
+		add_child(commander)
+		commander.setup(self)
+	if not autoplay:
+		# The squad starts as one team; the player can split it (G / U). One man
+		# alone is a team only for the AI commander, which orders teams.
+		if operators.size() > 1 or ai_command and operators.size() == 1:
+			coordinator.make_team(operators)
+		if ai_command:
+			commander = AiCommander.new()
+			add_child(commander)
+			commander.setup(self)
+			squad_command.order_issued.connect(func(_queued: bool) -> void: commander.take_over())
+			commander.command_changed.connect(func(ai: bool) -> void:
+				show_alert("AI in command" if ai else "You have command"))
+			var cam := BodyCam.new()
+			$UI.add_child(cam)
+			# The camera goes where the body cam is looking.
+			cam.watching.connect(func(unit: Unit) -> void:
+				if unit:
+					camera_rig.follow([unit]))
+			cam.setup(squad_command, operators)
 		squad_command.selection_changed.connect(func() -> void: camera_rig.follow(squad_command.selected))
 		var bar := SquadBar.new()
 		$UI.add_child(bar)
@@ -207,8 +262,9 @@ func _update_status() -> void:
 		threat = "Fugitive: %s" % _fugitive_status()
 	if rehearsal:
 		title = "REHEARSAL: " + title
-	status_label.text = "%s\n%s tempo   ·   Operators %d/%d   ·   %s   ·   Cleared %d%%" % [
-		title, Posture.display_name(posture), _alive(operators), operators.size(), threat, roundi(clearance.progress() * 100.0)]
+	status_label.text = "%s\n%s tempo   ·   Operators %d/%d   ·   %s   ·   Cleared %d%%%s" % [
+		title, Posture.display_name(posture), _alive(operators), operators.size(), threat, roundi(clearance.progress() * 100.0),
+		"   ·   " + commander.status() if commander else ""]
 
 
 ## Someone got back into a room we'd cleared: it goes dark again, and whoever is
@@ -266,14 +322,29 @@ func _bake_navigation() -> void:
 func _spawn_operators() -> void:
 	var squad := _practice.squad() if _practice else GameState.mission_squad()
 	var spawns := operator_spawns.get_children()
-	for i in mini(squad.size(), spawns.size()):
+	for i in (squad.size() if _practice else mini(squad.size(), spawns.size())):
 		var op := squad[i]
 		var rehearsed := not rehearsal and op in GameState.rehearsed
 		var unit := _spawn_unit(Training.rehearsed(op) if rehearsed else op,
-			GameState.build_run_loadout(op), Unit.Team.OPERATORS, spawns[i])
+			GameState.build_run_loadout(op), Unit.Team.OPERATORS, spawns[i] if i < spawns.size() else _extra_spawn(spawns, i))
 		unit.rehearsed = rehearsed
 		_roster_entry[unit] = op
 		operators.append(unit)
+
+
+## A spot for operator `index` past the map's spawn spots (a big practice squad):
+## the same file again, a row further back each time round, on the floor.
+func _extra_spawn(spawns: Array, index: int) -> Marker3D:
+	var base := spawns[index % spawns.size()] as Node3D
+	var step := Vector3(0, 0, 1.3)
+	if spawns.size() >= 3:
+		step = (spawns[2] as Node3D).global_position - (spawns[0] as Node3D).global_position
+	var marker := Marker3D.new()
+	add_child(marker)
+	marker.global_transform = base.global_transform
+	var wanted := base.global_position + step * 2.0 * floorf(index / float(spawns.size()))
+	marker.global_position = NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, wanted)
+	return marker
 
 
 func _make_alert_label() -> void:
@@ -294,7 +365,12 @@ func _on_gunfire(shooter: Unit) -> void:
 	if shooter.team != Unit.Team.HOSTILES or _finished:
 		return
 	var room := Room.find_at(get_tree().get_nodes_in_group(&"rooms"), shooter.global_position)
-	_alert_label.text = "Shots fired: %s" % (room.display_name if room and room.display_name != "" else "nearby")
+	show_alert("Shots fired: %s" % (room.display_name if room and room.display_name != "" else "nearby"))
+
+
+## A line across the top of the screen for a few seconds.
+func show_alert(text: String) -> void:
+	_alert_label.text = text
 	_alert_label.reset_size()
 	_alert_label.position.x = (get_viewport().get_visible_rect().size.x - _alert_label.size.x) * 0.5
 	_alert_time = 3.0
@@ -325,8 +401,9 @@ func _spawn_hostiles() -> void:
 		else mini(tutorial_hostile_count, spawns.size()) if tutorial else spawns.size()
 	if _practice:
 		quality = PracticeRun.HOSTILE_QUALITY
-		count = mini(_rng.randi_range(practice_hostiles.x, practice_hostiles.y), spawns.size())
+		count = mini(_practice.hostiles_wanted(practice_hostiles), spawns.size())
 	var fugitives := contract != null and contract.fugitive
+	fugitives_job = fugitives
 	if fugitives:
 		# Fugitives hide: hide spots first.
 		spawns.sort_custom(func(a: Node, b: Node) -> bool:
@@ -344,10 +421,39 @@ func _spawn_hostiles() -> void:
 		data.callsign = "Role player" if rehearsal else "Gunman" if tutorial else "Fugitive" if fugitives else hostile_type.label if hostile_type else "Suspect"
 		if hostile_type:
 			data.set_stat(&"composure", data.composure + hostile_type.nerve)
-		data.loadout = Recruitment.hostile_loadout(_rng, gear, hostile_type)
+		if _practice:
+			_practice.toughen(data)
+		data.loadout = _practice.matched_kit(i) if _practice and PracticeRun.matched_gear else Recruitment.hostile_loadout(_rng, gear, hostile_type)
+		# Some show no gun: a few of those have a handgun tucked away.
+		var hidden: WeaponData = null
+		var bare: float = hostile_type.unarmed if hostile_type else (FUGITIVE_UNARMED if fugitives else SUSPECT_UNARMED)
+		if _practice and PracticeRun.unarmed_gunmen:
+			bare = maxf(bare, PracticeRun.UNARMED_SHARE)
+		if not tutorial and not rehearsal and not (_practice and PracticeRun.matched_gear) and _rng.randf() < bare:
+			data.loadout.primary = null
+			data.loadout.secondary = null
+			if _rng.randf() < (hostile_type.concealed if hostile_type else CONCEALED):
+				hidden = ItemCatalog.get_item(&"pistol") as WeaponData
 		var unit := _spawn_unit(data, data.loadout, Unit.Team.HOSTILES, spawns[i], fugitives)
+		unit.hidden_gun = hidden
 		hostiles.append(unit)
 		unit.custody_changed.connect(_on_custody_changed)
+
+
+## A closed door with a room on only one side leads outside: locked
+## (exterior_doors_locked). Not in the prologue: you have nothing to breach with.
+func _lock_outside_doors() -> void:
+	if not exterior_doors_locked or tutorial:
+		return
+	var rooms := get_tree().get_nodes_in_group(&"rooms")
+	for node in get_tree().get_nodes_in_group(&"doorways"):
+		var doorway := node as Doorway
+		if doorway.door != Doorway.DoorKind.CLOSED:
+			continue
+		var one := Room.find_at(rooms, doorway.global_position + doorway.normal() * 0.8)
+		var other := Room.find_at(rooms, doorway.global_position - doorway.normal() * 0.8)
+		if (one == null) != (other == null):
+			doorway.door = Doorway.DoorKind.LOCKED
 
 
 ## Shuffles with the mission's RNG so runs are reproducible from one seed.
@@ -435,7 +541,9 @@ func _on_custody_changed(_unit: Unit) -> void:
 func _check_end() -> void:
 	if _finished:
 		return
-	if hostiles.any(func(u: Unit) -> bool: return u.custody == Unit.Custody.ESCAPED):
+	# A fugitive getting away is the job failed; a man who bolted from a raid
+	# is just gone.
+	if fugitives_job and hostiles.any(func(u: Unit) -> bool: return u.custody == Unit.Custody.ESCAPED):
 		_finish(false, "The fugitive got away.")
 	elif _alive(hostiles) == 0:
 		_finish(true)

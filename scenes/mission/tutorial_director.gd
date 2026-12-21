@@ -287,6 +287,7 @@ func _shots_inside() -> void:
 	for hostile: Unit in mission.hostiles:
 		if not hostile.is_dead and not hostile.dormant:
 			Hearing.gunfire(hostile)
+			Sfx.play(hostile, Sfx.gun_name(hostile.weapon.weapon, false))
 			return
 
 
@@ -432,6 +433,7 @@ func _release_second_shooter() -> void:
 		return
 	_second_shooter.set_dormant(false)
 	Hearing.gunfire(_second_shooter)
+	Sfx.play(_second_shooter, Sfx.gun_name(_second_shooter.weapon.weapon, false))
 
 
 # --- The car and the officer ----------------------------------------------------

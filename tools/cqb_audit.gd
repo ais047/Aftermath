@@ -6,9 +6,15 @@ extends SceneTree
 ## One CQB line per raid and a TOTAL with:
 ## - lost, hurt: operators killed, damage taken
 ## - funnel: seconds somebody stood still in a doorway into an unchecked room
+## - through: seconds from a metre short of the door to 0.8 m past it, going in
+## - door hits: rounds taken in that stretch, per raid
 ## - gap: seconds from the first man in to the second
 ## - alone: seconds somebody was the only one in an unchecked room
 ## - open: share of the time that a dangerous angle in view had no gun on it
+## - left: seconds such an angle had been open for over LEFT_AFTER: not just a turn
+##   in progress, nobody was seeing to it
+## - ready: how far up the gun was (0-1) as people came through the door, those taking
+##   a corner (one and two, going in loud) / everyone else. "-": nobody did
 ## - first: share of fights in which we fired first
 ## - bunched: seconds two people stood closer than 0.6 m
 ## - crossed: seconds a gun up pointed at a teammate within 4 m
@@ -16,10 +22,15 @@ extends SceneTree
 
 const APPROACHES := {"quiet": 1, "loud": 2, "rush": 3}
 const LIMIT := 60 * 300
+const LEFT_AFTER := 1.2
 
 var _sum := {}
 ## What they were doing meanwhile: measure -> { doing: times }.
 var _why := {}
+## Doorway -> how long nobody has had a gun on it.
+var _open_for := {}
+## Unit -> when he came within a metre of the door he's going in by.
+var _at_door := {}
 
 
 func _initialize() -> void:
@@ -28,6 +39,11 @@ func _initialize() -> void:
 
 func _add(key: String, amount: float) -> void:
 	_sum[key] = _sum.get(key, 0.0) + amount
+
+
+func _ready(which: String) -> String:
+	var count: float = _sum.get("readies" + which, 0.0)
+	return "%.2f" % (_sum["ready" + which] / count) if count > 0.0 else "-"
 
 
 func _because(key: String, units: Array) -> void:
@@ -64,15 +80,15 @@ func _run() -> void:
 		mission.queue_free()
 		await process_frame
 	var runs: float = _sum.runs
-	print("TOTAL %s %s won %d/%d lost %d hurt %.0f time %.0f | funnel %.1f gap %.2f alone %.1f open %.0f%% first %.0f%% bunched %.1f crossed %.1f ours %d" % [args[0],
+	print("TOTAL %s %s won %d/%d lost %d hurt %.0f time %.0f | funnel %.1f through %.2f door hits %.1f gap %.2f alone %.1f open %.0f%% left %.1f ready %s/%s first %.0f%% bunched %.1f crossed %.1f ours %d" % [args[0],
 		args[4] if args.size() > 4 else "loud", _sum.get("won", 0), runs, _sum.get("lost", 0), _sum.get("hurt", 0) / runs, _sum.time / runs,
-		_sum.get("funnel", 0) / runs, _sum.get("gap", 0) / maxf(1, _sum.get("gaps", 0)), _sum.get("alone", 0) / runs,
-		100.0 * _sum.get("open", 0) / maxf(1, _sum.get("near", 0)), 100.0 * _sum.get("ours", 0) / maxf(1, _sum.get("fights", 0)),
+		_sum.get("funnel", 0) / runs, _sum.get("through", 0) / maxf(1, _sum.get("throughs", 0)), _sum.get("door hits", 0) / runs, _sum.get("gap", 0) / maxf(1, _sum.get("gaps", 0)), _sum.get("alone", 0) / runs,
+		100.0 * _sum.get("open", 0) / maxf(1, _sum.get("near", 0)), _sum.get("left", 0) / runs, _ready("0"), _ready("1"), 100.0 * _sum.get("ours", 0) / maxf(1, _sum.get("fights", 0)),
 		_sum.get("bunched", 0) / runs, _sum.get("crossed", 0) / runs, _sum.get("blue", 0)])
 	for key in _why:
 		var doing: Array = _why[key].keys()
 		doing.sort_custom(func(a, b) -> bool: return _why[key][a] > _why[key][b])
-		print("WHY %s %s: %s" % [args[0], key, ", ".join(doing.slice(0, 7).map(func(d): return "%s %d" % [d, _why[key][d]]))])
+		print("WHY %s %s: %s" % [args[0], key, ", ".join(doing.slice(0, 9).map(func(d): return "%s %d" % [d, _why[key][d]]))])
 	quit()
 
 
@@ -97,6 +113,8 @@ func _play(mission, approach: int, won: Array, map: String, trial: int) -> void:
 	for unit in ops:
 		unit.died.connect(_on_death.bind(unit, map, trial))
 		unit.damaged.connect(func(amount, source) -> void:
+			if _at_door.has(unit):
+				_add("door hits", 1)
 			if source and source.team == 0:
 				_add("blue", 1)
 				print("BLUE %s %d by %s doing %s nerve %d, %.0f damage" % [map, trial, source.data.callsign, source.brain.current_label(), source.nerve.stage, amount]))
@@ -183,6 +201,27 @@ func _sample(mission, up: Array, rooms: Array, doorways: Array, entered: Diction
 			if unit.global_position.distance_to(up[j].global_position) < 0.6:
 				_add("bunched", 0.1)
 				_because("bunched", [unit, up[j]])
+				var still: bool = unit.get_real_velocity().length() < 0.2 and up[j].get_real_velocity().length() < 0.2
+				var pair := [unit.brain.current_label(), up[j].brain.current_label()]
+				pair.sort()
+				_note("bunched how", "%s %s" % [" + ".join(pair), "standing" if still else "moving"])
+		var task: Dictionary = unit.cqb_task
+		if task.get("kind", "") == "enter" and not task.has("through"):
+			var past: float = (unit.global_position - task.doorway.global_position).dot(task.into)
+			if past > -1.0 and not _at_door.has(unit):
+				_at_door[unit] = now
+			elif past > 0.8 and _at_door.has(unit):
+				task.through = true
+				_add("through", now - _at_door[unit])
+				_add("throughs", 1)
+				_at_door.erase(unit)
+		elif _at_door.has(unit):
+			_at_door.erase(unit)
+		if task.get("kind", "") == "enter" and not task.has("audited") and (unit.global_position - task.doorway.global_position).dot(task.into) > 0.0:
+			task.audited = true
+			var which := "0" if task.corner != Vector3.INF else "1"
+			_add("ready" + which, unit.weapon.readiness)
+			_add("readies" + which, 1)
 		if unit.weapon.readiness > 0.6:
 			for mate in up:
 				if mate != unit and mate.global_position.distance_to(unit.global_position) < 4.0 and unit.is_facing(mate.global_position, 7.0):
@@ -198,11 +237,40 @@ func _sample(mission, up: Array, rooms: Array, doorways: Array, entered: Diction
 			if doorway.global_position.distance_to(unit.global_position) < 7.0 and angles.leads_to_danger(doorway, unit.global_position) \
 					and angles.sees_door(unit, unit.eye_position(), doorway):
 				seen[doorway] = true
+	for doorway in doorways:
+		if not seen.has(doorway):
+			_open_for.erase(doorway)
 	for doorway in seen:
 		_add("near", 1)
 		if not up.any(func(u): return u.is_facing(doorway.global_position, 20.0) and mission.clearance.angles.sees_door(u, u.eye_position(), doorway)):
 			_add("open", 1)
-			_because("open", up.filter(func(u): return mission.clearance.angles.sees_door(u, u.eye_position(), doorway)))
+			var could: Array = up.filter(func(u): return mission.clearance.angles.sees_door(u, u.eye_position(), doorway))
+			_because("open", could)
+			_open_for[doorway] = _open_for.get(doorway, 0.0) + 0.1
+			if _open_for[doorway] > LEFT_AFTER:
+				_add("left", 0.1)
+				for unit in could:
+					_note("left", "%s, %s" % [unit.brain.current_label(), _excuse(unit, doorway)])
+		else:
+			_open_for.erase(doorway)
+
+
+func _note(key: String, what: String) -> void:
+	_why.get_or_add(key, {})[what] = _why[key].get(what, 0) + 1
+
+
+## What someone who could watch this door has instead.
+func _excuse(unit, doorway) -> String:
+	if unit.perception.has_visible_enemy():
+		return "enemy in sight"
+	var point: Vector3 = unit.perception.angle_point
+	if point == Vector3.INF:
+		return "no angle"
+	if point.distance_to(doorway.global_position) < 1.3:
+		return "picked it, not aiming there"
+	if unit.is_facing(point, 20.0):
+		return "on another angle"
+	return "looking elsewhere"
 
 
 ## A hostile opened a fight: what the man he shot at was doing.

@@ -56,15 +56,68 @@ extends Node
 ## order clears only the stretch near the clicked point (RoomEntry.AREA_RADIUS), and
 ## only "enough" of it (60–90% by Tactics).
 
-## One bounded reset per entry. A fresh player order can always cancel it.
+## Backed off the door (REGROUP): at least this long (s) before going again. At
+## most MAX_REGROUPS times an entry. A fresh player order can always cancel it.
 const RESET_SECONDS := 1.6
+const MAX_REGROUPS := 3
+## Backed off under fire: with a flashbang, it goes in once they've had this long
+## (s) to get off the door; without, they wait until no round has come near any
+## of them or through the doorway for CALM_FOR s. Still pinned after REGROUP_LIMIT s, they give up on
+## the door and hold where they are.
+const FLASH_SETTLE := 0.8
+const CALM_FOR := 2.0
+## A green team at the door (RoomEntry.green, at full green): chance the next
+## man hangs back (up to GREEN_HESITATE_TIME s), or crowds in on the last one's
+## heels.
+const GREEN_HESITATE := 0.45
+const GREEN_HESITATE_TIME := 1.6
+const GREEN_CROWD := 0.3
+## Throwing a flashbang (_flash_aim): how far it can land off where it was
+## meant to (m), low to high Tactics of the thrower; the chance (at Tactics 0,
+## none from FRAME_FREE up) it hits the frame and drops in the doorway.
+const THROW_ERROR_LOW := 2.5
+const THROW_ERROR_HIGH := 0.25
+const FRAME_CHANCE := 0.45
+const FRAME_FREE := 50.0
+## Seconds a team with no Tactics stands at the door after their flashbang goes
+## off (falls off with the square of what they lack: about 0.2 s at Tactics
+## 75, none at 95). Flashbang.STUN is short, so the slow waste it.
+const FLASH_LAG := 2.0
+## Good throwers put it this far short of a man they know is there (m).
+const SHORT_OF := 1.0
+## Rationing flashbangs (flash_worth): from Tactics RATION_FROM they start to
+## think about it, fully at RATION_FULL. A hostile seen or heard in a room in the
+## last KNOWN_FOR s means someone's there; LOUD_ODDS raises the odds for
+## LOUD_MEMORY s after the raid made a noise (they'll be waiting).
+const RATION_FROM := 30.0
+const RATION_FULL := 70.0
+const KNOWN_FOR := 20.0
+const LOUD_ODDS := 1.5
+const LOUD_MEMORY := 60.0
+## Rounds through the doorway (Doorway.fire_through) still counted as fire on it.
+const CALM_FIRE := 0.5
+const REGROUP_LIMIT := 25.0
 ## Time to work round an open doorway from outside, and what's left of it on a
 ## Dynamic mission. Someone in there stops it, for this long (s) at most: he's
 ## shot at from the edge of the door, not from the middle of it.
 const PIE_SECONDS := 1.3
 const PIE_QUICK := 0.5
 const PIE_FIGHT := 5.0
-const BACKSTEP := 1.5
+## Professionals don't trade shots from in front of the door for long: once shot at
+## there, this long (s) and they go in (or put a flashbang in first).
+const PRO_PIE_FIGHT := 1.2
+## Professionals stand this far back (m) from an open door, and come right
+## across it, so the pie takes in more of the room.
+const PIE_BACK := 1.2
+const PRO_PIE_BACK := 1.7
+## The widest pie (m back from the door), for the best: the further back,
+## the wider the angle and the more of the room seen from cover. Between
+## PIE_BACK at Unit.TRAINED and this at 100 Tactics.
+const WIDE_PIE_BACK := 2.2
+const PIE_END := -0.35
+const PRO_PIE_END := -0.95
+## Two people in a stack swap places if it saves them this much walking (m²).
+const SWAP_GAIN := 0.8
 ## Path distance ahead checked for doorway crossings.
 const LOOKAHEAD := 7.0
 ## The first operator this close to the door starts the entry.
@@ -97,9 +150,16 @@ const LOSS_PRESSURE := 0.3
 const CALL_INTERVAL := 1.2
 ## Give up waiting for a flashbang after this long.
 const FLASH_TIMEOUT := 3.0
+## No flashbang goes in with one of ours this close (m) to where it lands.
+const FLASH_CLEAR := 3.0
+## A professional team's second man is through the door this soon (s) after the first.
+const PRO_GAP := 0.4
 
 var posture := Posture.Kind.DYNAMIC
 var operators: Array[Unit] = []
+## Everyone the squad is up against (Mission.hostiles), on stage or not yet:
+## the squad knows how many there are (the status bar), not where.
+var hostiles: Array[Unit] = []
 var entries: Array[RoomEntry] = []
 var callouts := Callouts.new()
 
@@ -139,7 +199,14 @@ func _physics_process(delta: float) -> void:
 	_detect()
 	_detect_sweeps()
 	for entry in entries.duplicate():
-		_update(entry, delta)
+		# A drilled team that knows each other gets through every step of it
+		# faster (Unit.cohesion_pace), not just the walking.
+		_update(entry, delta * _entry_pace(entry))
+	var handled: Array[Doorway] = []
+	for entry in entries:
+		if entry.doorway and entry.phase < RoomEntry.Phase.HOLD:
+			handled.append(entry.doorway)
+	_clearance.angles.share_doors(operators, _doorways, handled, delta)
 
 
 # --- Quiet or loud ---------------------------------------------------------------
@@ -405,6 +472,7 @@ func _join(entry: RoomEntry, unit: Unit) -> void:
 		var door := entry.doorway.global_position
 		entry.members.sort_custom(func(a: Unit, b: Unit) -> bool:
 			return Flat.distance(a.global_position, door) < Flat.distance(b.global_position, door))
+		entry.split = entry.can_split(_clearance, _doorways)
 		entry.assign_stack_slots()
 	else:
 		# Late to a breach in progress: take the next slot, leave the rest be.
@@ -444,13 +512,34 @@ func _update(entry: RoomEntry, delta: float) -> void:
 		_finish(entry)
 		return
 	var settings := Posture.settings(entry.pace())
-	if _taking_fire(entry) and not _pushes_on(entry):
-		_regroup(entry)
+	if _taking_fire(entry):
+		# Pinned down at the door with nobody through it yet: nobody stands in
+		# that, and whoever was on his way in comes back. Otherwise it's the
+		# push-on call.
+		if not _anyone_through(entry) and (_door_under_fire(entry) or entry.members.any(_pinned_at_door.bind(entry))):
+			_regroup(entry, true)
+		elif not _pushes_on(entry):
+			_regroup(entry)
 	match entry.phase:
 		RoomEntry.Phase.REGROUP:
-			if entry.phase_time > RESET_SECONDS:
-				entry.assign_stack_slots()
+			if entry.doorway.fire_through() > CALM_FIRE:
+				entry.calm_since = entry.phase_time
+			var calm := entry.phase_time - entry.calm_since > CALM_FOR \
+					and entry.members.all(func(unit: Unit) -> bool: return unit.time - unit.last_shot_at_time > CALM_FOR)
+			if entry.phase_time > FLASH_SETTLE and not entry.quiet and Posture.settings(entry.pace()).flash \
+					and entry.flash_thrower() != null and not _ours_near(entry.flash_target(), entry.room):
+				# Counter it: a flashbang in, and go on the bang.
+				entry.stage = ""
+				entry.flash_done = false
 				entry.set_phase(RoomEntry.Phase.BREACH)
+				entry.assign_stack_slots()
+			elif calm and entry.phase_time > RESET_SECONDS:
+				entry.set_phase(RoomEntry.Phase.BREACH)
+				entry.assign_stack_slots()
+			elif entry.phase_time > REGROUP_LIMIT:
+				# They won't let up: hold here, and it's the player's call.
+				_finish(entry)
+				return
 		RoomEntry.Phase.SLICE:
 			_slice(entry, delta)
 		RoomEntry.Phase.STACK:
@@ -458,6 +547,7 @@ func _update(entry: RoomEntry, delta: float) -> void:
 			if _clearance.is_clear(entry.room):
 				_finish(entry)
 				return
+			_untangle(entry)
 			# Top off in the stack, and the stack doesn't go until everyone's
 			# weapon is up: nobody goes through a door mid-reload.
 			var all_stacked := true
@@ -477,22 +567,47 @@ func _update(entry: RoomEntry, delta: float) -> void:
 					entry.members.back().call_out([Callouts.Call.STACKED])
 		RoomEntry.Phase.BREACH:
 			if _update_breach(entry, delta):
-				entry.assign_stack_slots()
-				# A door that was open anyway is worked from outside first. One
-				# they have just kicked in loses the surprise by waiting.
+				# A door that was open anyway is worked from outside first, going
+				# quietly or deliberately. One they have just kicked in loses the
+				# surprise by waiting, and a dynamic entry with no flashbang goes
+				# straight in.
+				# Pie is the safe way: from the edge, with cover, backing off if it
+				# gets heavy. Trained teams also pie a room they know has an armed
+				# man in it when there's no flashbang to put in first.
 				if entry.average_tactics() >= Unit.TRAINED / 100.0 and not entry.flash_done \
-						and (entry.quiet or not entry.forced):
+						and (entry.quiet or not entry.forced and entry.pace() == Posture.Kind.DELIBERATE \
+							or not entry.hasty and _someone_in(entry) and entry.flash_thrower() == null):
 					entry.set_phase(RoomEntry.Phase.SLICE)
 				else:
 					entry.set_phase(RoomEntry.Phase.ENTER)
+				entry.assign_stack_slots()
 		RoomEntry.Phase.ENTER:
+			# Where the unseen is: the pros judge it at the door, and anyone who
+			# has just pied it knows which side he hasn't seen (the J-hook).
+			if (entry.is_pro() or entry.sliced) and entry.released == 0:
+				var along := entry.doorway.tangent()
+				var one := _clearance.unseen_beyond(entry.room, entry.doorway.global_position, along)
+				var other := _clearance.unseen_beyond(entry.room, entry.doorway.global_position, -along)
+				entry.unknown_side = signf(one - other)
 			var gap: float = maxf(settings.entry_interval, 0.01)
-			# In hard, number two is right on number one's heels.
-			var head_start := 0.0 if entry.quiet else gap * (1.0 - VIOLENT_GAP)
-			var due := int((entry.phase_time + head_start) / gap) + 1
+			if entry.is_pro():
+				gap = minf(gap, PRO_GAP)
+			# In hard (or professionals at any pace), number two is right on number one's heels.
+			var head_start := gap * (1.0 - VIOLENT_GAP) if not entry.quiet or entry.is_pro() else 0.0
+			var due := int((entry.phase_time - entry.fumble + head_start) / gap) + 1
+			var green := entry.green()
 			while entry.released < mini(due, entry.members.size()):
 				entry.send_in(entry.released)
 				entry.released += 1
+				# Green: "Who's going?": the next man hangs back a moment, or two
+				# crowd the door at once.
+				if green > 0.0 and entry.released < entry.members.size():
+					var roll := randf()
+					if roll < GREEN_HESITATE * green:
+						entry.fumble += randf_range(0.4, GREEN_HESITATE_TIME) * green
+					elif roll < (GREEN_HESITATE + GREEN_CROWD) * green:
+						entry.send_in(entry.released)
+						entry.released += 1
 				# Those left outside move up: the next two have the door now.
 				for i in range(entry.released, mini(entry.released + RoomEntry.FRONT, entry.members.size())):
 					var task := entry.members[i].cqb_task
@@ -519,8 +634,11 @@ func _update(entry: RoomEntry, delta: float) -> void:
 
 
 func _taking_fire(entry: RoomEntry) -> bool:
-	if entry.sweep or entry.regrouped or entry.phase == RoomEntry.Phase.HOLD or entry.stage == "bang" and not entry.flash_done:
+	if entry.sweep or entry.regroups >= MAX_REGROUPS or entry.phase == RoomEntry.Phase.HOLD or entry.phase == RoomEntry.Phase.REGROUP \
+			or entry.stage == "bang" and not entry.flash_done:
 		return false
+	if _door_under_fire(entry):
+		return true
 	for member in entry.members:
 		if member.is_under_fire() and Flat.distance(member.global_position, entry.doorway.global_position) < TRIGGER_DISTANCE:
 			return true
@@ -550,23 +668,43 @@ func _pushes_on(entry: RoomEntry) -> bool:
 	return (caller.brain.mind as OperatorMind).goes_in(entry.momentum(), pressure)
 
 
-func _regroup(entry: RoomEntry) -> void:
-	entry.regrouped = true
+## One of them is in the room already: nobody leaves him in there alone.
+func _anyone_through(entry: RoomEntry) -> bool:
+	return entry.members.any(func(unit: Unit) -> bool:
+		return (unit.global_position - entry.doorway.global_position).dot(entry.into) > 0.4)
+
+
+## Rounds pouring through the doorway (Doorway.HEAVY_FIRE) with one of them
+## near it: nobody steps into that.
+func _door_under_fire(entry: RoomEntry) -> bool:
+	return entry.doorway.fire_through() >= Doorway.HEAVY_FIRE and entry.members.any(func(unit: Unit) -> bool:
+		return Flat.distance(unit.global_position, entry.doorway.global_position) < TRIGGER_DISTANCE)
+
+
+## Pinned down (Unit.is_pinned_down) near this door.
+func _pinned_at_door(unit: Unit, entry: RoomEntry) -> bool:
+	return unit.is_pinned_down() and Flat.distance(unit.global_position, entry.doorway.global_position) < TRIGGER_DISTANCE
+
+
+## Off the door: back along the wall, out of what the room can see through it
+## (RoomEntry.is_waiting tucks the stack slots), not straight back from it.
+func _regroup(entry: RoomEntry, pinned := false) -> void:
+	entry.regroups += 1
 	entry.released = 0
 	entry.stage = ""
 	entry.flash_done = false
 	entry.set_phase(RoomEntry.Phase.REGROUP)
-	entry.members[0].call_out([Callouts.Call.BACK_OFF])
+	entry.members[0].call_out([Callouts.Call.PINNED if pinned else Callouts.Call.BACK_OFF])
 	for i in entry.members.size():
-		var point := entry.snap(entry.stack_slot(i) - entry.into * BACKSTEP)
-		entry.members[i].cqb_task = {kind = "withdraw", label = "Back off", point = point,
-				face = entry.into, speed = 1.0}
+		entry.members[i].cqb_task = {kind = "withdraw", label = "Off the door" if pinned else "Back off",
+				point = entry.stack_slot(i), face = entry.into, speed = 1.0}
 
 
 func _slice(entry: RoomEntry, delta: float) -> void:
 	var duration := PIE_SECONDS if entry.pace() == Posture.Kind.DELIBERATE else PIE_SECONDS * PIE_QUICK
 	var fighting := entry.members.any(func(unit: Unit) -> bool: return unit.perception.has_visible_enemy())
-	if fighting and entry.fought < PIE_FIGHT:
+	var limit := PRO_PIE_FIGHT if entry.is_pro() and entry.members[0].is_under_fire() else PIE_FIGHT
+	if fighting and entry.fought < limit:
 		# Stay on the edge of the door and deal with him from there.
 		entry.fought += delta
 		entry.phase_time -= delta
@@ -579,11 +717,19 @@ func _slice(entry: RoomEntry, delta: float) -> void:
 	var edge := entry.doorway.tangent() * entry.side
 	var door := entry.doorway.global_position
 	# Shift laterally across the opening while looking through the opposite edge.
-	var offset := lerpf(RoomEntry.STACK_START, -0.35, progress)
-	var point := entry.snap(door - entry.into * 1.2 + edge * offset)
+	var pro := entry.is_pro()
+	entry.sliced = true
+	# Wide: the better they are, the further back and further across they work
+	# it, seeing more of the room before anyone has to go in.
+	var skill := clampf((entry.average_tactics() - Unit.TRAINED / 100.0) / (1.0 - Unit.TRAINED / 100.0), 0.0, 1.0)
+	var offset := lerpf(RoomEntry.STACK_START, lerpf(PIE_END, PRO_PIE_END, skill), progress)
+	var point := entry.snap(door - entry.into * lerpf(PIE_BACK, WIDE_PIE_BACK, skill) + edge * offset)
 	entry.members[0].cqb_task = {kind = "slice", label = "Check doorway",
 			point = point, face = entry.into - edge * offset, speed = 0.65}
-	if progress >= 1.0:
+	if pro and _clearance.is_clear(entry.room):
+		# They've seen all of it from out here.
+		_finish(entry)
+	elif progress >= 1.0:
 		entry.set_phase(RoomEntry.Phase.ENTER)
 
 
@@ -592,6 +738,26 @@ func _someone_in(entry: RoomEntry) -> bool:
 	return entry.members.any(func(unit: Unit) -> bool:
 		return unit.perception.contacts.values().any(func(contact: Perception.Contact) -> bool:
 			return contact.unit.is_threat() and entry.room.contains_point(contact.last_position)))
+
+
+## Whoever gets to the stack first takes the place he can reach: two people whose
+## places are the wrong way round swap them, or the first blocks the second.
+func _untangle(entry: RoomEntry) -> void:
+	for i in entry.members.size():
+		for j in range(i + 1, entry.members.size()):
+			var a := entry.members[i]
+			var b := entry.members[j]
+			var slot_a: Vector3 = a.cqb_task.point
+			var slot_b: Vector3 = b.cqb_task.point
+			# Squared, so that in a line two short walks beat one long one past the other.
+			var now := Flat.distance(a.global_position, slot_a) ** 2 + Flat.distance(b.global_position, slot_b) ** 2
+			var swapped := Flat.distance(a.global_position, slot_b) ** 2 + Flat.distance(b.global_position, slot_a) ** 2
+			if now - swapped > SWAP_GAIN:
+				entry.members[i] = b
+				entry.members[j] = a
+				entry.assign_stack_slot(i)
+				entry.assign_stack_slot(j)
+				return
 
 
 ## In its slot, or settled close by (a teammate or the frame took the exact spot).
@@ -630,6 +796,7 @@ func _call_clear(entry: RoomEntry) -> void:
 	if entry.area == Vector3.INF:
 		_called[entry.room] = true
 	entry.members[0].call_out([Callouts.Call.ROOM_CLEAR], entry.room.display_name if entry.room.display_name else "Room")
+	entry.members[0].earn(OperatorData.Position.POINT, 1)
 
 
 func _complete_clear_order(unit: Unit, room: Room) -> void:
@@ -669,6 +836,8 @@ func _update_breach(entry: RoomEntry, delta: float) -> bool:
 		if not _at_breach_point(entry):
 			return false
 		entry.work_left -= delta
+		if entry.stage == "breach" and entry.method == Breach.Method.PICK:
+			Sfx.now_and_then(entry.breacher, &"pick", 0.5)
 		if entry.work_left > 0.0:
 			return false
 		if entry.stage == "check":
@@ -687,23 +856,161 @@ func _update_breach(entry: RoomEntry, delta: float) -> bool:
 		if not Breach.perform(entry.breacher, door, entry.method):
 			entry.work_left = Breach.WORK_TIME[entry.method]
 			return false
-	# The door is open (or there never was one): flashbang, then go.
-	if entry.flash_done or entry.quiet or not Posture.settings(entry.pace()).flash:
+	# The door is open (or there never was one): flashbang, then go: the good
+	# on the bang, a green team only once they've got their wits back.
+	if entry.flash_done:
+		return _time - entry.flashed_at >= FLASH_LAG * pow(1.0 - entry.average_tactics(), 2.0)
+	if entry.quiet or not Posture.settings(entry.pace()).flash:
 		return true
 	if entry.stage != "bang":
 		var thrower := entry.flash_thrower()
-		if thrower == null:
+		# Not with one of ours in there, nor one they'd rather keep.
+		if thrower == null or _ours_near(entry.flash_target(), entry.room) or not flash_worth(entry):
 			return true
 		entry.stage = "bang"
 		entry.phase_time = 0.0
 		var item := Breach.take_utility(thrower, UtilityData.Kind.FLASHBANG)
-		var target := entry.flash_target()
+		var target := _flash_aim(entry, thrower)
 		thrower.face_direction(entry.doorway.global_position - thrower.global_position)
 		thrower.call_out([Callouts.Call.FLASH])
 		var bang := Flashbang.throw(thrower, entry.doorway.global_position, target, item)
-		bang.exploded.connect(func() -> void: entry.flash_done = true)
+		bang.exploded.connect(func() -> void:
+			entry.flash_done = true
+			entry.flashed_at = _time)
+		# Off the edge of the door and back along the wall until it goes off.
+		entry.assign_stack_slots()
 		return false
 	return entry.phase_time > FLASH_TIMEOUT
+
+
+## Is this room worth one of the flashbangs? Always if they know someone's in
+## there (seen, heard, or shot from it lately). Otherwise it's the odds someone
+## is (hostiles not yet accounted for, over the rooms nobody has checked,
+## higher once the raid has been loud) against what they have left (bangs per
+## room still to go). Tactics decides how much thought goes into it: below
+## RATION_FROM they bang every door until they're out; from RATION_FULL they
+## keep them for the rooms that need them, and none once everyone's found.
+func flash_worth(entry: RoomEntry) -> bool:
+	if knows_occupied(entry.room):
+		return true
+	var thought := clampf((entry.average_tactics() * 100.0 - RATION_FROM) / (RATION_FULL - RATION_FROM), 0.0, 1.0)
+	if thought <= 0.0:
+		return true
+	var rooms := maxi(1, _rooms_unchecked())
+	var unaccounted := _unaccounted_hostiles()
+	if unaccounted == 0:
+		return thought < 0.5
+	var odds := float(unaccounted) / rooms
+	if entry.forced or _time - _last_noise < LOUD_MEMORY:
+		odds *= LOUD_ODDS
+	var supply := float(_flashbangs_left()) / rooms
+	return minf(odds, 1.0) >= (1.0 - minf(supply, 1.0)) * thought
+
+
+## Someone of ours saw or heard a hostile in this room in the last KNOWN_FOR s.
+func knows_occupied(room: Room) -> bool:
+	for unit in operators:
+		if unit.is_dead:
+			continue
+		for contact: Perception.Contact in unit.perception.contacts.values():
+			if is_instance_valid(contact.unit) and _at_large(contact.unit) \
+					and unit.time - contact.last_seen < KNOWN_FOR and room.contains_point(contact.last_position + Vector3.UP * 0.2):
+				return true
+	return false
+
+
+## Rooms (not hallways) nobody has cleared yet.
+func _rooms_unchecked() -> int:
+	return _rooms.filter(func(room: Room) -> bool: return not room.hallway and not _clearance.is_clear(room)).size()
+
+
+## Hostiles still at large (_at_large) whose whereabouts nobody knows now.
+func _unaccounted_hostiles() -> int:
+	var count := 0
+	for hostile in hostiles:
+		if not is_instance_valid(hostile) or not _at_large(hostile):
+			continue
+		var located := operators.any(func(unit: Unit) -> bool:
+			var contact: Perception.Contact = unit.perception.contacts.get(hostile)
+			return not unit.is_dead and contact != null and unit.time - contact.last_seen < KNOWN_FOR)
+		if not located:
+			count += 1
+	return count
+
+
+## Still free and on his feet: a fugitive who hasn't chosen to fight yet, or one running, counts.
+func _at_large(hostile: Unit) -> bool:
+	return hostile.in_play() and not hostile.is_down() and hostile.custody in [Unit.Custody.FREE, Unit.Custody.FLEEING, Unit.Custody.FIGHTING]
+
+
+## Flashbangs the squad still carries.
+func _flashbangs_left() -> int:
+	var count := 0
+	for unit in operators:
+		if unit.is_dead or unit.is_unavailable():
+			continue
+		for item in unit.loadout.utility:
+			if item and item.kind == UtilityData.Kind.FLASHBANG:
+				count += 1
+	return count
+
+
+## Where the flashbang actually lands. A good thrower puts it on someone the team
+## knows is in there (SHORT_OF in front of him), or failing that toward the side
+## of the room nobody has seen; anyone else, the middle (RoomEntry.flash_target).
+## Then the throw: off by up to THROW_ERROR_LOW..HIGH m by Tactics, and a poor
+## thrower may hit the frame so it drops in the doorway.
+func _flash_aim(entry: RoomEntry, thrower: Unit) -> Vector3:
+	var skill := thrower.data.tactics / 100.0
+	var map := thrower.get_world_3d().navigation_map
+	var aim := entry.flash_target()
+	if thrower.is_trained():
+		var known := _known_in(entry.room)
+		if known != Vector3.INF:
+			var back := Flat.of(entry.doorway.global_position - known).normalized()
+			aim = entry.snap(known + back * SHORT_OF)
+		elif entry.unknown_side != 0.0 or entry.is_pro():
+			var along := entry.doorway.tangent()
+			var one := _clearance.unseen_beyond(entry.room, entry.doorway.global_position, along)
+			var other := _clearance.unseen_beyond(entry.room, entry.doorway.global_position, -along)
+			if one != other:
+				aim = entry.snap(aim + along * signf(one - other) * 1.2)
+	if thrower.data.tactics < FRAME_FREE and randf() < FRAME_CHANCE * pow(1.0 - thrower.data.tactics / FRAME_FREE, 2.0):
+		# Off the frame: it drops in the doorway.
+		return NavigationServer3D.map_get_closest_point(map, entry.doorway.global_position - entry.into * 0.3)
+	var off := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) * randf() * lerpf(THROW_ERROR_LOW, THROW_ERROR_HIGH, skill)
+	var landed := NavigationServer3D.map_get_closest_point(map, aim + off)
+	return landed if entry.room.contains_point(landed + Vector3.UP * 0.2) else aim
+
+
+## Where someone of ours last saw or heard a hostile in this room (within
+## KNOWN_FOR s), or INF.
+func _known_in(room: Room) -> Vector3:
+	for unit in operators:
+		if unit.is_dead:
+			continue
+		for contact: Perception.Contact in unit.perception.contacts.values():
+			if is_instance_valid(contact.unit) and _at_large(contact.unit) and unit.time - contact.last_seen < KNOWN_FOR \
+					and room.contains_point(contact.last_position + Vector3.UP * 0.2):
+				return contact.last_position
+	return Vector3.INF
+
+
+## The team's drilled pace (Unit.cohesion_pace), averaged: 1 for most.
+func _entry_pace(entry: RoomEntry) -> float:
+	if entry.members.is_empty():
+		return 1.0
+	var total := 0.0
+	for unit in entry.members:
+		total += unit.cohesion_pace()
+	return total / entry.members.size()
+
+
+## Someone of ours in the room, or close to where a flashbang would land.
+func _ours_near(point: Vector3, room: Room) -> bool:
+	return operators.any(func(unit: Unit) -> bool:
+		return not unit.is_dead and (room.contains_point(unit.global_position + Vector3.UP * 0.2) \
+				or unit.global_position.distance_to(point) < FLASH_CLEAR))
 
 
 ## Picks who gets a locked door open, and how.
@@ -738,6 +1045,10 @@ func _send_to_breach(entry: RoomEntry, label: String) -> void:
 		face = entry.into,
 		speed = Posture.settings(entry.pace()).cautious_speed,
 	}
+	# Someone has his gun on the door while he works it.
+	var cover := entry.door_cover()
+	if cover:
+		entry.assign_stack_slot(entry.members.find(cover))
 	entry.phase_time = 0.0
 
 
@@ -756,9 +1067,10 @@ func is_handling(doorway: Doorway) -> bool:
 
 ## This unit is part of an entry, or its team is still clearing the room this
 ## suspect is in (not counting one that has dragged on for `limit` s).
-func is_clearing(unit: Unit, suspect: Unit, limit: float) -> bool:
+## The room this suspect is in is still being cleared, for under `limit` s.
+func is_clearing_room_of(suspect: Unit, limit: float) -> bool:
 	for entry in entries:
-		if entry.age < limit and (unit in entry.members or entry.room.contains_point(suspect.global_position)):
+		if entry.age < limit and entry.room.contains_point(suspect.global_position):
 			return true
 	return false
 

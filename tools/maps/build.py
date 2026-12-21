@@ -37,6 +37,14 @@ def box(name, x, z, width, depth, height, material="furniture", bottom=0):
          size=vector(width, height, depth), material=f'SubResource("StandardMaterial3D_{material}")')
 
 
+def furnish(name, model, x, z, width, depth, height, facing=0, copies=1, rise=0, bottom=0):
+    """A model in a box collider. Facing 0 is -Z, 90 -X, 180 +Z, 270 +X; `rise` is the
+    model's own height if it stands above the collider."""
+    node("Furniture", name, "StaticBody3D", x, bottom + height / 2, z,
+         script='ExtResource("12_furnishing")', model=f'"{model}"',
+         size=vector(width, height, depth), facing=facing, copies=copies, model_height=rise)
+
+
 def wall(name, fixed, start, end, *doors, vertical=False):
     """Split the wall and place door markers using the same opening dimensions."""
     cursor = start
@@ -70,9 +78,7 @@ def room(label, left, north, right, south, finish="wood"):
 
 
 def bed(name, x, z):
-    box(name, x, z, 1.8, 2.2, .58, "linen")
-    box(name + "Throw", x, z + .65, 1.81, .7, .06, "fabric", .58)
-    box(name + "Pillow", x, z - .74, 1.36, .46, .13, "linen", .58)
+    furnish(name, "double_bed", x, z, 1.8, 2.2, .58, 180, rise=.9)
 
 
 def spawn(name, x, z, yaw=3.14159, hide=False):
@@ -117,21 +123,21 @@ def house():
     wall("Dining", 1, 1, 7, ("DiningPassage", 4.5, 0, 2), vertical=True)
     for x in (-2, 2):
         wall("Partition" + str(x), x, -7, -1.6, vertical=True)
-    box("Sofa", -5.4, 4, 1, 3, 1.35, "fabric")
-    box("MediaConsole", -7.5, 4, .6, 2, .68)
-    box("Island", 5.6, 4.4, .9, 2.2, 1.36)
-    box("Sink", 6.2, 1.54, 3, .8, 1, "metal")
+    furnish("Sofa", "sofa", -5.4, 4, 1, 3, 1.35, 90)
+    furnish("MediaConsole", "tv_stand", -7.5, 4, .6, 2, .68, 270, rise=1.23)
+    furnish("Island", "island", 5.6, 4.4, .9, 2.2, 1.36, 90)
+    furnish("Sink", "counter", 6.2, 1.54, 3, .8, 1, 180, 2)
     bed("Double", -6.7, -5.6)
-    box("Wardrobe", -5.6, -3.45, 2.6, .75, 2)
-    box("Tub", 0, -6.25, 3.3, 1.1, .7, "linen")
-    box("BathScreen", 1.05, -3.38, 1.62, .16, 1.8, "fabric")
-    box("Vanity", -1.44, -4.4, .8, 1.8, 1.1)
+    furnish("Wardrobe", "wardrobe", -5.6, -3.45, 2.6, .75, 2, 180, 2)
+    furnish("Tub", "bathtub", 0, -6.25, 3.3, 1.1, .7, 0)
+    furnish("BathScreen", "screen", 1.05, -3.38, 1.62, .16, 1.8, 0)
+    furnish("Vanity", "vanity", -1.44, -4.4, .8, 1.8, 1.1, 270)
     bed("NorthBed", 6.8, -5.64)
     bed("SouthBed", 6.8, -3)
-    box("Bookcase", 5.36, -3.1, .7, 2.6, 1.9)
+    furnish("Bookcase", "bookcase", 5.36, -3.1, .7, 2.6, 1.9, 90, 2)
     box("Patio", 3.6, -9, 6, 4, .02, "paving")
-    box("GardenFence", -5, -12, 13, .2, 1.85)
-    box("Planter", 6, -9, .7, 3, .72)
+    furnish("GardenFence", "fence", -5, -12, 13, .2, 1.85, 0, 6)
+    furnish("Planter", "planter", 6, -9, .7, 3, .72, 90)
     box("FrontPath", -2, 10, 2.6, 6, .02, "paving")
     spawn("BehindSofa", -6.6, 4, -1.57, True)
     spawn("BehindIsland", 6.84, 4.5, 1.57, True)
@@ -156,19 +162,19 @@ def trailer():
     wall("East", 10, -2.5, 2.5, vertical=True)
     for name, x, z, kind in [("Galley", -4, .8, 0), ("Laundry", 1, .8, 1), ("Bedroom", 4.5, .8, 1)]:
         wall(name, x, -2.5, 2.5, (name + "Door", z, kind, 1.6), vertical=True)
-    box("Sofa", -7.72, -.74, .86, 3.1, 1.38, "fabric")
-    box("TV", -5.7, -2, 2, .65, 1)
-    box("BreakfastBar", -1.6, -.48, 2.8, .66, 1.36)
-    box("Washer", 1.7, -.54, 1, .84, 1.5, "linen")
-    box("Shower", 3.98, -1.34, .76, 1.96, 2, "fabric")
+    furnish("Sofa", "sofa", -7.72, -.74, .86, 3.1, 1.38, 270)
+    furnish("TV", "tv_stand", -5.7, -2, 2, .65, 1, 180, rise=1.23)
+    furnish("BreakfastBar", "bar_counter", -1.6, -.48, 2.8, .66, 1.36, 180)
+    furnish("Washer", "washer_dryer", 1.7, -.54, 1, .84, 1.5, 180)
+    furnish("Shower", "shower_stall", 3.98, -1.34, .76, 1.96, 2, 90)
     bed("Bed", 8.79, -1.08)
-    box("Dresser", 7.51, .02, .68, 1.84, 1.7)
+    furnish("Dresser", "wardrobe", 7.51, .02, .68, 1.84, 1.7, 90)
     box("Pad", -5.7, 4.25, 5, 3.5, .02, "paving")
-    box("Scrap", -10, 5, 2.4, 1, 1.35, "metal")
-    box("Crate", -11, 6.2, 1, 1, .94)
-    box("WorkBench", 3, -5, 3, 1, 1.1)
-    box("Tank", 11.4, -4, 3.2, 1.4, 1.8, "linen")
-    box("PrivacyFence", -6, -6, 10, .18, 1.9)
+    furnish("Scrap", "tyre_stack", -10, 5, 2.4, 1, 1.35, 0, 3)
+    furnish("Crate", "crate", -11, 6.2, 1, 1, .94, 0)
+    furnish("WorkBench", "workbench", 3, -5, 3, 1, 1.1, 180, rise=1.75)
+    furnish("Tank", "tank", 11.4, -4, 3.2, 1.4, 1.8, 0)
+    furnish("PrivacyFence", "fence", -6, -6, 10, .18, 1.9, 0, 5)
     spawn("Sofa", -9, -.85, -1.57, True)
     spawn("Bar", -1.5, -1.6, hide=True)
     spawn("Laundry", 2.39, -1.73, hide=True)
@@ -197,12 +203,12 @@ def motel():
         room("Room " + number, x - 3.5, -1, x + 3.5, 5)
         room("Bath " + number, x - 3.5, -5, x + 3.5, -1, "tile")
         bed("Queen" + number, x + side * 2.23, .54)
-        box("Closet" + number, x + side * .6, 2.48, .74, 1.91, 2.05)
-        box("Tub" + number, x + side * 2.65, -3, 1.2, 3.28, .75, "linen")
-        box("Sink" + number, x + side * .64, -4.47, 2.2, .74, 1.1)
+        furnish("Closet" + number, "wardrobe", x + side * .6, 2.48, .74, 1.91, 2.05, 90 if side > 0 else 270)
+        furnish("Tub" + number, "bathtub", x + side * 2.65, -3, 1.2, 3.28, .75, 90)
+        furnish("Sink" + number, "vanity", x + side * .64, -4.47, 2.2, .74, 1.1, 180)
         spawn("Closet" + number, x + side * 2, 2.6, side * 1.57, True)
         if i in (1, 2):
-            box("LinenRack" + number, x + side * .04, -1.9, .25, 1.4, 1.8)
+            furnish("LinenRack" + number, "bookcase", x + side * .04, -1.9, .25, 1.4, 1.8, 90)
         spawn("Bath" + number, x + side, -2.42, side * 1.57, i in (1, 2))
         route.extend([(entry, 6.8), (entry, 2.2), (entry, -3), (entry, 2.2), (entry, 6.8)])
     wall("East", 14, -5, 5, vertical=True)
@@ -211,10 +217,10 @@ def motel():
     box("Walkway", 0, 6.65, 29, 3.3, .02, "paving")
     box("Parking", 0, 12, 32, 7.4, .02, "metal")
     for i, x in enumerate((-8, 0, 8)):
-        box(f"Planter{i}", x, 8.45, 3, .8, .8)
-        box(f"Hedge{i}", x, 8.45, 2.85, .72, .68, "floor", .8)
-    box("Dumpster", 3, -8, 3, 1.7, 1.75, "metal")
-    box("LaundryCart", -6, -7, 1.9, 1, 1.2)
+        furnish(f"Planter{i}", "planter", x, 8.45, 3, .8, .8)
+        furnish(f"Hedge{i}", "hedge", x, 8.45, 2.85, .72, .68, bottom=.8)
+    furnish("Dumpster", "dumpster", 3, -8, 3, 1.7, 1.75, 0)
+    furnish("LaundryCart", "laundry_cart", -6, -7, 1.9, 1, 1.2, 0)
     save("motel", -12, 5, route)
 
 

@@ -37,7 +37,7 @@ func _init(p_unit: Unit) -> void:
 
 
 func score() -> float:
-	if not unit.is_threat() or unit.is_stunned() or unit.is_down() or unit.crouching and not _crouched_here:
+	if not unit.is_threat() or unit.is_stunned() or unit.is_down() or unit.wounds.is_grounded() or unit.crouching and not _crouched_here:
 		return 0.0
 	if not _wants_cover():
 		_spot = {}

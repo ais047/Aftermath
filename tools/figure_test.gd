@@ -1,7 +1,8 @@
 extends SceneTree
 ## Walks, stops and turns figures through the world and measures how they move: planted
 ## feet must not skid or sink, the hands must stay on the gun, and a fall must end on the
-## floor rather than in it. Prints FIGURE OK or what's FAILED.
+## floor rather than in it. Getting up must not go through it either, and a hit or a
+## flash must leave them upright. Prints FIGURE OK or what's FAILED.
 ##
 ##   godot4 --headless --fixed-fps 60 -s tools/figure_test.gd
 
@@ -36,6 +37,9 @@ func _process(_delta: float) -> bool:
 		_walk("curve", "carbine", aim, func(t: float) -> Vector3: return (Vector3.FORWARD * 1.4).rotated(Vector3.UP, t), func(t: float) -> float: return t)
 	for id in 12:
 		_fall(id)
+		_rise(id)
+	for zone in [1, 2, 3]:
+		_hit(zone)
 	print("FIGURE ", "OK" if _failed == 0 else "%d FAILED" % _failed)
 	quit(_failed)
 	return true
@@ -113,4 +117,51 @@ func _fall(id: int) -> void:
 	var bad := lowest < -0.03 or lying > 0.5
 	print("%s fall %d: lowest limb %.0f mm, head at %.2f m" % ["FAILED" if bad else "ok", id, lowest * 1000.0, lying])
 	_failed += int(bad)
+	figure.free()
+
+
+## Curled up on the floor, then back up.
+func _rise(id: int) -> void:
+	var figure := _figure(id, "carbine")
+	figure.pose = _model.Pose.HURT
+	for k in 60:
+		figure._process(STEP)
+	figure.pose = _model.Pose.STAND
+	var rig: RefCounted = figure._rig
+	var lowest := INF
+	for k in 100:
+		figure._process(STEP)
+		for i in 2:
+			var foot: Transform3D = rig.hips.transform * rig.thigh[i].transform * rig.knee[i].transform * rig.foot[i].transform
+			var wrist: Transform3D = rig.chest() * rig.shoulder[i].transform * rig.elbow[i].transform * rig.hand[i].transform
+			lowest = minf(lowest, minf(minf((foot * _rig.BALL).y, (foot * _rig.HEEL).y), wrist.origin.y))
+	var head: float = (rig.chest() * rig.head.position).y
+	var bad: bool = lowest < -0.03 or head < 1.4 or not figure._gun.visible
+	print("%s rise %d: lowest limb %.0f mm, head at %.2f m" % ["FAILED" if bad else "ok", id, lowest * 1000.0, head])
+	_failed += int(bad)
+	figure.free()
+
+
+## A flinch moves them but they stay up; so do being flashed and reeling.
+func _hit(zone: int) -> void:
+	var figure := _figure(0, "carbine")
+	var rig: RefCounted = figure._rig
+	for pose: int in [_model.Pose.STAND, _model.Pose.DAZED, _model.Pose.REEL]:
+		for k in 60:
+			figure._process(STEP)
+		figure.flinch(30.0, zone, null)
+		figure.pose = pose
+		var before: Vector3 = rig.chest() * rig.head.position
+		var moved := 0.0
+		var lowest := INF
+		for k in 60:
+			figure._process(STEP)
+			var head: Vector3 = rig.chest() * rig.head.position
+			moved = maxf(moved, head.distance_to(before))
+			lowest = minf(lowest, head.y)
+		var kneels: bool = pose == _model.Pose.REEL and zone == 3
+		var bad: bool = moved < 0.05 or lowest < (0.75 if kneels else 1.2)
+		print("%s hit zone %d pose %d: head moves %.2f m, lowest %.2f m" % ["FAILED" if bad else "ok", zone, pose, moved, lowest])
+		_failed += int(bad)
+		figure.pose = _model.Pose.STAND
 	figure.free()

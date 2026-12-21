@@ -117,7 +117,6 @@ static func capture() -> Dictionary:
 		"roster": gs.roster.map(_capture_operator),
 		"armory": gs.armory,
 		"squad": _indices(gs.squad),
-		"candidate": _capture_operator(gs.candidate) if gs.candidate else {},
 		"last_result_summary": gs.last_result_summary,
 		# As text: JSON numbers can't hold 64 bits.
 		"rng_seed": str(gs.rng.seed),
@@ -164,9 +163,6 @@ static func apply(data: Dictionary) -> void:
 			if id not in gs.armory:
 				gs.armory.append(id)
 	gs.squad.assign(_operators_at(_array(data, "squad")))
-	var candidate: Variant = data.get("candidate")
-	if candidate is Dictionary:
-		gs.candidate = _restore_operator(candidate) if not candidate.is_empty() else null
 	gs.last_result_summary = _string(data, "last_result_summary")
 	gs.rng.seed = _string(data, "rng_seed", str(gs.rng.seed)).to_int()
 	gs.rng.state = _string(data, "rng_state", str(gs.rng.state)).to_int()
@@ -192,6 +188,13 @@ static func _capture_operator(op: OperatorData) -> Dictionary:
 	var kit := op.loadout if op.loadout else Loadout.new()
 	return {
 		"callsign": op.callsign,
+		"character_id": op.character_id,
+		"rarity": op.rarity,
+		"full_name": op.full_name,
+		"background": op.background,
+		"bio": op.bio,
+		"look": op.look,
+		"skin": op.skin,
 		"status": op.status,
 		"recovery_missions": op.recovery_missions,
 		"stats": stats,
@@ -199,16 +202,28 @@ static func _capture_operator(op: OperatorData) -> Dictionary:
 		"xp": op.xp,
 		"missions": op.missions,
 		"kills": op.kills,
+		"position": op.position,
+		"position_xp": op.position_xp.keys().map(func(k: int) -> Array: return [k, op.position_xp[k]]),
+		"worked_with": op.worked_with.keys().map(func(k: String) -> Array: return [k, op.worked_with[k]]),
 		"primary": kit.primary.id if kit.primary else &"",
 		"secondary": kit.secondary.id if kit.secondary else &"",
 		"armor": kit.armor.id if kit.armor else &"",
+		"helmet": kit.helmet.id if kit.helmet else &"",
 		"utility": kit.utility.map(func(item: UtilityData) -> StringName: return item.id),
+		"attachments": kit.attachments.keys().map(func(slot: int) -> Array: return [slot, kit.attachments[slot]]),
 	}
 
 
 static func _restore_operator(saved: Dictionary) -> OperatorData:
 	var op := OperatorData.new()
 	op.callsign = _string(saved, "callsign", "Unknown")
+	op.character_id = StringName(_string(saved, "character_id"))
+	op.rarity = clampi(_int(saved, "rarity"), 0, RecruitPool.RARITY_NAMES.size() - 1)
+	op.full_name = _string(saved, "full_name")
+	op.background = _string(saved, "background")
+	op.bio = _string(saved, "bio")
+	op.look = _string(saved, "look")
+	op.skin = _int(saved, "skin", -1)
 	op.status = clampi(_int(saved, "status"), 0, OperatorData.Status.size() - 1) as OperatorData.Status
 	op.recovery_missions = maxi(0, _int(saved, "recovery_missions"))
 	var stats: Variant = saved.get("stats")
@@ -219,14 +234,29 @@ static func _restore_operator(saved: Dictionary) -> OperatorData:
 	op.xp = maxi(0, _int(saved, "xp"))
 	op.missions = _int(saved, "missions")
 	op.kills = _int(saved, "kills")
+	op.position = clampi(_int(saved, "position"), 0, OperatorData.Position.size() - 1) as OperatorData.Position
+	for pair: Variant in _array(saved, "position_xp"):
+		if pair is Array and pair.size() == 2 and int(pair[0]) >= 0 and int(pair[0]) < OperatorData.Position.size():
+			op.position_xp[int(pair[0])] = maxi(0, int(pair[1]))
+	for pair: Variant in _array(saved, "worked_with"):
+		if pair is Array and pair.size() == 2 and pair[0] is String:
+			op.worked_with[pair[0]] = maxi(0, int(pair[1]))
 	op.loadout = Loadout.new()
 	op.loadout.primary = _item(_string(saved, "primary")) as WeaponData
 	op.loadout.secondary = _item(_string(saved, "secondary")) as WeaponData
 	op.loadout.armor = _item(_string(saved, "armor")) as ArmorData
+	op.loadout.helmet = _item(_string(saved, "helmet")) as ArmorData
 	for id: Variant in _array(saved, "utility"):
 		var item := (_item(id) if id is String else null) as UtilityData
 		if item:
 			op.loadout.utility.append(item)
+	for pair: Variant in _array(saved, "attachments"):
+		if pair is Array and pair.size() == 2 and pair[1] is Array:
+			var ids: Array = []
+			for id: Variant in pair[1]:
+				if id is String and ItemCatalog.get_item(StringName(id)) is AttachmentData:
+					ids.append(StringName(id))
+			op.loadout.attachments[int(pair[0])] = ids
 	return op
 
 

@@ -4,6 +4,8 @@ extends AIAction
 ## a stack slot or a point of domination, face the room, and cover unchecked
 ## space. Outranks plain movement, but shooting still comes first.
 
+## Another angle this far (m) from the door he's on counts as somewhere else to look.
+const SPARE_FROM := 1.5
 const LABELS := {"stack": "Stack", "enter": "Entry", "hold": "Hold room", "breach": "Breach", "flash": "Flashbang", "clear": "Clear corners", "overwatch": "Hold angle"}
 const ARRIVE_DISTANCE := 0.35
 ## Give up trying to reach the exact spot after this long.
@@ -49,12 +51,27 @@ func tick(delta: float) -> void:
 	if task.kind in ["slice", "talk"]:
 		unit.look_at_point(unit.global_position + task.face)
 	elif task.kind == "overwatch":
-		unit.look_at_point(task.watch)
+		# Covering a teammate's corner, with a door nobody else can take: the door.
+		var door := unit.perception.duty_point if task.has("covering") else Vector3.INF
+		if door != Vector3.INF:
+			unit.look_at_point(door)
+		elif is_at_point() or unit.perception.has_line_of_sight(unit.eye_position(), task.watch + Vector3.UP * 1.2):
+			unit.look_at_point(task.watch)
+		else:
+			# Still on the way there: what he passes matters more than a wall.
+			unit.watch_threats()
 	elif task.kind == "enter" and not _corner_checked:
 		_look_in(task)
-	elif task.kind in ["stack", "breach"] and task.has("watch") and is_at_point():
-		# One of the two working the door.
-		unit.look_at_point(task.watch)
+	elif task.kind in ["stack", "breach"] and task.has("watch") and (is_at_point() or task.get("lead", false) \
+			and unit.perception.has_line_of_sight(unit.eye_position(), task.watch - task.face.normalized() * 0.4 + Vector3.UP * 1.2)):
+		# One of the two working the door. While it's still shut and a teammate
+		# already has his gun on it, a shut door can't shoot: he takes the other
+		# danger he can see (another open door, a dead angle) instead.
+		var angle := unit.perception.angle_point
+		if angle != Vector3.INF and Flat.distance(angle, task.watch) > SPARE_FROM and _door_held_by_mate(task):
+			unit.look_at_point(angle)
+		else:
+			unit.look_at_point(task.watch)
 	elif task.has("guard"):
 		# Covering the stack: a door or dead angle if there is one (AngleWatch
 		# leaves out what the front two have), else the side he was given.
@@ -68,6 +85,17 @@ func tick(delta: float) -> void:
 		unit.watch_threats()
 
 
+## The door this stack is on is shut, someone else is covering it, and this
+## man isn't the one working it.
+func _door_held_by_mate(task: Dictionary) -> bool:
+	var doorway := task.get("doorway") as Doorway
+	if doorway == null or not doorway.has_closed_door() or task.get("cover_door", false) or not unit.door_job.is_empty():
+		return false
+	return unit.teammates().any(func(mate: Unit) -> bool:
+		return mate.cqb_task.get("cover_door", false) and mate.cqb_task.get("doorway") == doorway \
+				and not mate.is_down() and not mate.is_stunned())
+
+
 ## Straight in while he's in the doorway, then his corner, then the room.
 func _look_in(task: Dictionary) -> void:
 	var past: float = (unit.global_position - (task.doorway as Doorway).global_position).dot(task.into)
@@ -76,6 +104,7 @@ func _look_in(task: Dictionary) -> void:
 		return
 	if task.corner == Vector3.INF or unit.is_facing(task.corner, CORNER_DEGREES):
 		_corner_checked = true
+		task.checked = true
 		return
 	unit.look_at_point(task.corner)
 

@@ -4,6 +4,7 @@
 
 [resource]
 script = ExtResource("1_script")
+coverage = 0.9
 id = &"soft_armor"
 display_name = "Soft Armor Vest"
 slot = 2

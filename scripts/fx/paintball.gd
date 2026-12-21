@@ -35,11 +35,16 @@ static func spawn(shooter: Unit, from: Vector3, landed: Dictionary) -> void:
 	ball.global_position = from
 	var flight := ball.create_tween()
 	flight.tween_property(ball, ^"global_position", to, from.distance_to(to) / SPEED)
+	# Weakly: the man (or the room) can be gone before the paint lands.
+	var hit_ref: WeakRef = weakref(target) if target else null
+	var parent_ref: WeakRef = weakref(parent)
 	flight.tween_callback(func() -> void:
-		if is_instance_valid(target):
-			target.model.mark(color, from, landed.zone)
-		elif landed.object:
-			_on_wall(parent, color, to, landed.normal)
+		var hit := hit_ref.get_ref() as Unit if hit_ref else null
+		var room := parent_ref.get_ref() as Node
+		if hit:
+			hit.model.mark(color, from, landed.zone)
+		elif is_instance_valid(landed.object) and room:
+			_on_wall(room, color, to, landed.normal)
 		ball.queue_free())
 
 

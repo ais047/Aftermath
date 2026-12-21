@@ -1,5 +1,4 @@
-"""The hands build.py puts on every character, with bones in the fingers. The generated
-bodies come with stumpy fists, which are cut off at the wrist.
+"""The hands people.py puts on every character, with bones in the fingers.
 
 Built along the arm: l runs from the wrist to the fingertips, p to the palm's side and t
 to the thumb's, in metres."""

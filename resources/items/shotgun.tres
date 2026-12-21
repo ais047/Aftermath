@@ -4,6 +4,7 @@
 
 [resource]
 script = ExtResource("1_script")
+cartridge = 1
 id = &"shotgun"
 display_name = "Pump Shotgun"
 slot = 0

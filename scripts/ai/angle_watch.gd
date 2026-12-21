@@ -12,6 +12,10 @@ extends RefCounted
 ## Dead angles are ranked by how dangerous they are (dead_angles): the same order
 ## decides what people aim at and what a room clear checks first.
 ##
+## Doors matter most, so those are split up by the squad and not left to each
+## person's judgement: every one in view gets somebody (share_doors), as far as
+## there are trained people free for it.
+##
 ## When an enemy shows himself, trained people don't all swing round to him: a
 ## few guns are enough (is_spoken_for) and the others keep their angles.
 ##
@@ -45,6 +49,12 @@ const SETTLE_STICK := 2.2
 ## What an angle straight behind is worth next to one straight ahead: coming
 ## round takes time.
 const BEHIND := 0.65
+## A green man's BEHIND is this much stronger: he looks where he's going.
+const TUNNEL := 0.4
+## A teammate counts as covering the angle he picked if his gun is within this
+## (degrees) of it, or he picked it less than this long ago (s) and is turning.
+const ON_IT := 40.0
+const TURNING := 0.8
 ## A teammate has it: what it's still worth, worst Tactics to best.
 const SHARED_MIN := 0.9
 const SHARED_MAX := 0.15
@@ -64,8 +74,8 @@ const SAME_WAY := 40.0
 const FLANKS := [180.0, 90.0, -90.0]
 const FLANK_NEAR := 2.0
 const FLANK_FAR := 8.0
-## Blind corners are worked out this often (s), for this many hidden spots.
-const CORNER_INTERVAL := 0.5
+## Blind corners are worked out every OperatorData.CORNER_SLOW to CORNER_FAST s
+## by Tactics, for this many hidden spots.
 const CORNERS := 3
 ## Dead space: patches looked at, the weight of the smallest and largest hiding
 ## place, a step out (m) that halves the danger, and an enemy known to be there.
@@ -84,12 +94,33 @@ const SECTOR_DEGREES := 60.0
 const POST_NEAR := 1.8
 const POST_FAR := 7.5
 const FRONT_DEGREES := 25.0
+## Doors are handed out this often (s), up to this far off (m).
+const SHARE_INTERVAL := 0.2
+const DUTY_RANGE := 8.0
+## The door someone was handed beats anything but an enemy who just ducked away.
+const DUTY := 3.0
+## Who gets it: what each thing costs in metres of distance. Turning right round,
+## leaving a teammate's corner uncovered, breaking off a search, and a new face.
+const TURN_COST := 4.0
+const COVERING_COST := 2.0
+const CLEARING_COST := 6.0
+const CHANGE_COST := 3.0
+## One gun covers everything within this (degrees).
+const ONE_GUN := 18.0
+## Where someone stands to cover a spot: out of doorways, off his teammates (m).
+const DOOR_CLEAR := 1.3
+## A post to cover a door from is out of every doorway's fatal funnel
+## (Doorway.in_funnel this deep), his own included.
+const POST_DOOR_CLEAR := 1.0
+const ELBOW_ROOM := 1.1
 
 var _map: ClearanceMap
 var _held := {}  # Unit -> Vector3
 var _held_since := {}  # Unit -> when he picked it
 var _corners := {}  # Unit -> { time, points }
 var _assigned := {}  # Unit -> Vector3
+var _duty := {}  # Unit -> Doorway
+var _share_timer := 0.0
 
 
 func _init(map: ClearanceMap) -> void:
@@ -101,6 +132,7 @@ func release(unit: Unit) -> void:
 	_held_since.erase(unit)
 	_corners.erase(unit)
 	_assigned.erase(unit)
+	_duty.erase(unit)
 
 
 ## The angle `unit` should cover now, or Vector3.INF. `floor_threat` is unseen
@@ -118,23 +150,31 @@ func pick(unit: Unit, floor_threat: Vector3) -> Vector3:
 	for seen: Perception.Contact in unit.perception.contacts.values():
 		if seen.visible and seen.unit.is_threat() and is_spoken_for(unit, seen.unit, seen.last_position):
 			taken.append(seen.last_position)
+	# Tactics is knowing which of them matter: a green man weighs every danger
+	# about the same (the nearest, in front, wins) and has tunnel vision for the
+	# way he's going; an expert puts his gun on the dead corner, the door to
+	# somewhere unchecked, where the man was last seen.
+	var insight := clampf(unit.data.tactics / 100.0, 0.0, 1.0)
+	var behind := lerpf(BEHIND * TUNNEL, BEHIND, insight)
 	for point: Vector3 in dangers:
 		if taken.any(func(at: Vector3) -> bool: return _is_same_way(unit, point, at)):
 			continue
-		var score: float = dangers[point] / (1.0 + Flat.distance(unit.global_position, point) / HALF_AT)
+		var score: float = pow(maxf(dangers[point], 0.001), insight) / (1.0 + Flat.distance(unit.global_position, point) / HALF_AT)
 		if _covered_by_other(unit, point):
 			score *= lerpf(SHARED_MIN, SHARED_MAX, unit.data.tactics / 100.0)
 		# Past a teammate's back isn't an angle he can do anything about.
 		if unit.weapon.friend_in_line(point):
 			score *= lerpf(1.0, BLOCKED, unit.data.tactics / 100.0)
-		if _assigned.has(unit) and Flat.distance(_assigned[unit], point) < SAME:
+		if _duty.has(unit) and Flat.distance(duty(unit), point) < SAME:
+			score *= DUTY
+		elif _assigned.has(unit) and Flat.distance(_assigned[unit], point) < SAME:
 			score *= ASSIGNED
 		elif _in_sector(unit, point):
 			score *= lerpf(1.0, OWN_SECTOR, unit.data.tactics / 100.0)
 		if _held.has(unit) and Flat.distance(_held[unit], point) < SAME:
 			score *= SETTLE_STICK if unit.time - float(_held_since.get(unit, -INF)) < SETTLE else STICK
 		else:
-			score *= lerpf(1.0, BEHIND, Flat.of(unit.facing()).angle_to(Flat.of(point - unit.global_position)) / PI)
+			score *= lerpf(1.0, behind, Flat.of(unit.facing()).angle_to(Flat.of(point - unit.global_position)) / PI)
 		if score > best_score:
 			best_score = score
 			best = point
@@ -147,6 +187,121 @@ func pick(unit: Unit, floor_threat: Vector3) -> Vector3:
 			_held_since[unit] = unit.time
 		_held[unit] = best
 	return best
+
+
+## The door this unit was handed to watch, or INF.
+func duty(unit: Unit) -> Vector3:
+	return (_duty[unit] as Doorway).global_position if _duty.has(unit) else Vector3.INF
+
+
+## Hands out the dangerous doors the squad can see, the worst first, each to
+## whoever is free and best placed. `handled` are doors being entered.
+func share_doors(squad: Array[Unit], doorways: Array[Doorway], handled: Array[Doorway], delta: float) -> void:
+	_share_timer -= delta
+	if _share_timer > 0.0:
+		return
+	_share_timer = SHARE_INTERVAL
+	var free: Array[Unit] = []
+	var busy: Array[Unit] = []
+	for unit in squad:
+		if not is_instance_valid(unit) or unit.is_dead:
+			continue
+		if _duty_cost(unit) < INF:
+			free.append(unit)
+		else:
+			busy.append(unit)
+	var before := _duty
+	_duty = {}
+	var doors: Array[Dictionary] = []
+	for doorway in doorways:
+		if doorway in handled:
+			continue
+		# Who could watch it, and what it would take.
+		var watchers := {}
+		var nearest := INF
+		var watched := false
+		for unit: Unit in free + busy:
+			var distance := Flat.distance(unit.global_position, doorway.global_position)
+			if distance > DUTY_RANGE or not leads_to_danger(doorway, unit.global_position) \
+					or not sees_door(unit, unit.eye_position(), doorway):
+				continue
+			if unit in busy:
+				# Looking that way already, whatever he's doing.
+				watched = watched or unit.is_facing(doorway.global_position, ONE_GUN)
+				nearest = minf(nearest, distance)
+				continue
+			if distance > notice_range(unit):
+				continue
+			nearest = minf(nearest, distance)
+			var turn := Flat.of(unit.facing()).angle_to(Flat.of(doorway.global_position - unit.global_position)) as float
+			watchers[unit] = distance + absf(turn) / PI * TURN_COST + _duty_cost(unit) \
+					+ (0.0 if before.get(unit) == doorway else CHANGE_COST) \
+					+ (CHANGE_COST if unit.weapon.friend_in_line(doorway.global_position) else 0.0)
+		if not watched and not watchers.is_empty():
+			var danger := SHUT_DOOR if doorway.has_closed_door() else OPEN_DOOR
+			doors.append({door = doorway, watchers = watchers, danger = danger / (1.0 + nearest / HALF_AT)})
+	doors.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.danger > b.danger)
+	# At least half of those searching the room go on with it.
+	var searching := free.filter(func(unit: Unit) -> bool: return unit.cqb_task.get("kind", "") == "clear").size()
+	var can_break_off := searching / 2
+	for entry in doors:
+		var best: Unit
+		for unit: Unit in entry.watchers:
+			if _duty.has(unit):
+				# The door he has is in the same direction: he has both.
+				if _angle_between(unit, duty(unit), (entry.door as Doorway).global_position) < ONE_GUN:
+					best = null
+					break
+				continue
+			if can_break_off <= 0 and unit.cqb_task.get("kind", "") == "clear":
+				continue
+			if best == null or entry.watchers[unit] < entry.watchers[best]:
+				best = unit
+		if best:
+			_duty[best] = entry.door
+			if best.cqb_task.get("kind", "") == "clear":
+				can_break_off -= 1
+
+
+## What it costs to take this unit off what he's doing to watch a door: INF if
+## his eyes are needed where they are.
+func _duty_cost(unit: Unit) -> float:
+	if not unit.is_trained() or unit.is_unavailable() or unit.is_stunned() or unit.perception.has_visible_enemy() \
+			or not unit.door_job.is_empty():
+		return INF
+	var current := unit.brain.current
+	if current is ApprehendAction:
+		return COVERING_COST if (current as ApprehendAction).can_look_away() else INF
+	if not (current is CqbTaskAction or current is FollowOrderAction or current is HoldAction):
+		return INF
+	var task := unit.cqb_task
+	match task.get("kind", ""):
+		"":
+			return 0.0
+		"stack":
+			return 0.0 if task.has("guard") else INF
+		"overwatch":
+			# Posted on a door of his own, or covering a teammate.
+			if task.has("covering"):
+				return COVERING_COST
+			return INF if unit.perception.has_line_of_sight(unit.eye_position(), task.watch + Vector3.UP * 1.2) else 0.0
+		"clear":
+			return CLEARING_COST
+		"enter":
+			return 0.0 if task.has("checked") or Flat.distance(unit.global_position, task.point) < RoomEntry.SLOT_ARRIVED else INF
+		"hold":
+			return 0.0
+	return INF
+
+
+func _angle_between(unit: Unit, a: Vector3, b: Vector3) -> float:
+	return absf(rad_to_deg(Flat.of(a - unit.global_position).angle_to(Flat.of(b - unit.global_position))))
+
+
+## How far off (m) this unit notices doors and corners.
+static func notice_range(unit: Unit) -> float:
+	var notice := lerpf(NOTICE_MIN, NOTICE_MAX, unit.data.tactics / 100.0)
+	return notice * RUSH_NOTICE if unit.posture == Posture.Kind.ACTIVE_THREAT else notice
 
 
 ## Guns wanted on one enemy before this unit sees to something else.
@@ -165,7 +320,8 @@ func is_spoken_for(unit: Unit, enemy: Unit, at: Vector3) -> bool:
 	for mate in unit.teammates():
 		if mate.is_down() or mate.is_stunned():
 			continue
-		if mate.is_shooting_at(enemy) or _is_after(mate, enemy) or not mate.perception.has_visible_enemy() and _held.has(mate) and Flat.distance(_held[mate], at) < SAME:
+		if mate.is_shooting_at(enemy) or _is_after(mate, enemy) or not mate.perception.has_visible_enemy() and _held.has(mate) \
+				and Flat.distance(_held[mate], at) < SAME and _on_it(mate, _held[mate]):
 			guns += 1
 	return guns >= wanted
 
@@ -211,9 +367,7 @@ func _flank(unit: Unit, enemy_at: Vector3) -> Vector3:
 ## Everything dangerous in the unit's view: point -> how bad.
 func _dangers(unit: Unit, floor_threat: Vector3) -> Dictionary:
 	var result := {}
-	var notice := lerpf(NOTICE_MIN, NOTICE_MAX, unit.data.tactics / 100.0)
-	if unit.posture == Posture.Kind.ACTIVE_THREAT:
-		notice *= RUSH_NOTICE
+	var notice := notice_range(unit)
 	for doorway: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):
 		if Flat.distance(unit.global_position, doorway.global_position) > notice:
 			continue
@@ -259,7 +413,7 @@ func sees_door(unit: Unit, eye: Vector3, doorway: Doorway) -> bool:
 ## The dead angles near the unit, as where someone would step into view -> how bad.
 func _blind_corners(unit: Unit, notice: float) -> Dictionary:
 	var kept: Dictionary = _corners.get(unit, {})
-	if not kept.is_empty() and unit.time - float(kept.time) < CORNER_INTERVAL:
+	if not kept.is_empty() and unit.time - float(kept.time) < lerpf(OperatorData.CORNER_SLOW, OperatorData.CORNER_FAST, unit.data.tactics / 100.0):
 		return kept.points
 	var points := {}
 	for angle in dead_angles(unit, _map.dead_space(unit, unit.room_at(), notice)):
@@ -334,15 +488,26 @@ func _in_sector(unit: Unit, point: Vector3) -> bool:
 
 func _covered_by_other(unit: Unit, point: Vector3) -> bool:
 	for other: Unit in _held:
-		if other != unit and is_instance_valid(other) and not other.is_dead and Flat.distance(_held[other], point) < SAME:
+		if other != unit and is_instance_valid(other) and Flat.distance(_held[other], point) < SAME and _on_it(other, _held[other]):
 			return true
 	return false
+
+
+## He picked this spot and his gun is really on it, or he's still coming round
+## to it. Picking an angle isn't covering it: a task can keep his eyes elsewhere
+## (working the door, walking to a body), and a man who's hit, winded, stunned or
+## on the floor covers nothing.
+func _on_it(other: Unit, point: Vector3) -> bool:
+	if other.is_dead or other.is_down() or other.is_stunned() or other.wounds.is_grounded():
+		return false
+	return other.is_facing(point, ON_IT) or other.time - float(_held_since.get(other, -INF)) < TURNING
 
 
 ## The nearest place in `room` for `unit` to cover a doorway from, or INF. Where
 ## it stands is fine if it has the line. `taken` are spots others are using.
 func post(unit: Unit, doorway: Doorway, room: Room, taken: Array[Vector3]) -> Vector3:
 	var nav := unit.get_world_3d().navigation_map
+	var doorways := unit.get_tree().get_nodes_in_group(&"doorways")
 	var best := Vector3.INF
 	var best_cost := INF
 	for ring in 5:
@@ -353,6 +518,7 @@ func post(unit: Unit, doorway: Doorway, room: Room, taken: Array[Vector3]) -> Ve
 			if Flat.distance(point, wanted) > 0.4 or distance < POST_NEAR or distance > POST_FAR \
 					or not room.contains_point(point + Vector3.UP * 0.2) \
 					or taken.any(func(spot: Vector3) -> bool: return Flat.distance(spot, point) < 1.0) \
+					or doorways.any(func(door: Doorway) -> bool: return door.in_funnel(point, POST_DOOR_CLEAR)) \
 					or not sees_door(unit, point + Vector3.UP * Unit.EYE_HEIGHT, doorway):
 				continue
 			var out := point - doorway.global_position
@@ -365,3 +531,34 @@ func post(unit: Unit, doorway: Doorway, room: Room, taken: Array[Vector3]) -> Ve
 		if best_cost <= ring:
 			break
 	return best
+
+
+## The nearest place to cover `spot` from: in a line of sight, out of doorways and
+## not on top of a teammate. Where the unit stands if that will do, else within
+## `reach` (m). INF if there's nowhere.
+func stand(unit: Unit, spot: Vector3, reach: float) -> Vector3:
+	var nav := unit.get_world_3d().navigation_map
+	var doorways := unit.get_tree().get_nodes_in_group(&"doorways")
+	var mates := unit.teammates()
+	var room := unit.room_at()
+	for ring in ceili(reach / 0.7) + 1:
+		var best := Vector3.INF
+		for step in (1 if ring == 0 else 10):
+			var wanted := unit.global_position + Vector3.FORWARD.rotated(Vector3.UP, TAU * step / 10.0) * ring * 0.7
+			var point := NavigationServer3D.map_get_closest_point(nav, wanted)
+			if Flat.distance(point, wanted) > 0.4 or ring > 0 and unit.room_at(point) != room \
+					or not unit.perception.has_line_of_sight(point + Vector3.UP * Unit.EYE_HEIGHT, spot + Vector3.UP * 1.2) \
+					or doorways.any(func(door: Doorway) -> bool: return Flat.distance(door.global_position, point) < DOOR_CLEAR) \
+					or mates.any(func(mate: Unit) -> bool: return _place_of(mate, point) < ELBOW_ROOM):
+				continue
+			if best == Vector3.INF or Flat.distance(point, spot) > Flat.distance(best, spot):
+				best = point
+		if best != Vector3.INF:
+			return best
+	return Vector3.INF
+
+
+## How near (m) a teammate is to `point`, or will be once he's where he's going.
+func _place_of(mate: Unit, point: Vector3) -> float:
+	var going: Vector3 = mate.cqb_task.get("point", mate.global_position)
+	return minf(Flat.distance(mate.global_position, point), Flat.distance(going, point))

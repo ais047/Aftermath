@@ -5,7 +5,7 @@ extends Control
 
 const TITLE_SCENE := "res://scenes/title/title.tscn"
 const TUTORIAL_SCENE := "res://scenes/mission/school_tutorial.tscn"
-const EQUIP_SLOTS := [ItemData.Slot.PRIMARY, ItemData.Slot.SECONDARY, ItemData.Slot.ARMOR, ItemData.Slot.UTILITY]
+const EQUIP_SLOTS := [ItemData.Slot.PRIMARY, ItemData.Slot.SECONDARY, ItemData.Slot.ARMOR, ItemData.Slot.HELMET, ItemData.Slot.UTILITY]
 
 var _selected: OperatorData
 var _selected_contract: ContractData
@@ -61,6 +61,18 @@ func _ready() -> void:
 		button.text = "Change %s" % ItemData.Slot.keys()[slot].capitalize()
 		button.pressed.connect(_on_cycle_pressed.bind(slot))
 		equip_buttons.add_child(button)
+	for slot: ItemData.Slot in [ItemData.Slot.PRIMARY, ItemData.Slot.SECONDARY]:
+		var can := Button.new()
+		can.text = "Suppressor: %s" % ItemData.Slot.keys()[slot].capitalize()
+		can.tooltip_text = "Fit or take off a suppressor on this gun. Quieter shots; a little slower to swing."
+		can.pressed.connect(func() -> void: GameState.toggle_suppressor(_selected, slot))
+		can.set_meta(&"suppressor_slot", slot)
+		equip_buttons.add_child(can)
+	var position := Button.new()
+	position.text = "Change Position"
+	position.tooltip_text = "Point man, breacher, medic, marksman or rifleman. Whoever has the job does it in the mission, and gets better at it by doing it."
+	position.pressed.connect(func() -> void: GameState.cycle_position(_selected))
+	equip_buttons.add_child(position)
 	roster_list.item_selected.connect(_on_roster_selected)
 	contract_list.item_selected.connect(_on_contract_selected)
 	sign_button.pressed.connect(_on_sign_pressed)
@@ -162,8 +174,8 @@ func _onboarding() -> void:
 	objectives.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	objectives.position += Vector2(0, 140)
 	_point_at("recruit")
-	await objectives.task("Hire your first operator",
-		"Look over the candidate on the [b]Recruit[/b] tab and press [b]Hire[/b]. Not keen? Another one turns up after the next job.",
+	await objectives.task("Recruit your first operator",
+		"On the [b]Recruit[/b] tab press [b]Recruit[/b]: whoever answers joins the company. Rarer people are better, and cost more to keep.",
 		func() -> bool: return GameState.active_roster_size() >= 1)
 	_point_at("contracts")
 	await objectives.task("Sign the bounty contract",
@@ -230,7 +242,11 @@ func _refresh() -> void:
 	roster_list.clear()
 	for op in GameState.roster:
 		var tag := "[SQUAD] " if op in GameState.squad else ""
-		roster_list.add_item("%s%s   Lv %d   %s" % [tag, op.callsign, op.level, op.status_name()])
+		var state := op.status_name() if op.status != OperatorData.Status.INJURED \
+			else "Injured (%d mission%s)" % [op.recovery_missions, "" if op.recovery_missions == 1 else "s"]
+		roster_list.add_item("%s%s   %s   Lv %d   %s" % [tag, op.callsign, op.rarity_name(), op.level, state])
+		roster_list.set_item_custom_fg_color(roster_list.item_count - 1, Color(0.5, 0.5, 0.5) if op.status == OperatorData.Status.KIA \
+			else RecruitPool.RARITY_COLORS[clampi(op.rarity, 0, 4)])
 	var index := GameState.roster.find(_selected)
 	if index >= 0:
 		roster_list.select(index)
@@ -339,6 +355,8 @@ func _refresh_detail() -> void:
 		_refresh_drill(_drill_buttons[id], id, op if has_op else null)
 	for button: Button in equip_buttons.get_children():
 		button.disabled = not has_op
+		if button.has_meta(&"suppressor_slot"):
+			button.disabled = not has_op or &"suppressor" not in GameState.armory or op.loadout.get_slot(button.get_meta(&"suppressor_slot")) == null
 	squad_button.disabled = op == null or not op.is_available()
 	train_label.text = "Train"
 	if op == null:
@@ -346,9 +364,15 @@ func _refresh_detail() -> void:
 		return
 	squad_button.text = "Remove from squad" if op in GameState.squad else "Add to squad"
 	var lines := PackedStringArray([
-		"[font_size=26][b]%s[/b][/font_size]" % op.callsign,
-		"Level %d (%d / %d XP)    %s" % [op.level, op.xp, op.xp_to_next_level(), op.status_name()],
+		"[font_size=26][b]%s[/b][/font_size]%s" % [op.callsign, "   %s" % op.full_name if op.full_name else ""],
+	])
+	lines.append_array(_who(op))
+	lines.append(_cohesion_line(op))
+	lines.append_array([
+		"Level %d (%d / %d XP)    %s" % [op.level, op.xp, op.xp_to_next_level(),
+			"Injured, out %d more mission%s" % [op.recovery_missions, "" if op.recovery_missions == 1 else "s"] if op.status == OperatorData.Status.INJURED else op.status_name()],
 		"Missions %d    Kills %d    Salary $%d" % [op.missions, op.kills, op.salary()],
+		"Position: [b]%s[/b]    %s" % [OperatorData.POSITION_NAMES[op.position], StatSheet.positions(op)],
 		"",
 	])
 	lines.append(StatSheet.bbcode(op))
@@ -358,29 +382,70 @@ func _refresh_detail() -> void:
 	lines.append_array([
 		"",
 		"[b]Loadout[/b]  (%.1f kg)" % loadout.total_weight(),
-		"Primary: %s" % _item_name(loadout.primary),
-		"Secondary: %s" % _item_name(loadout.secondary),
+		"Primary: %s%s" % [_item_name(loadout.primary), " + suppressor" if loadout.is_suppressed(ItemData.Slot.PRIMARY) else ""],
+		"Secondary: %s%s" % [_item_name(loadout.secondary), " + suppressor" if loadout.is_suppressed(ItemData.Slot.SECONDARY) else ""],
 		"Armor: %s" % _item_name(loadout.armor),
+		"Helmet: %s" % _item_name(loadout.helmet),
 		"Utility: %s" % ", ".join(loadout.utility.map(func(u: UtilityData) -> String: return u.display_name)),
 	])
 	detail_label.text = "\n".join(lines)
 
 
-func _refresh_candidate() -> void:
-	var c := GameState.candidate
-	var lines := PackedStringArray([
-		"[font_size=22][b]%s[/b][/font_size]" % c.callsign,
-		"Rating %d    Salary $%d per mission" % [c.rating(), c.salary()],
-		"",
+## How well he knows the current squad (missions together), and whether he's
+## fit and expert enough for a drilled team's pace (OperatorData.drill).
+func _cohesion_line(op: OperatorData) -> String:
+	var mates := 0
+	var total := 0.0
+	for other in GameState.squad:
+		if other != op:
+			mates += 1
+			total += op.familiarity(other)
+	var line := "Cohesion with the squad: %d%%" % roundi(100.0 * total / mates) if mates > 0 else "Cohesion: no squad yet"
+	if op.drill() > 0.0:
+		line += "    [color=#8fd18f]Drilled: up to %d%% faster with a team he knows[/color]" % roundi(100.0 * Unit.COHESION_PACE * op.drill())
+	return line
+
+
+## Rarity and background lines for an operator from the cast.
+func _who(op: OperatorData) -> PackedStringArray:
+	if op.character_id == &"":
+		return PackedStringArray()
+	var color := RecruitPool.RARITY_COLORS[clampi(op.rarity, 0, 4)].to_html(false)
+	return PackedStringArray([
+		"[color=#%s][b]%s[/b][/color]    %s" % [color, op.rarity_name().to_upper(), op.background],
+		"[i]%s[/i]" % op.bio,
 	])
-	lines.append(StatSheet.bbcode(c))
-	lines.append("")
-	lines.append_array(StatSheet.summary(c))
+
+
+## The Recruit tab: the odds at this standing, then whoever the last draw
+## brought in.
+func _refresh_candidate() -> void:
+	var lines := PackedStringArray(["[font_size=22][b]Recruiting[/b][/font_size]"])
+	var odds := RecruitPool.odds(GameState.tier)
+	var total := 0.0
+	for w in odds:
+		total += w
+	var parts := PackedStringArray()
+	for i in odds.size():
+		parts.append("[color=#%s]%s %.1f%%[/color]" % [RecruitPool.RARITY_COLORS[i].to_html(false), RecruitPool.RARITY_NAMES[i], odds[i] * 100.0 / total])
+	lines.append("Odds at your standing:  " + "   ".join(parts))
+	lines.append("Never the same person twice: %d of %d people still out there." % [GameState.recruits_left(), RecruitPool.CHARACTERS.size()])
+	var c := GameState.last_recruit
+	if c:
+		lines.append_array(["", "[font_size=22][b]Joined: %s[/b][/font_size]   %s" % [c.callsign, c.full_name]])
+		lines.append_array(_who(c))
+		lines.append("Rating %d    Salary $%d per mission    %s" % [c.rating(), c.salary(), OperatorData.POSITION_NAMES[c.position]])
+		lines.append("")
+		lines.append(StatSheet.bbcode(c))
+		lines.append("")
+		lines.append_array(StatSheet.summary(c))
 	candidate_label.text = "\n".join(lines)
-	hire_button.text = "Hire ($%d)    Roster %d / %d" % [GameState.candidate_cost(), GameState.active_roster_size(), GameState.roster_cap()]
+	hire_button.text = "Recruit ($%d)    Roster %d / %d" % [GameState.recruit_cost(), GameState.active_roster_size(), GameState.roster_cap()]
 	hire_button.disabled = not GameState.can_hire()
-	if GameState.needs_emergency_hire() and not GameState.can_afford(GameState.candidate_cost()):
-		hire_button.text = "Emergency hire on credit ($%d)" % GameState.candidate_cost()
+	if GameState.recruits_left() == 0:
+		hire_button.text = "Nobody left to recruit"
+	elif GameState.needs_emergency_hire() and not GameState.can_afford(GameState.recruit_cost()):
+		hire_button.text = "Emergency recruit on credit ($%d)" % GameState.recruit_cost()
 
 
 func _item_name(item: ItemData) -> String:
@@ -495,7 +560,7 @@ func _on_squad_pressed() -> void:
 
 
 func _on_hire_pressed() -> void:
-	if GameState.hire_candidate():
+	if GameState.recruit():
 		_selected = GameState.roster.back()
 		_refresh()
 

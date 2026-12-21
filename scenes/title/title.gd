@@ -70,7 +70,8 @@ func _show_main(note := "") -> void:
 	save.disabled = not running
 	save.tooltip_text = "" if running else "Start or load a campaign first"
 	_button("Settings", _show_settings)
-	_button("MOUT test house", func() -> void: get_tree().change_scene_to_file(MOUT_SCENE))
+	_button("Character viewer", func() -> void: get_tree().change_scene_to_file("res://scenes/title/character_viewer.tscn"))
+	_button("MOUT diagnosis test", func() -> void: get_tree().change_scene_to_file(MOUT_SCENE))
 	_button("Quit", func() -> void: get_tree().quit())
 	_text(note)
 	(start if resume.disabled else resume).grab_focus()
@@ -111,6 +112,12 @@ func _show_settings() -> void:
 	speed.value = Settings.option(&"pan_speed")
 	speed.value_changed.connect(func(value: float) -> void: Settings.set_option(&"pan_speed", value))
 	_row("Camera speed (WASD)", speed)
+	var volume := HSlider.new()
+	volume.max_value = 1.0
+	volume.step = 0.05
+	volume.value = Settings.option(&"volume")
+	volume.value_changed.connect(func(value: float) -> void: Settings.set_option(&"volume", value))
+	_row("Volume", volume)
 	_button("Back", _show_main).grab_focus()
 
 

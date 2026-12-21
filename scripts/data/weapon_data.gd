@@ -1,7 +1,12 @@
 class_name WeaponData
 extends ItemData
 
+## What it fires, for how a hit on armor lands (Wounds.knock_chance): a pistol
+## round doesn't knock anyone over through a vest, buckshot and rifle rounds can.
+enum Cartridge { PISTOL, BUCKSHOT, RIFLE }
+
 @export var damage := 25.0
+@export var cartridge := Cartridge.PISTOL
 ## Shots per second.
 @export var fire_rate := 4.0
 ## Hit chance for a perfect shooter within effective range (0–1).

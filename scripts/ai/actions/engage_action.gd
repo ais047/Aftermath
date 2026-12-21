@@ -7,7 +7,10 @@ extends AIAction
 ##
 ## - **On the move:** a unit pushing through a doorway to its point of
 ##   domination keeps going while it fires, slowed to a shooting glide:
-##   never freeze in the fatal funnel.
+##   never freeze in the fatal funnel. Anyone else who is in an open doorway into
+##   an unchecked room glides out of it too: on to his task's point, or a step
+##   out on the enemy's side (through the door, not back behind the wall, where
+##   he'd lose the fight he's in), or his own side if there's no enemy to see.
 ## - **Standing:** anyone else stops and takes aimed shots (moving costs
 ##   accuracy; see WeaponHandler.hit_chance), then carries on.
 ## - **Muzzle discipline:** if a squadmate is in the line of fire, a standing
@@ -39,6 +42,10 @@ const SIDESTEPS := [0.9, -0.9, 1.6, -1.6]
 const LINGER := 0.6
 ## A shot this long (s) hopeless: close in.
 const HOPELESS_TIME := 0.6
+## Nearer than this (m) to the wall of a doorway into an unchecked room is in its funnel;
+## stepping out of it goes FUNNEL_BACK m to one side of the wall.
+const FUNNEL := 1.0
+const FUNNEL_BACK := 1.2
 
 var _closing := false
 var _close_point := Vector3.INF
@@ -136,6 +143,8 @@ func _update_goal() -> void:
 	var goal := Vector3.INF
 	if unit.cqb_task.get("kind", "") in ["enter", "withdraw"]:
 		goal = unit.cqb_task.point
+	elif unit.team == Unit.Team.OPERATORS:
+		goal = _out_of_funnel()
 	if goal == _goal:
 		return
 	_goal = goal
@@ -207,3 +216,25 @@ func _update_closing(target: Unit) -> void:
 		label = "Engage"
 		unit.tempo_override = 0.0
 		unit.stop()
+
+
+## Where to go to get out of the doorway he's standing in, or INF if he's in none.
+func _out_of_funnel() -> Vector3:
+	var clearance := unit.get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	if clearance == null:
+		return Vector3.INF
+	for door: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):
+		if not door.in_funnel(unit.global_position, FUNNEL) or not door.leads_unchecked(clearance):
+			continue
+		var to := Flat.of(unit.global_position - door.global_position)
+		var point: Vector3 = unit.cqb_task.get("point", Vector3.INF)
+		if point != Vector3.INF and not door.in_funnel(point, FUNNEL + 0.3):
+			return point
+		var normal := Flat.of(door.normal()).normalized()
+		var threat := unit.perception.best_target()
+		if threat == null:
+			threat = unit.perception.noticed()
+		var toward := Flat.of(threat.global_position - door.global_position) if threat else to
+		var side := normal if toward.dot(normal) >= 0.0 else -normal
+		return NavigationServer3D.map_get_closest_point(unit.get_world_3d().navigation_map, door.global_position + side * FUNNEL_BACK)
+	return Vector3.INF

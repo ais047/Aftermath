@@ -209,4 +209,4 @@ finish('mout_house',-4.5,10.5,[(-5.2,-7.2,2,1),(2.5,2.2,1,1),(3.6,3.4,1),
     (1.6,-5.6,2,1),(3.4,-5.2,2),(-2.2,-4.2,-1,1),(-.4,-5.6,-1)],
     [(-4.2,4),(-4.2,2),(-4.2,-4.5),(-4.2,2),(-1.6,2),(-.3,3.2),(3,3.4),(3,.6),(3,-2.4),
      (.2,-2.6),(-.6,-5.6),(3.2,-5.8)],
-    'role_players','location_name = "MOUT house"\npractice_hostiles = Vector2i(1, 3)')
+    'mout_gunmen','location_name = "MOUT house"\npractice_hostiles = Vector2i(1, 7)')

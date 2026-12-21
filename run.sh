@@ -3,7 +3,7 @@
 #
 #   ./run.sh                 play the game (starts at the title page)
 #   ./run.sh mission         jump straight into the test mission
-#   ./run.sh mout            run the MOUT test house (R: new run, F: show everyone)
+#   ./run.sh mout            run the MOUT test house (setup first; R: new run, F: show everyone, T: squad tactics)
 #   ./run.sh tutorial        play the school tutorial directly
 #   ./run.sh editor          open the project in the Godot editor
 #   ./run.sh sim [c] [m]     headless campaign sim: c campaigns of m missions (default 1 20, 20 missions total max)

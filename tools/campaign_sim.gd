@@ -70,6 +70,7 @@ func _play_campaign(number: int, missions: int) -> void:
 		paused = false
 		if not _done:
 			log.append("STALL")
+			_report_stall()
 			break
 		var summary: String = gs.last_result_summary
 		var won := "SUCCESS" in summary
@@ -122,3 +123,25 @@ func _train_with_spare_funds() -> void:
 			skipped += 1
 		else:
 			skipped = 0
+
+
+## Who's where and doing what, when a mission doesn't finish.
+func _report_stall() -> void:
+	print("STALL on %s" % current_scene.scene_file_path if current_scene else "STALL")
+	if current_scene and current_scene.get("hostiles") != null:
+		print("  finished %s; hostiles: %s" % [current_scene._finished, current_scene.hostiles.map(func(h): return "custody %d dead %s in_play %s dormant %s at %s" % [h.custody, h.is_dead, h.in_play(), h.dormant, h.global_position.snapped(Vector3.ONE * 0.1)])])
+	for node in get_nodes_in_group(&"units"):
+		var unit = node
+		print("  %s team %d custody %d down %s sitting %s bleeding %.2f health %.0f at %s: %s" % [unit.name, unit.team, unit.custody, unit.is_down(),
+			unit.wounds.is_sitting(), unit.wounds.bleed, unit.health, unit.global_position.snapped(Vector3.ONE * 0.1), unit.activity()])
+		var scores := []
+		for action in unit.brain.actions:
+			var s: float = action.score()
+			if s > 0.0:
+				scores.append("%s %.2f" % [action.label, s])
+		var knows := []
+		if current_scene and current_scene.get("hostiles") != null:
+			for h in current_scene.hostiles:
+				if h.in_play():
+					knows.append(unit.perception.contacts.has(h))
+		print("    holding %s held_by %s pinned %s; knows in-play hostiles %s; scores %s" % [unit.holding != null, unit.held_by != null, unit.pinned, knows, scores])

@@ -8,6 +8,7 @@ const PAIR_LEVEL := 6
 const PAIR_RANGE := 10.0
 const HOLD_TIME := 1.4
 const SEARCH_PAIR := 2
+const AHEAD_DEGREES := 60.0
 
 var _hold_until := 0.0
 var weight := 0.3
@@ -23,7 +24,7 @@ func _init(p_unit: Unit, p_weight := 0.3) -> void:
 
 func score() -> float:
 	# Hiders stay hidden and let the searchers come to them.
-	if unit.crouching or unit.orders_only or not unit.is_threat():
+	if unit.crouching or unit.orders_only or not unit.is_threat() or unit.wounds.is_grounded():
 		return 0.0
 	if unit.team == Unit.Team.HOSTILES and unit.brain.mind.plan not in [Mind.Plan.HUNT, Mind.Plan.FIGHT]:
 		return 0.0
@@ -85,9 +86,22 @@ func tick(_delta: float) -> void:
 		unit.go_to(_destination)
 	# An enemy in sight matters more than where we're headed.
 	var seen := unit.perception.nearest_visible_enemy()
-	unit.look_at_point(seen.global_position if seen else contact.last_position)
+	if seen == null and unit.team == Unit.Team.OPERATORS and unit.is_trained() and _is_ahead(unit.perception.angle_point, contact.last_position) \
+			and not unit.perception.has_line_of_sight(unit.eye_position(), contact.last_position + Vector3.UP * 1.2):
+		# Not there yet: the doors and corners on the way come first.
+		unit.look_at_point(unit.perception.angle_point)
+	else:
+		unit.look_at_point(seen.global_position if seen else contact.last_position)
 	if unit.has_arrived():
 		unit.perception.forget(contact.unit)
+
+
+## An angle on the way to him, not one that means turning his back on him.
+func _is_ahead(angle: Vector3, enemy: Vector3) -> bool:
+	if angle == Vector3.INF:
+		return false
+	var here := Flat.of(unit.global_position)
+	return rad_to_deg((Flat.of(angle) - here).angle_to(Flat.of(enemy) - here)) < AHEAD_DEGREES
 
 
 func exit() -> void:

@@ -11,6 +11,8 @@ const DEFAULTS := {
 	&"show_fps": false,
 	## Multiplies how fast the keys move the camera.
 	&"pan_speed": 1.0,
+	## 0-1, all sound.
+	&"volume": 0.8,
 }
 
 var _options := DEFAULTS.duplicate()
@@ -30,6 +32,10 @@ func _ready() -> void:
 	_fps.add_theme_color_override(&"font_outline_color", Color.BLACK)
 	_fps.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_fps)
+	# Every button clicks.
+	get_tree().node_added.connect(func(node: Node) -> void:
+		if node is BaseButton:
+			(node as BaseButton).pressed.connect(func() -> void: Sfx.ui(get_tree(), &"ui_click")))
 	var file := ConfigFile.new()
 	if file.load(PATH) == OK:
 		for option: StringName in DEFAULTS:
@@ -70,6 +76,8 @@ func _apply(key: StringName) -> void:
 				else DisplayServer.VSYNC_DISABLED)
 		&"antialiasing":
 			get_tree().root.msaa_3d = clampi(_options.antialiasing, 0, 3) as Viewport.MSAA
+		&"volume":
+			AudioServer.set_bus_volume_db(0, linear_to_db(maxf(float(_options.volume), 0.0001)))
 		&"show_fps":
 			_fps.visible = _options.show_fps
 			set_process(_options.show_fps)

@@ -44,6 +44,10 @@ const DOWN_EYE_HEIGHT := 0.45
 ## Tactics from which they work as a team: bounds, held doors, split angles.
 const TRAINED := 50
 const UNDER_FIRE_WINDOW := 1.5
+## Rounds coming in fade from the count over this long (s); this many still
+## counted is heavy fire, the kind that pins a stack down (incoming_fire).
+const INCOMING_FADE := 1.5
+const HEAVY_FIRE := 2.5
 ## Rushing pace in the open, from the worst Cardio to the best.
 const SPRINT_MIN := 1.15
 const SPRINT_MAX := 1.4
@@ -58,6 +62,23 @@ const RUSH_DOOR_TIME := 0.12
 const TOOL_REACH := 3.5
 ## The same for lockpicks in a quiet rush: the others are strung out behind him.
 const PICK_REACH := 9.0
+## Seconds someone stays turned away after "Flash out!".
+const BRACE_TIME := 1.6
+## The fatal funnel: this close (m) to an open doorway into a room that isn't
+## clear, checked this often (s), crossed at this pace (Tactics 50 to 100).
+const FUNNEL_NEAR := 1.1
+const FUNNEL_SCAN := 0.1
+const FUNNEL_PACE_MIN := 1.0
+const FUNNEL_PACE_MAX := 1.25
+## Footsteps are heard every so often (s).
+const FOOTSTEP_EVERY := 0.5
+## Hostiles pass on that a raid is on to others this near (m).
+const WARN_RANGE := 12.0
+## What they yell. Hostiles with this much Tactics keep quiet about it this often,
+## passing it on with a look to those who can see them.
+const WARNINGS: Array[String] = ["They're here!", "Cops!", "They're coming in!", "Get ready!"]
+const SILENT_TACTICS := 85
+const SILENT_CHANCE := 0.5
 const TEAM_COLORS := {
 	Team.OPERATORS: Color(0.25, 0.5, 0.85),
 	Team.HOSTILES: Color(0.8, 0.25, 0.2),
@@ -81,6 +102,22 @@ const SNAG_TIME := 0.3
 const LANE_AHEAD := 0.9
 const LANE_WIDTH := 0.4
 const LANE_WAIT := 2.0
+## Losing blood (lethargy): from this share of health, fully at this share, and
+## what fully drained does to pace, readying the gun, reaction and aim.
+## Pulling a hidden handgun takes this long (s), worst Reflexes to best.
+const DRAW_TIME_SLOW := 1.4
+const DRAW_TIME_FAST := 0.7
+## A teammate hit or killed this close (m) shakes you even out of sight.
+const MATE_HEARD := 5.0
+const LETHARGIC_FROM := 0.6
+const LETHARGIC_FULL := 0.15
+const LETHARGIC_PACE := 0.6
+const LETHARGIC_READY := 1.8
+const LETHARGIC_REACT := 1.5
+const LETHARGIC_AIM := 0.75
+## Shot by someone he can't see: how far off (m) his idea of where from can be,
+## at no Tactics (a quarter of that at 100).
+const UNSEEN_SHOT_ERROR := 3.0
 const LAYER_WORLD := 1
 const LAYER_OPERATORS := 2
 const LAYER_HOSTILES := 4
@@ -114,12 +151,18 @@ var dormant := false
 var rehearsed := false
 ## Fugitives and surrendered guards.
 var custody := Custody.FREE
+## Dead, and an operator has been over to him and kicked his gun away
+## (DeadCheckAction). Dead hostiles are in the "bodies" group.
+var dead_checked := false
 
 var nerve := Nerve.new()
 ## Where they've been hit (see Wounds).
 var wounds := Wounds.new()
 ## Last time a shot hit or passed close by: suppression (see is_under_fire).
 var last_shot_at_time := -1000.0
+## Fading count of rounds in, and when it was last added to (incoming_fire).
+var _incoming := 0.0
+var _incoming_at := 0.0
 
 ## Queued move orders (from the player or the squad coordinator), and which
 ## way to face on reaching each.
@@ -174,6 +217,28 @@ var _snagged := 0.0
 var _lane_wait := 0.0
 ## Stunned by a flashbang or charge until this time (see stun).
 var stunned_until := -1000.0
+## Turned away for a flashbang about to go off, until this time.
+var braced_until := -1000.0
+## Hostiles: they know a raid is on (gunfire, a breach, a flashbang, they've seen
+## one of them), not just that somebody is about.
+var raided := false
+var _footsteps := 0.0
+## When this unit last fired.
+var last_fired := -1000.0
+## In a clinch (GrappleAction): the enemy this unit has hold of, and the one holding it.
+var holding: Unit
+var held_by: Unit
+## A handgun tucked in his waistband: nobody sees it, and he has no gun in his
+## hands, until he pulls it (draw_hidden_gun). Found when he's cuffed.
+var hidden_gun: WeaponData
+## Held down on the floor, disarmed, and since when.
+var pinned := false
+## When he last went back for his gun after giving up (RearmAction).
+var rearmed_at := -1000.0
+var pinned_at := -1000.0
+## Somewhere in a doorway into a room that isn't clear, checked every so often.
+var _funnel := false
+var _funnel_scan := 0.0
 ## Flashed, hit, startled: passing effects still wearing off.
 var status := Status.new()
 var _status_label: Label3D
@@ -241,7 +306,7 @@ func _ready() -> void:
 	weapon.setup(loadout.primary, loadout.secondary)
 	weapon.weapon_changed.connect(model.show_weapon)
 	weapon.fired.connect(model.recoil)
-	damaged.connect(model.flinch)
+	weapon.fired.connect(func(_weapon: WeaponData) -> void: last_fired = time)
 	if team == Team.OPERATORS:
 		perception.contact_spotted.connect(_call_contact)
 	nerve.setup(data)
@@ -250,13 +315,22 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	time += delta
+	# Cuffed: nothing left to do but bleed (or not).
+	if custody == Custody.IN_CUSTODY:
+		_bleed(delta)
+		return
 	nerve.update(self, delta)
 	status.recover(delta, nerve.supported)
 	_update_status_label()
+	_bleed(delta)
 	if wounds.recover(delta, nerve.supported):
 		brain.think_now()
-	# A hit rocks the body back. A near miss only dips the shoulders.
-	visual.rotation.x = -0.38 * nerve.stagger / Nerve.STAGGER
+	_make_footsteps(delta)
+	_funnel_scan -= delta
+	if _funnel_scan <= 0.0:
+		_funnel_scan = FUNNEL_SCAN
+		_funnel = _find_funnel()
+	# A near miss dips the shoulders. A hit is UnitModel.flinch.
 	visual.position.y = -0.22 * nerve.hesitate / Nerve.DUCK
 	var horizontal := Vector3.ZERO
 	if not door_job.is_empty():
@@ -284,7 +358,7 @@ func _physics_process(delta: float) -> void:
 				to_next = onto
 			if to_next.length_squared() > 0.0001:
 				horizontal = to_next.normalized() * move_speed()
-	if nerve.stagger > 0.0 or nerve.hesitate > 0.0 or is_down() or _waits_for_shooter(horizontal, delta):
+	if nerve.stagger > 0.0 or nerve.hesitate > 0.0 or is_down() or wounds.is_reeling() or wounds.is_grounded() or _waits_for_shooter(horizontal, delta):
 		horizontal = Vector3.ZERO
 	else:
 		horizontal = _make_room(horizontal)
@@ -391,17 +465,56 @@ func _waits_for_shooter(step: Vector3, delta: float) -> bool:
 
 # --- Movement and facing --------------------------------------------------------
 
+## A drilled team that knows each other moves this much faster at most
+## (cohesion_pace).
+const COHESION_PACE := 0.25
+
+
+## How well he knows the men he's working with, 0-1: his familiarity with the
+## rest of his fire team (or the squad, with no team). Operators only.
+func cohesion() -> float:
+	if team != Team.OPERATORS:
+		return 0.0
+	var mates: Array[Unit] = fire_team.alive_members() if fire_team else teammates()
+	var total := 0.0
+	var count := 0
+	for mate in mates:
+		if mate != self and not mate.is_dead:
+			total += data.familiarity(mate.data)
+			count += 1
+	return total / count if count > 0 else 0.0
+
+
+## Speed from a drilled team that knows each other (OperatorData.drill x
+## cohesion): up to COHESION_PACE more. Elite people only; everyone else 1.
+func cohesion_pace() -> float:
+	var drilled := data.drill()
+	return 1.0 + COHESION_PACE * drilled * cohesion() if drilled > 0.0 else 1.0
+
+
+## How drained he is by losing blood, 0-1: none above LETHARGIC_FROM of his
+## health, all of it at LETHARGIC_FULL and below. Slower to move (LETHARGIC_PACE),
+## to bring the gun up (LETHARGIC_READY), to react (LETHARGIC_REACT), and his
+## aim drifts (LETHARGIC_AIM). Bleeding keeps taking him further down it.
+func lethargy() -> float:
+	if min_health > 0.0 or training:
+		return 0.0
+	var share := health / max_health
+	return clampf((LETHARGIC_FROM - share) / (LETHARGIC_FROM - LETHARGIC_FULL), 0.0, 1.0)
+
+
 func move_speed() -> float:
-	var skill := lerpf(0.8, 1.2, data.mobility / 100.0)
+	var skill := lerpf(0.8, 1.2, data.mobility / 100.0) * cohesion_pace()
 	var burden := clampf(1.0 - loadout.total_weight() * 0.02 * lerpf(1.2, 0.6, data.strength / 100.0), 0.5, 1.0)
-	var wounded := health < max_health * Nerve.WOUND_THRESHOLD and min_health <= 0.0
-	var hurt := minf(Nerve.WOUND_PACE if wounded else 1.0, wounds.pace())
+	var hurt := minf(lerpf(1.0, LETHARGIC_PACE, lethargy()), wounds.pace())
 	return BASE_SPEED * skill * burden * tempo() * hurt * (status.pace() if min_health <= 0.0 else 1.0)
 
 
 ## Speed multiplier from the situation: an entry task's pace, or the
 ## posture's cautious pace near unchecked space, or its open pace.
 func tempo() -> float:
+	if in_funnel():
+		return maxf(funnel_pace(), cqb_task.get("speed", 0.0))
 	if tempo_override > 0.0:
 		return tempo_override
 	if is_waiting_on_weapon():
@@ -414,6 +527,47 @@ func tempo() -> float:
 	if not perception.has_threat:
 		return settings.open_speed
 	return lerpf(settings.cautious_speed, settings.open_speed, 0.5) if rehearsed else settings.cautious_speed
+
+
+## In a doorway into a room nobody has cleared yet, going through it: the fatal
+## funnel. Trained people don't hang about in it.
+func in_funnel() -> bool:
+	return _funnel and is_trained() and _moving and not is_waiting_on_weapon()
+
+
+## How fast through the fatal funnel: briskly when trained, hard at the top.
+func funnel_pace() -> float:
+	return lerpf(FUNNEL_PACE_MIN, FUNNEL_PACE_MAX, clampf((data.tactics - TRAINED) / (100.0 - TRAINED), 0.0, 1.0))
+
+
+func _find_funnel() -> bool:
+	if team != Team.OPERATORS or not _moving:
+		return false
+	var clearance := get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	for node in get_tree().get_nodes_in_group(&"doorways"):
+		var doorway := node as Doorway
+		if Flat.distance(global_position, doorway.global_position) > FUNNEL_NEAR or doorway.has_closed_door():
+			continue
+		var ahead := doorway.room_on_side(signf((nav_agent.target_position - doorway.global_position).dot(doorway.normal())))
+		if ahead and (clearance == null or not clearance.is_clear(ahead)):
+			return true
+	return false
+
+
+## Operators are heard by the hostiles: more at a run, less on a quiet approach and
+## with good Mobility.
+func _make_footsteps(delta: float) -> void:
+	_footsteps -= delta
+	if _footsteps > 0.0 or team != Team.OPERATORS:
+		return
+	_footsteps = FOOTSTEP_EVERY
+	var speed := get_real_velocity().length()
+	if speed < 0.3:
+		return
+	var range := lerpf(Hearing.STEPS_WALK, Hearing.STEPS_RUN, clampf((speed - 1.2) / 2.5, 0.0, 1.0))
+	range *= lerpf(1.25, 0.75, data.mobility / 100.0) * (0.6 if _keeping_quiet() else 1.0)
+	Hearing.sound(self, range)
+	Sfx.play(self, &"step", Vector3.INF, (range - Hearing.STEPS_WALK) * 1.2)
 
 
 ## Sprint to the trouble, then slow enough to shoot on the last few metres.
@@ -439,6 +593,10 @@ func is_waiting_on_weapon() -> bool:
 
 
 func go_to(point: Vector3) -> void:
+	# Sitting on the floor: going nowhere, and "there" already.
+	if wounds.is_grounded():
+		_moving = false
+		return
 	# Somewhere else now: the door in the old path may not be in the new one.
 	if not door_job.is_empty() and nav_agent.target_position.distance_to(point) > 0.5:
 		door_job = {}
@@ -664,9 +822,13 @@ func complete_order() -> void:
 ## What the unit is doing, for the squad bar: its action, or the door job.
 func activity() -> String:
 	if is_down():
-		return "Freaking out" if wounds.freaked else "Knocked down"
+		return "Getting up" if wounds.is_rising() else "Freaking out"
+	if wounds.is_reeling():
+		return "Reeling"
+	if wounds.is_winded():
+		return "Winded"
 	if nerve.stagger > 0:
-		return "Staggered"
+		return "Flinching"
 	if nerve.stage != Nerve.Stage.STEADY:
 		return "%s · %s" % [Nerve.LABELS[nerve.stage], brain.current_label()]
 	if not door_job.is_empty():
@@ -746,12 +908,17 @@ func _work_door(delta: float) -> void:
 		door_job = {}
 		return
 	door_job.left -= delta
+	if door_job.stage == "breach" and door_job.method == Breach.Method.PICK:
+		Sfx.now_and_then(self, &"pick", 0.5)
 	if door_job.left > 0.0:
 		return
 	match door_job.stage:
 		"check":
 			door_job.stage = "breach"
 			door.tried = true
+			if door.locked and team == Team.HOSTILES:
+				# From inside it's a deadbolt: he just turns it.
+				door.locked = false
 			if door.locked:
 				var alone: Array[Unit] = [self]
 				door_job.method = Breach.force(alone, _keeping_quiet(), posture)[1]
@@ -801,8 +968,37 @@ func stun(seconds: float) -> void:
 	brain.think_now()
 
 
+## Flashed, or reeling from a hit: on their feet but can't act.
 func is_stunned() -> bool:
-	return time < stunned_until
+	return time < stunned_until or wounds.is_reeling() or wounds.is_winded()
+
+
+## Heard "Flash out!": eyes away from it until it has gone off.
+func brace_for_flash() -> void:
+	braced_until = time + BRACE_TIME
+
+
+func is_braced() -> bool:
+	return time < braced_until
+
+
+## A hostile learns a raid is on. He shouts it to those near him, who learn it too.
+func notice_raid() -> void:
+	if raided or team != Team.HOSTILES or not is_threat():
+		return
+	raided = true
+	brain.think_now()
+	if hostile_role != HostileRole.GUARD or training:
+		return
+	# The very best keep quiet and set up; the rest yell it, and the squad may hear.
+	var silent := data.tactics >= SILENT_TACTICS and randf() < SILENT_CHANCE
+	if not silent:
+		shout(WARNINGS[randi() % WARNINGS.size()], SpeechLayer.Priority.SUSPECT, 1.5)
+		Hearing.yell(self, Hearing.VOICE)
+	for mate in teammates():
+		if mate.global_position.distance_to(global_position) < WARN_RANGE \
+				and (not silent or perception.has_line_of_sight(eye_position(), mate.eye_position())):
+			mate.notice_raid()
 
 
 ## Aim at what most needs watching when not shooting: for operators the angle
@@ -882,13 +1078,16 @@ func set_custody(value: Custody) -> void:
 				collision_layer = 0
 				collision_mask = LAYER_WORLD
 			crouching = false
-			model.pose = UnitModel.Pose.SURRENDER
+			# Given up on the floor (his gun kicked away): he stays down.
+			model.pose = UnitModel.Pose.HURT if wounds.is_down() else UnitModel.Pose.SURRENDER
 		Custody.FLEEING, Custody.FIGHTING:
 			crouching = false
 			model.pose = UnitModel.Pose.STAND
 		Custody.IN_CUSTODY:
 			stop()
-			model.pose = UnitModel.Pose.SURRENDER
+			# Patted down: whatever he had tucked away is found.
+			hidden_gun = null
+			model.pose = UnitModel.Pose.HURT if wounds.is_down() else UnitModel.Pose.SURRENDER
 			# Out of the fight: nobody targets, hears or chases him now.
 			remove_from_group(&"units")
 			collision_layer = 0
@@ -897,7 +1096,6 @@ func set_custody(value: Custody) -> void:
 			debug_label.text = "%s\nIn custody" % data.callsign
 			status.clear()
 			_update_status_label()
-			set_physics_process(false)
 		Custody.ESCAPED:
 			set_dormant(true)
 	custody_changed.emit(self)
@@ -906,8 +1104,8 @@ func set_custody(value: Custody) -> void:
 
 ## Yells a line, shown over the unit for a few seconds. SpeechLayer keeps the
 ## bubbles apart and the important ones in front.
-func shout(text: String, priority := SpeechLayer.Priority.COMMAND, seconds := 2.5) -> void:
-	get_tree().call_group(&"speech", &"say", self, text, TEAM_COLORS[team].lightened(0.55), priority, seconds)
+func shout(text: String, priority := SpeechLayer.Priority.COMMAND, seconds := 2.5, voice := SpeechLayer.Voice.SHOUT) -> void:
+	get_tree().call_group(&"speech", &"say", self, text, TEAM_COLORS[team].lightened(0.55), priority, seconds, voice)
 
 
 ## Tells the team something (Callouts decides if and how it's said). Several
@@ -929,6 +1127,16 @@ func is_under_fire() -> bool:
 	return time - last_shot_at_time < UNDER_FIRE_WINDOW
 
 
+## Rounds that hit or passed close lately, each fading over INCOMING_FADE s.
+func incoming_fire() -> float:
+	return _incoming * exp(-(time - _incoming_at) / INCOMING_FADE)
+
+
+## Being shot at hard: not the odd round, but someone keeping it up.
+func is_pinned_down() -> bool:
+	return incoming_fire() >= HEAVY_FIRE
+
+
 func is_shooting_at(enemy: Unit) -> bool:
 	return brain.current is EngageAction and perception.is_targeting(enemy)
 
@@ -940,6 +1148,10 @@ func notice_shot(source: Unit, missed := true) -> void:
 	if missed:
 		feel(Nerve.Event.MISS, source)
 	last_shot_at_time = time
+	_incoming = incoming_fire() + 1.0
+	_incoming_at = time
+	if source and is_enemy(source):
+		notice_raid()
 	if source and not is_dead and is_enemy(source):
 		_shot_from = source.global_position
 		_shot_by = source
@@ -953,33 +1165,76 @@ func take_hit(amount: float, zone: Wounds.Zone, source: Unit) -> void:
 	var story_safe := min_health > 0.0
 	if story_safe and zone == Wounds.Zone.HEAD:
 		zone = Wounds.Zone.CHEST
-	var taken := Wounds.damage(amount, zone, loadout.armor.protection if loadout.armor else 0.0)
-	if zone == Wounds.Zone.HEAD:
+	var gun: WeaponData = source.weapon.weapon if source and source.weapon else null
+	var cartridge := gun.cartridge if gun else WeaponData.Cartridge.PISTOL
+	var struck := Wounds.strike(amount, zone, loadout, cartridge)
+	var taken: float = struck.taken
+	# A round to the head kills, unless the helmet stopped it.
+	if zone == Wounds.Zone.HEAD and not struck.stopped:
 		taken = maxf(taken, health)
 	if story_safe:
 		taken = minf(taken, maxf(health - min_health, 0.0))
 	health -= taken
 	damaged.emit(taken, source)
+	model.flinch(taken, zone, source)
 	last_damaged_time = time
 	last_shot_at_time = time
 	# A hit throws off your aim: re-acquire before the next shot.
 	weapon.flinch()
 	feel(Nerve.Event.HIT, source)
+	if health > 0.0:
+		_shake_mates(Nerve.Event.MATE_HIT, source)
 	var ours := source != null and not is_enemy(source)
 	if source and not ours:
-		perception.report_contact(source, source.global_position)
+		# Hit by someone he can't see: he only knows roughly where from.
+		var seen: Perception.Contact = perception.contacts.get(source)
+		var where := source.global_position
+		if seen == null or not seen.visible:
+			where += Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) * randf() * lerpf(UNSEEN_SHOT_ERROR, UNSEEN_SHOT_ERROR * 0.25, data.tactics / 100.0)
+		perception.report_contact(source, where)
 	if health <= 0.0:
 		die(source)
 	elif not story_safe and not dormant and custody != Custody.SURRENDERED:
 		status.add(Status.Kind.HIT, data)
 		var was_down := is_down()
-		if wounds.add(zone, taken, data, nerve.supported):
-			_go_down()
-		elif not was_down:
+		var was_sitting := wounds.is_sitting()
+		if wounds.add(zone, taken, data, nerve.supported, Wounds.knock_chance(struck.stopped, cartridge, data), struck.stopped or training):
+			if is_down():
+				_go_down()
+			elif wounds.is_sitting() and not was_sitting:
+				_sit_down(source)
+			else:
+				door_job = {}
+				brain.think_now()
+		if not was_down and not is_down():
 			shout("Check your fire!" if ours else Wounds.CRIES[zone], SpeechLayer.Priority.DANGER, 1.5)
 
 
-## Off their feet. A suspect who has lost it is done fighting, unless he's an
+## Open wounds (Wounds.bleed) cost health every second until a medic stops
+## them (MedicAction; anyone can slow them); it can kill. Bleeding, they're in
+## the "casualties" group, so whoever gives aid finds suspects in custody too.
+func _bleed(delta: float) -> void:
+	if is_dead or not wounds.is_bleeding() or dormant:
+		return
+	if not is_in_group(&"casualties"):
+		add_to_group(&"casualties")
+	health -= wounds.bleed * delta
+	if health <= 0.0:
+		die(_shot_by if is_instance_valid(_shot_by) else null)
+
+
+## Knocked onto their backside (a chest hit that knocks the wind out, or a hip
+## wound): stops where they are, winded for a moment.
+func _sit_down(source: Unit) -> void:
+	door_job = {}
+	stop()
+	model.sit_down(source)
+	if not is_down():
+		shout(Wounds.CRIES[Wounds.Zone.HIP] if wounds.hips else "Ugh! I'm good, I'm good...", SpeechLayer.Priority.DANGER, 1.5)
+	brain.think_now()
+
+
+## On the floor. A suspect who has lost it is done fighting, unless he's an
 ## active shooter or only playing one.
 func _go_down() -> void:
 	door_job = {}
@@ -988,7 +1243,7 @@ func _go_down() -> void:
 		set_custody(Custody.SURRENDERED)
 		model.pose = UnitModel.Pose.HURT
 		return
-	shout("I'm hit! I'm hit!" if wounds.freaked else "I'm down!", SpeechLayer.Priority.DANGER, 1.5)
+	shout("I'm hit! I'm hit!", SpeechLayer.Priority.DANGER, 1.5)
 	brain.think_now()
 
 
@@ -997,9 +1252,49 @@ func is_down() -> bool:
 	return wounds.is_down()
 
 
+## Position XP for doing a job for real: not in training.
+func earn(position: OperatorData.Position, amount: int) -> void:
+	if not training and team == Team.OPERATORS:
+		data.add_position_xp(position, amount)
+
+
+## First in his team's file: the point man, whatever his position on paper.
+func on_point() -> bool:
+	return fire_team != null and fire_team.leader() == self and fire_team.alive_members().size() > 1
+
+
+## Tied up by an enemy who has hold of him.
+func is_held() -> bool:
+	return held_by != null and is_instance_valid(held_by) and not held_by.is_dead and held_by.holding == self
+
+
+## Grabs `enemy` and ties him up.
+func hold(enemy: Unit) -> void:
+	holding = enemy
+	enemy.held_by = self
+	enemy.stop()
+	enemy.door_job = {}
+	# Moved along with the man holding him: nothing for the two to push against.
+	enemy.collision_layer = 0
+	model.pose = UnitModel.Pose.CLINCH
+	enemy.brain.think_now()
+	Sfx.play(self, &"scuffle")
+
+
+func release_hold() -> void:
+	if holding and is_instance_valid(holding) and holding.held_by == self:
+		holding.held_by = null
+		holding.pinned = false
+		if not holding.is_dead and holding.in_play():
+			holding.collision_layer = LAYER_OPERATORS if holding.team == Team.OPERATORS else LAYER_HOSTILES
+		holding.brain.think_now()
+	holding = null
+	model.pose = UnitModel.Pose.CROUCH if crouching else UnitModel.Pose.STAND
+
+
 ## Can't or won't take part in what the squad is doing right now.
 func is_unavailable() -> bool:
-	return is_down() or brain.mind.defies_orders()
+	return is_down() or wounds.is_grounded() or brain.mind.defies_orders()
 
 
 func _build_model() -> void:
@@ -1048,6 +1343,48 @@ func set_dormant(value: bool) -> void:
 		collision_layer = LAYER_OPERATORS if team == Team.OPERATORS else LAYER_HOSTILES
 
 
+## A gun in his hands that others can see.
+func is_armed() -> bool:
+	return weapon.weapon != null
+
+
+## Pulls the hidden handgun (DRAW_TIME, quicker with Reflexes): from now on he's
+## armed, and anyone of the other side who sees it yells.
+func draw_hidden_gun() -> void:
+	if hidden_gun == null:
+		return
+	var gun := hidden_gun
+	hidden_gun = null
+	loadout.secondary = gun
+	weapon.reveal(gun, lerpf(DRAW_TIME_SLOW, DRAW_TIME_FAST, data.reflexes / 100.0))
+	model.reveal_gun(gun)
+	for enemy in others_on(Team.OPERATORS if team == Team.HOSTILES else Team.HOSTILES):
+		if not enemy.is_dead and enemy.perception.can_see(self):
+			enemy.perception.report_contact(self, global_position)
+			enemy.shout("Gun! He's got a gun!", SpeechLayer.Priority.DANGER, 1.5)
+			break
+
+
+## Unarmed and running from a raid: he's a runner now, like a fugitive
+## (FugitiveAction: flees for a way out, chased and tackled; gone if he gets
+## clear, which doesn't fail a raid).
+func bolt() -> void:
+	if hostile_role == HostileRole.FUGITIVE or custody != Custody.FREE:
+		return
+	hostile_role = HostileRole.FUGITIVE
+	var runner := FugitiveAction.new(self)
+	brain.actions.append(runner)
+	runner.run_now()
+
+
+## Teammates who see it, or are close enough to hear him cry out
+## (MATE_HEARD m), feel his hit or death.
+func _shake_mates(event: Nerve.Event, source: Unit) -> void:
+	for friend in teammates():
+		if friend.perception.can_see(self) or friend.global_position.distance_to(global_position) < MATE_HEARD:
+			friend.feel(event, source)
+
+
 ## Dormant actors, noncombatants and the story-safe player keep their scripted behaviour.
 func feel(event: Nerve.Event, source: Unit = null) -> void:
 	if min_health <= 0.0 and not dormant and is_threat():
@@ -1055,11 +1392,13 @@ func feel(event: Nerve.Event, source: Unit = null) -> void:
 
 
 func die(killer: Unit) -> void:
-	for friend in teammates():
-		if friend.perception.can_see(self):
-			friend.feel(Nerve.Event.LOSS, killer)
+	_shake_mates(Nerve.Event.LOSS, killer)
 	is_dead = true
 	health = 0.0
+	if team == Team.HOSTILES:
+		add_to_group(&"bodies")
+	if holding:
+		release_hold()
 	stop()
 	set_selected(false)
 	remove_from_group(&"units")
@@ -1069,6 +1408,7 @@ func die(killer: Unit) -> void:
 	visual.rotation.x = 0.0
 	visual.position.y = 0.0
 	model.go_down(killer == null or facing().dot(killer.global_position - global_position) >= 0.0)
+	Sfx.play(self, &"body_fall")
 	$TeamDisc.hide()
 	debug_label.text = "%s\n%s" % [data.callsign, "Out" if training else "KIA"]
 	status.clear()

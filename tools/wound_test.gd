@@ -16,6 +16,12 @@ func _initialize() -> void:
 func _run() -> void:
 	var wounds = load("res://scripts/ai/wounds.gd")
 	var rates := {}
+	# Plates on every chest hit (full coverage), against a pistol round.
+	var plates = load("res://resources/items/plate_carrier.tres").duplicate()
+	plates.coverage = 1.0
+	var bare = load("res://scripts/data/loadout.gd").new()
+	var plated = load("res://scripts/data/loadout.gd").new()
+	plated.armor = plates
 	for profile in [["green", 25, 1, 0], ["average", 50, 3, 5], ["tough", 85, 8, 30]]:
 		var data = load("res://scripts/data/operator_data.gd").new()
 		data.composure = profile[1]
@@ -23,24 +29,24 @@ func _run() -> void:
 		data.missions = profile[3]
 		for zone in ZONES:
 			for armored in [false, true]:
-				var taken: float = wounds.damage(46.0, zone, 0.6 if armored else 0.0)
+				var taken: float = wounds.strike(46.0, zone, plated if armored else bare, 0).taken
 				var freaked := 0
-				var knocked := 0
+				var reeled := 0
 				for i in ROLLS:
 					var w = wounds.new()
 					if w.add(zone, taken, data, false):
 						if w.freaked:
 							freaked += 1
-						else:
-							knocked += 1
+						elif w.is_reeling() and not w.is_down():
+							reeled += 1
 				var key := "%s %s%s" % [profile[0], ZONES[zone], " plates" if armored else ""]
-				rates[key] = [float(freaked) / ROLLS, float(knocked) / ROLLS, taken]
-				print("%-22s damage %4.1f  freaks out %4.1f%%  knocked down %4.1f%%" % [key, taken, 100.0 * freaked / ROLLS, 100.0 * knocked / ROLLS])
+				rates[key] = [float(freaked) / ROLLS, float(reeled) / ROLLS, taken]
+				print("%-22s damage %4.1f  freaks out %4.1f%%  reels %4.1f%%" % [key, taken, 100.0 * freaked / ROLLS, 100.0 * reeled / ROLLS])
 	_expect(rates["green chest"][0] > rates["tough chest"][0] * 2.0, "green people freak out more")
-	_expect(rates["average leg"][1] > rates["average arm"][1] * 2.0, "legs take people down, arms don't")
+	_expect(rates["average leg"][1] > rates["average arm"][1] * 2.0, "legs make people reel more than arms")
 	_expect(rates["average chest plates"][2] < rates["average chest"][2] * 0.5, "plates protect the chest")
 	_expect(is_equal_approx(rates["average leg plates"][2], rates["average leg"][2]), "plates don't protect legs")
-	_expect(wounds.damage(27.0, 0, 0.6) >= 100.0, "a headshot kills")
+	_expect(wounds.strike(27.0, 0, plated, 0).taken >= 100.0, "a headshot kills (no helmet)")
 	var hurt = wounds.new()
 	hurt.legs = 1
 	_expect(hurt.pace() < 0.7 and hurt.aim(true) == 1.0, "a leg costs pace, not aim")

@@ -18,12 +18,43 @@ enum DoorKind { NONE, CLOSED, LOCKED, OPEN }
 ## The door, once built.
 var door_node: Door
 
+## Rounds through the opening lately: +1 a round, fading with FIRE_FADE (s), so
+## a burst through it adds up and lets go once it stops. HEAVY_FIRE and up is a
+## doorway nobody should step into (CqbCoordinator backs the stack off it).
+const FIRE_FADE := 1.5
+const HEAVY_FIRE := 3.0
+var _fire := 0.0
+
 var room_positive: Room  # on the +Z side
 var room_negative: Room  # on the -Z side
 
 
 func _ready() -> void:
 	add_to_group(&"doorways")
+
+
+func _physics_process(delta: float) -> void:
+	if _fire > 0.01:
+		_fire *= exp(-delta / FIRE_FADE)
+	else:
+		_fire = 0.0
+
+
+## Rounds through the opening lately (see FIRE_FADE).
+func fire_through() -> float:
+	return _fire
+
+
+## Counts a round from `from` to `to` if it went through the opening.
+func note_round(from: Vector3, to: Vector3) -> void:
+	var n := normal()
+	var a := (from - global_position).dot(n)
+	var b := (to - global_position).dot(n)
+	if a * b >= 0.0:
+		return
+	var point := from.lerp(to, a / (a - b))
+	if absf((point - global_position).dot(tangent())) < width * 0.5 and point.y - global_position.y < 2.3:
+		_fire += 1.0
 
 
 ## Finds the rooms on each side. Call once rooms are in the tree.
@@ -37,6 +68,19 @@ func normal() -> Vector3:
 	var z := global_basis.z
 	z.y = 0.0
 	return z.normalized()
+
+
+## Standing in the opening or right in front of it, within `depth` (m) of the
+## wall either side: the fatal funnel. Beside the door, against the wall, isn't.
+func in_funnel(point: Vector3, depth := 1.0) -> bool:
+	var to := Flat.of(point - global_position)
+	return absf(to.dot(normal())) < depth and absf(to.dot(tangent())) < width * 0.5 + 0.2
+
+
+## Open, and into a room the team hasn't cleared yet (either side).
+func leads_unchecked(clearance: ClearanceMap) -> bool:
+	return not has_closed_door() and [room_positive, room_negative].any(
+			func(room: Room) -> bool: return room != null and not clearance.is_clear(room))
 
 
 ## Flat unit vector along the wall.

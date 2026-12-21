@@ -6,9 +6,9 @@ extends PanelContainer
 
 const SECTIONS := [
 	["Select", [
-		["Click", "an operator, with their team (Alt: just them)"],
-		["Drag", "a box round several"],
-		["1-0", "by number, twice for their team"],
+		["Click", "an operator's team"],
+		["Drag", "a box: every team in it"],
+		["1-9", "Alpha, Bravo, ..."],
 		["Tab", "everyone"],
 		["Shift", "add to the selection"],
 	]],
@@ -28,7 +28,7 @@ const SECTIONS := [
 		["H", "stop and hold here"],
 		["V", "form up on the point man"],
 		["Backspace", "take back the last waypoint"],
-		["G / U", "make a team / split up"],
+		["G / U", "merge teams / split one in two"],
 	]],
 	["View", [
 		["Space", "pause (orders still work)"],

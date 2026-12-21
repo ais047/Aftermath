@@ -2,7 +2,8 @@ class_name SquadBar
 extends VBoxContainer
 ## The squad along the bottom left, a card each: their number (the 1-0 key),
 ## callsign, what they're doing, the weapon in hand with its rounds, what's wrong
-## with them, and a health bar. The stripe is their fire team's colour. Click a
+## with them, what kit they have left (flashbangs, charges...) and the rounds in
+## their other gun, and a health bar. The stripe is their fire team's colour. Click a
 ## card to select them (Shift adds), double-click to bring the camera to them;
 ## hover for their stats. Works while paused.
 
@@ -14,6 +15,12 @@ const WORN := Color(0.95, 0.75, 0.3)
 const BAD := Color(0.95, 0.35, 0.3)
 const GONE := Color(0.5, 0.5, 0.5)
 const QUIET_TEXT := Color(0.68, 0.72, 0.76)
+## Short names for utility on the card.
+const KIT_NAMES := {
+	UtilityData.Kind.FLASHBANG: "Flash", UtilityData.Kind.FRAG: "Frag", UtilityData.Kind.BREACHING_CHARGE: "Charge",
+	UtilityData.Kind.LOCKPICK: "Pick", UtilityData.Kind.HALIGAN: "Haligan", UtilityData.Kind.RADIO: "Radio",
+	UtilityData.Kind.MEDKIT: "Medkit",
+}
 
 var command: SquadCommand
 
@@ -66,6 +73,7 @@ func _add_card(index: int) -> void:
 	row.add_child(lines)
 	var top := _pair(lines)
 	var bottom := _pair(lines)
+	var kit := _pair(lines)
 	var health := ProgressBar.new()
 	health.show_percentage = false
 	health.custom_minimum_size.y = 5
@@ -77,7 +85,7 @@ func _add_card(index: int) -> void:
 	top[0].text = unit.data.callsign
 	add_child(card)
 	_cards.append({card = card, stripe = stripe, number = number, name = top[0], doing = top[1], trouble = bottom[0],
-		gun = bottom[1], health = health, fill = fill})
+		gun = bottom[1], kit = kit[0], spare = kit[1], health = health, fill = fill})
 
 
 ## One on the left, one on the right.
@@ -107,7 +115,7 @@ func _on_card_input(event: InputEvent, unit: Unit) -> void:
 	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT or unit.is_dead:
 		return
 	accept_event()
-	command.select([unit] as Array[Unit], click.shift_pressed)
+	command.select_teams([unit] as Array[Unit], click.shift_pressed)
 	if click.double_click:
 		look_at_requested.emit(unit)
 
@@ -129,14 +137,19 @@ func _refresh() -> void:
 				trouble.append(unit.status.summary().capitalize())
 		var left := 0.0 if unit.is_dead else snappedf(unit.health / unit.max_health, 0.01)
 		var low := gun != null and unit.weapon.ammo < gun.magazine_size * 0.25
+		var kit := "" if unit.is_dead else _kit(unit)
+		var spare := "" if unit.is_dead else _other_gun(unit)
 		var look := [doing, ammo, " · ".join(trouble), left, unit in command.selected, unit.is_dead,
-			unit.fire_team.color if unit.fire_team else Color(0.4, 0.43, 0.46), low]
+			unit.fire_team.color if unit.fire_team else Color(0.4, 0.43, 0.46), low, kit, spare]
 		if look == _shown[i]:
 			continue
 		_shown[i] = look
 		var card := _cards[i]
 		card.doing.text = doing
 		card.gun.text = ammo
+		card.kit.text = kit if kit else ("" if unit.is_dead else "No kit")
+		card.kit.add_theme_color_override(&"font_color", QUIET_TEXT)
+		card.spare.text = spare
 		card.trouble.text = look[2] if look[2] else (unit.fire_team.name if unit.fire_team else "On their own")
 		card.trouble.add_theme_color_override(&"font_color", BAD if look[2] else QUIET_TEXT)
 		card.gun.add_theme_color_override(&"font_color", WORN if low else QUIET_TEXT)
@@ -146,6 +159,29 @@ func _refresh() -> void:
 		card.name.add_theme_color_override(&"font_color", GONE if unit.is_dead else Color.WHITE)
 		card.number.add_theme_color_override(&"font_color", GONE if unit.is_dead else Color.WHITE)
 		card.card.add_theme_stylebox_override(&"panel", _selected if look[4] else _normal)
+
+
+## What utility they have left: "Flash ×2 · Charge · Pick".
+static func _kit(unit: Unit) -> String:
+	var counts := {}
+	for item in unit.loadout.utility:
+		if item:
+			counts[item.kind] = counts.get(item.kind, 0) + 1
+	var parts := PackedStringArray()
+	for kind: UtilityData.Kind in KIT_NAMES:
+		if counts.has(kind):
+			parts.append(KIT_NAMES[kind] + (" ×%d" % counts[kind] if counts[kind] > 1 else ""))
+	return " · ".join(parts)
+
+
+## The gun not in hand and its rounds, if they carry two.
+static func _other_gun(unit: Unit) -> String:
+	var handler := unit.weapon
+	var other := WeaponHandler.Slot.SECONDARY if handler.slot == WeaponHandler.Slot.PRIMARY else WeaponHandler.Slot.PRIMARY
+	var gun := handler.secondary if other == WeaponHandler.Slot.SECONDARY else handler.primary
+	if gun == null:
+		return ""
+	return "%s  %d/%d" % [gun.display_name, handler.rounds(other), gun.magazine_size]
 
 
 static func _style(color: Color, border: Color) -> StyleBoxFlat:

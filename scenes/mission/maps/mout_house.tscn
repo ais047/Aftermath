@@ -23,7 +23,7 @@
 [ext_resource type="PackedScene" path="res://scenes/props/compound/sandbag_wall.tscn" id="kit_sandbag_wall"]
 [ext_resource type="PackedScene" path="res://scenes/props/yard/pallet_stack.tscn" id="kit_pallet_stack"]
 [ext_resource type="PackedScene" path="res://scenes/props/yard/dumpster.tscn" id="kit_dumpster"]
-[ext_resource type="Resource" path="res://resources/hostiles/role_players.tres" id="kit_hostiles"]
+[ext_resource type="Resource" path="res://resources/hostiles/mout_gunmen.tres" id="kit_hostiles"]
 [ext_resource type="Script" path="res://scenes/mission/mission.gd" id="1_mission"]
 [ext_resource type="Script" path="res://scripts/ai/squad_coordinator.gd" id="2_squad"]
 [ext_resource type="PackedScene" path="res://scenes/camera/camera_rig.tscn" id="3_rig"]
@@ -33,6 +33,7 @@
 [ext_resource type="Script" path="res://scripts/level/room.gd" id="9_room"]
 [ext_resource type="Script" path="res://scripts/level/doorway.gd" id="10_door"]
 [ext_resource type="Script" path="res://scripts/ai/cqb_coordinator.gd" id="11_cqb"]
+[ext_resource type="Script" path="res://scripts/level/furnishing.gd" id="12_furnishing"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 sky_top_color = Color(0.38, 0.45, 0.55, 1)
@@ -71,8 +72,8 @@ albedo_color = Color(0.3, 0.33, 0.29, 1)
 [node name="Mission" type="Node3D"]
 script = ExtResource("1_mission")
 hostile_type = ExtResource("kit_hostiles")
-location_name = "MOUT house"
-practice_hostiles = Vector2i(1, 3)
+location_name = "MOUT diagnosis test"
+practice_hostiles = Vector2i(1, 7)
 navigation_settings = SubResource("NavigationMesh_level")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]

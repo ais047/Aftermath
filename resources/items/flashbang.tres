@@ -10,5 +10,5 @@ slot = 3
 cost = 150
 weight = 0.5
 kind = 0
-radius = 5.0
-description = "Stuns anyone in the room who isn't looking away."
+radius = 8.0
+description = "Stuns anyone in the room who sees it, and dazes the rest of the room."

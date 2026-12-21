@@ -32,6 +32,21 @@ const BAR_BOTTOM := 230.0
 const NARRATION_COLOR := Color(0.88, 0.88, 0.85)
 const RADIO_COLOR := Color(0.55, 1.0, 0.6)
 
+const PORTRAITS := {
+	StoryText.PLAYER: preload("res://assets/portraits/john.webp"),
+	StoryText.PLAYER_FULL_NAME: preload("res://assets/portraits/john.webp"),
+	StoryText.ADVISOR: preload("res://assets/portraits/ray.webp"),
+	StoryText.OFFICER: preload("res://assets/portraits/kemp.webp"),
+	StoryText.SHERIFF: preload("res://assets/portraits/haskins.webp"),
+	"Lena Park": preload("res://assets/portraits/lena.webp"),
+}
+const OPERATOR_PORTRAITS := {
+	"op_a": preload("res://assets/portraits/op_a.webp"),
+	"op_b": preload("res://assets/portraits/op_b.webp"),
+	"op_a_f": preload("res://assets/portraits/op_a_f.webp"),
+	"op_b_f": preload("res://assets/portraits/op_b_f.webp"),
+}
+
 var playing := false
 ## When the last scene closed: Space presses just after are swallowed, so
 ## hammering through a scene doesn't also unpause the game.
@@ -44,6 +59,7 @@ var _bottom_bar: ColorRect
 var _caption: RichTextLabel
 var _line_row: HBoxContainer
 var _portrait: PanelContainer
+var _portrait_art: TextureRect
 var _portrait_label: Label
 var _name_label: Label
 var _text_label: RichTextLabel
@@ -159,16 +175,29 @@ func _show_line(speaker: String, text: String, style: String) -> void:
 				await _type(_text_label)
 
 
+func _face_for(speaker: String) -> Texture2D:
+	if PORTRAITS.has(speaker):
+		return PORTRAITS[speaker]
+	for op in GameState.roster:
+		if op.callsign == speaker:
+			return OPERATOR_PORTRAITS.get(UnitModel.operator_look(speaker.hash()))
+	return null
+
+
 func _show_speaker_line(speaker: String, text: String, radio: bool) -> void:
 	_caption.hide()
 	_line_row.show()
 	_radio_header.visible = radio
-	_portrait.visible = not radio
+	_portrait_art.texture = _face_for(speaker)
+	_portrait_art.visible = _portrait_art.texture != null
+	_portrait_label.visible = not _portrait_art.visible
+	_portrait.visible = not radio or _portrait_art.visible
 	var color: Color = RADIO_COLOR if radio else StoryText.speaker_color(speaker)
 	_name_label.text = speaker.to_upper() if radio else speaker
 	_name_label.add_theme_color_override(&"font_color", color)
 	_portrait_label.text = StoryText.initials(speaker)
 	var style: StyleBoxFlat = _portrait.get_theme_stylebox(&"panel")
+	style.set_corner_radius_all(2 if _portrait_art.visible else 52)
 	style.border_color = color
 	style.bg_color = color.darkened(0.75)
 	_portrait_label.add_theme_color_override(&"font_color", color.lightened(0.3))
@@ -285,6 +314,11 @@ func _build() -> void:
 	_portrait_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_portrait_label.add_theme_font_size_override(&"font_size", 38)
 	_portrait.add_child(_portrait_label)
+	_portrait_art = TextureRect.new()
+	_portrait_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_portrait_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_portrait_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.add_child(_portrait_art)
 	_line_row.add_child(_portrait)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL

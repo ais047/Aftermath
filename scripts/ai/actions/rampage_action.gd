@@ -45,6 +45,8 @@ func tick(delta: float) -> void:
 	if _volley_timer <= 0.0:
 		_volley_timer = randf_range(VOLLEY_MIN, VOLLEY_MAX)
 		Hearing.gunfire(unit)
+		if unit.weapon.weapon:
+			Sfx.play(unit, Sfx.gun_name(unit.weapon.weapon, unit.training))
 
 
 func exit() -> void:

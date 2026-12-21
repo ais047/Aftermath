@@ -2,23 +2,7 @@
 
 [ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
 
-[ext_resource type="Material" path="res://assets/materials/cloth.tres" id="cloth"]
-
-[ext_resource type="Material" path="res://assets/materials/steel.tres" id="steel"]
-
-[ext_resource type="Material" path="res://assets/materials/tile.tres" id="tile"]
-
-[sub_resource type="BoxMesh" id="m0"]
-material = ExtResource("tile")
-size = Vector3(1.1, 2.1, 1.1)
-
-[sub_resource type="BoxMesh" id="m1"]
-material = ExtResource("steel")
-size = Vector3(1, 0.02, 0.96)
-
-[sub_resource type="BoxMesh" id="m2"]
-material = ExtResource("cloth")
-size = Vector3(0.96, 1.94, 0.03)
+[ext_resource type="PackedScene" path="res://assets/models/props/shower_stall.glb" id="model"]
 
 [sub_resource type="BoxShape3D" id="c0"]
 size = Vector3(1.1, 2.1, 1.1)
@@ -33,21 +17,8 @@ clearance = 1.2
 cover = 2
 room_kinds = PackedStringArray("bathroom", "laundry")
 
-[node name="Part0" type="MeshInstance3D" parent="."]
-position = Vector3(0, 1.05, 0)
-rotation = Vector3(0, 0, 0)
-mesh = SubResource("m0")
-metadata/paint = true
-
-[node name="Part1" type="MeshInstance3D" parent="."]
-position = Vector3(0, 2.11, 0)
-rotation = Vector3(0, 0, 0)
-mesh = SubResource("m1")
-
-[node name="Part2" type="MeshInstance3D" parent="."]
-position = Vector3(0, 1.05, -0.55)
-rotation = Vector3(0, 0, 0)
-mesh = SubResource("m2")
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(1.1, 0, 0, 0, 2.12, 0, 0, 0, 1.115, 0, 0, -0.0075)
 
 [node name="Body0" type="CollisionShape3D" parent="."]
 position = Vector3(0, 1.05, 0)

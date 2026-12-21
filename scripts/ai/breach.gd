@@ -16,6 +16,11 @@ class_name Breach
 ## Hostiles have the keys: they always just open.
 
 enum Method { OPEN, KICK, SHOTGUN, CHARGE, PICK, PRY }
+## What each sounds like as it's done (Sfx).
+const SOUNDS := {
+	Method.OPEN: &"door_open", Method.KICK: &"kick", Method.SHOTGUN: &"shotgun",
+	Method.CHARGE: &"breach", Method.PICK: &"unlock", Method.PRY: &"pry",
+}
 
 const LABELS := {
 	Method.OPEN: "Open door",
@@ -68,8 +73,9 @@ static func force(members: Array[Unit], quiet: bool, posture: Posture.Kind) -> A
 static func choose(members: Array[Unit], posture: Posture.Kind) -> Array:
 	var order: Array = [Method.SHOTGUN, Method.PRY, Method.CHARGE] \
 		if posture == Posture.Kind.ACTIVE_THREAT else [Method.CHARGE, Method.PRY, Method.SHOTGUN]
-	for method: Method in order:
-		for member in _strongest_first(members):
+	# The breacher first, with whatever tool he has; then the others.
+	for member in _strongest_first(members):
+		for method: Method in order:
 			if can_use(member, method):
 				return [member, method]
 	var picker := choose_quiet(members)
@@ -81,18 +87,21 @@ static func choose(members: Array[Unit], posture: Posture.Kind) -> Array:
 static func choose_quiet(members: Array[Unit]) -> Array:
 	var best: Unit = null
 	for member in members:
-		if can_use(member, Method.PICK) and (best == null or member.data.tactics > best.data.tactics):
+		if can_use(member, Method.PICK) and (best == null or _door_man(member) > _door_man(best)
+				or _door_man(member) == _door_man(best) and member.data.tactics > best.data.tactics):
 			best = member
 	return [best, Method.PICK] if best else []
 
 
 ## Seconds this operator needs for one attempt.
+## A breacher who's done it a lot is quicker at all of it (BREACHER_FAST).
 static func work_time(unit: Unit, method: Method) -> float:
+	var practised := lerpf(1.0, BREACHER_FAST, unit.data.position_skill(OperatorData.Position.BREACHER))
 	if method == Method.PICK:
-		return lerpf(PICK_TIME_MAX, PICK_TIME_MIN, unit.data.tactics / 100.0)
+		return lerpf(PICK_TIME_MAX, PICK_TIME_MIN, unit.data.tactics / 100.0) * practised
 	if method == Method.PRY:
-		return lerpf(PRY_TIME_MAX, PRY_TIME_MIN, unit.data.strength / 100.0)
-	return WORK_TIME[method]
+		return lerpf(PRY_TIME_MAX, PRY_TIME_MIN, unit.data.strength / 100.0) * practised
+	return WORK_TIME[method] * practised
 
 
 static func can_use(unit: Unit, method: Method) -> bool:
@@ -108,16 +117,25 @@ static func can_use(unit: Unit, method: Method) -> bool:
 	return true
 
 
+## Practised breachers (rank 5) take this share of the time, and kick this much
+## surer.
+const BREACHER_FAST := 0.6
+const BREACHER_KICK := 0.25
+
+
 ## Chance one kick opens a locked door.
 static func kick_chance(unit: Unit) -> float:
-	return unit.data.kick_chance()
+	return unit.data.kick_chance() + BREACHER_KICK * unit.data.position_skill(OperatorData.Position.BREACHER)
 
 
 ## Finishes one attempt: opens (or fails to open) the door, makes the noise,
 ## uses up the charge. Returns true if the door is open.
 static func perform(unit: Unit, door: Door, method: Method) -> bool:
+	Sfx.play(unit, SOUNDS[method], door.global_position)
 	if NOISE_RANGE.has(method):
 		Hearing.noise(unit, NOISE_RANGE[method])
+	else:
+		Hearing.sound(unit, Hearing.LOCK if method == Method.PICK else Hearing.DOOR)
 	match method:
 		Method.KICK:
 			if door.locked and randf() >= kick_chance(unit):
@@ -131,6 +149,8 @@ static func perform(unit: Unit, door: Door, method: Method) -> bool:
 			door.open(unit.global_position)
 		_:
 			door.open(unit.global_position, method)
+	if method != Method.OPEN:
+		unit.earn(OperatorData.Position.BREACHER, 1)
 	if NOISE_RANGE.has(method) and method != Method.CHARGE:
 		for other in _units_behind(door, unit, STARTLE_RANGE):
 			if unit.is_enemy(other):
@@ -154,10 +174,18 @@ static func take_utility(unit: Unit, kind: UtilityData.Kind) -> UtilityData:
 	return null
 
 
+## Whoever does the door: the breacher, then whoever has done it most, then the strongest.
 static func _strongest_first(members: Array[Unit]) -> Array[Unit]:
 	var sorted := members.duplicate()
-	sorted.sort_custom(func(a: Unit, b: Unit) -> bool: return a.data.strength > b.data.strength)
+	sorted.sort_custom(func(a: Unit, b: Unit) -> bool:
+		var ka := _door_man(a)
+		var kb := _door_man(b)
+		return ka > kb if ka != kb else a.data.strength > b.data.strength)
 	return sorted
+
+
+static func _door_man(unit: Unit) -> int:
+	return (10 if unit.data.position == OperatorData.Position.BREACHER else 0) + unit.data.rank(OperatorData.Position.BREACHER)
 
 
 static func _stun_behind(door: Door, breacher: Unit, radius: float) -> void:

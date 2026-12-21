@@ -81,7 +81,13 @@ func _begin() -> void:
 			_say("Taking fire! Holding here!")
 		Mind.Plan.AMBUSH:
 			label = "Lie in wait"
-			_take_cover(COVER_RADIUS)
+			var spot := Ambush.spot(unit, _threat)
+			if spot.is_empty():
+				_take_cover(COVER_RADIUS)
+			else:
+				_threat = spot.watch
+				_low = spot.low
+				unit.go_to(spot.point)
 		Mind.Plan.WAIT_FOR_MATE:
 			label = "Wait for backup"
 			_say("I'm not going in there alone!")

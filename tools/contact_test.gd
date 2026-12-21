@@ -65,6 +65,8 @@ func _face(mission, enemy, tactics: int, seen: bool) -> float:
 		enemy.wounds = enemy.wounds.get_script().new()
 		enemy.status.clear()
 		enemy.health = enemy.max_health
+		# He's been shooting (rules of engagement: no waiting to see what he does).
+		enemy.last_fired = enemy.time
 		if not seen:
 			for unit in mission.operators:
 				unit.perception.report_contact(enemy, enemy.global_position)

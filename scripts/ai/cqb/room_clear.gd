@@ -31,6 +31,17 @@ const RUSH_THOROUGHNESS := 0.7
 const OVERWATCH_SHARE := {Posture.Kind.DELIBERATE: 0.5, Posture.Kind.DYNAMIC: 0.34, Posture.Kind.ACTIVE_THREAT: 0.0}
 const OVERWATCH_TACTICS := 0.35
 
+## How far (m) someone moves to cover a teammate from a decent spot.
+const COVER_REACH := 2.2
+## Professionals: those behind the front two stay put while they search, unless
+## the room has more dead angles than this for each of the two.
+const ANCHOR_ANGLES := 2
+const ANCHOR_REACH := 1.5
+## They move up once the nearest of the front two is this far off (m), to this far
+## behind him, so a long hallway doesn't string the team out.
+const KEEP_UP := 5.5
+const BEHIND_HIM := 2.5
+
 var _clearance: ClearanceMap
 var _doorways: Array[Doorway]
 
@@ -58,6 +69,9 @@ func run(entry: RoomEntry, delta: float) -> void:
 	for unit in entry.members:
 		if unit.perception.has_visible_enemy() or entry.overwatch.has(unit) or entry.covers.has(unit):
 			continue
+		# In first: nothing to search or cover from outside the door.
+		if entry.is_coming_in(unit):
+			continue
 		# On the way to his corner: he covers the room from there first.
 		if unit.cqb_task.get("corner", Vector3.INF) != Vector3.INF and unit.cqb_task.kind == "enter" \
 				and entry.phase_time < RoomEntry.CORNER_TIME and Flat.distance(unit.global_position, unit.cqb_task.point) > RoomEntry.SLOT_ARRIVED:
@@ -79,8 +93,13 @@ func run(entry: RoomEntry, delta: float) -> void:
 			if int(entry.spot_time[unit] / RETHINK) == int((entry.spot_time[unit] - delta) / RETHINK) \
 					or not _something_worse(entry, unit, index, tactics):
 				continue
+		if unit.cqb_task.get("kind", "") == "hold" and int(entry.spot_time[unit] / RETHINK) == int((entry.spot_time[unit] - delta) / RETHINK):
+			continue
 		entry.edges.erase(unit)
 		if _cover_someone(entry, unit, speed):
+			continue
+		if _anchors(entry, unit):
+			_anchor(entry, unit, speed)
 			continue
 		var avoid: Array[Vector3] = []
 		for other: Unit in entry.spots:
@@ -154,11 +173,57 @@ func _something_worse(entry: RoomEntry, unit: Unit, index: int, tactics: float) 
 	return false
 
 
+## Stays where he came in and covers, as professionals do: the front two do the
+## moving, with a gun on everything they can't look at. In a big or cluttered room
+## number three goes and helps.
+func _anchors(entry: RoomEntry, unit: Unit) -> bool:
+	var index := entry.members.find(unit)
+	if entry.sweep or not entry.is_pro() or index < RoomEntry.FRONT:
+		return false
+	return index > RoomEntry.FRONT or _clearance.dead_space(unit, entry.room, INF, entry.skipped).size() <= ANCHOR_ANGLES * RoomEntry.FRONT
+
+
+func _anchor(entry: RoomEntry, unit: Unit, speed: float) -> void:
+	entry.spots[unit] = -1
+	var ahead := _move_up(entry, unit)
+	if ahead == Vector3.INF and unit.cqb_task.get("kind", "") == "hold":
+		return
+	var center := entry.room.center()
+	var place := ahead
+	if place == Vector3.INF:
+		place = _clearance.angles.stand(unit, Vector3(center.x, 0.0, center.z), ANCHOR_REACH)
+	if place == Vector3.INF:
+		place = unit.global_position
+	unit.cqb_task = {kind = "hold", label = "Hold centre", point = place, watch = center,
+			face = center - place, speed = speed}
+
+
+## Where to go to stay behind the front two, or INF if they're near enough.
+func _move_up(entry: RoomEntry, unit: Unit) -> Vector3:
+	var nearest: Unit
+	for mate in entry.members.slice(0, RoomEntry.FRONT):
+		if nearest == null or Flat.distance(mate.global_position, unit.global_position) < Flat.distance(nearest.global_position, unit.global_position):
+			nearest = mate
+	if nearest == null or Flat.distance(nearest.global_position, unit.global_position) < KEEP_UP:
+		return Vector3.INF
+	var path := NavigationServer3D.map_get_path(unit.get_world_3d().navigation_map, nearest.global_position, unit.global_position, true)
+	# The two of them behind him, not on the same spot.
+	var left := BEHIND_HIM + 1.2 * maxi(0, entry.members.find(unit) - RoomEntry.FRONT)
+	for i in range(1, path.size()):
+		var step := Flat.distance(path[i], path[i - 1])
+		if step >= left:
+			return path[i - 1].lerp(path[i], left / step)
+		left -= step
+	return Vector3.INF
+
+
 ## How many may stand and hold while the rest clear (the front two always clear,
 ## so a pair has nobody to spare).
 func _spare(entry: RoomEntry) -> int:
 	if entry.average_tactics() < OVERWATCH_TACTICS:
 		return 0
+	if entry.is_pro() and not entry.sweep:
+		return entry.members.size() - RoomEntry.FRONT - entry.overwatch.size() - entry.covers.size()
 	var share := ceili(entry.members.size() * float(OVERWATCH_SHARE[entry.pace()]) - 0.4)
 	return mini(share, entry.members.size() - RoomEntry.FRONT) - entry.overwatch.size() - entry.covers.size()
 
@@ -175,11 +240,14 @@ func _cover_someone(entry: RoomEntry, unit: Unit, speed: float) -> bool:
 		if Flat.distance(edge, unit.global_position) < 1.0 \
 				or not unit.perception.has_line_of_sight(unit.eye_position(), edge + Vector3.UP * 1.2):
 			continue
+		var place := _clearance.angles.stand(unit, edge, COVER_REACH)
+		if place == Vector3.INF:
+			continue
 		entry.covers[unit] = mate
 		entry.spots.erase(unit)
 		_clearance.angles.assign(unit, edge)
-		unit.cqb_task = {kind = "overwatch", label = "Cover", point = unit.global_position, watch = edge,
-				face = edge - unit.global_position, speed = speed}
+		unit.cqb_task = {kind = "overwatch", label = "Cover", covering = mate, point = place, watch = edge,
+				face = edge - place, speed = speed}
 		unit.call_out([Callouts.Call.COVERING])
 		return true
 	return false
@@ -206,7 +274,7 @@ func _post_overwatch(entry: RoomEntry, speed: float) -> void:
 		var best: Unit
 		var best_post := Vector3.INF
 		for unit in entry.members:
-			if entry.members.find(unit) < RoomEntry.FRONT or entry.overwatch.has(unit) or unit.perception.has_visible_enemy() \
+			if entry.members.find(unit) < RoomEntry.FRONT or entry.overwatch.has(unit) or unit.perception.has_visible_enemy() or entry.is_coming_in(unit) \
 					or not _clearance.angles.leads_to_danger(doorway, unit.global_position):
 				continue
 			var others := taken.duplicate()

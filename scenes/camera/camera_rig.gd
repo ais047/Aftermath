@@ -50,6 +50,10 @@ func _ready() -> void:
 	camera.position = Vector3(0.0, sin(pitch), cos(pitch)) * boom_length
 	if target:
 		global_position = target.global_position
+	# Sounds are heard from the middle of the screen, on the ground.
+	var ears := AudioListener3D.new()
+	add_child(ears)
+	ears.make_current()
 
 
 func _unhandled_input(event: InputEvent) -> void:

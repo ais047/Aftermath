@@ -20,6 +20,11 @@ const BOUND_RADIUS := 4.0
 const BOUND_INTERVAL := 1.5
 const CORNER_RANGE := 1.9
 const CORNER_TIME := 0.42
+## Holding a door from closer than this (m) is standing in its fatal funnel: he
+## steps back HOLD_BACK and HOLD_ASIDE to one side and covers it on a diagonal.
+const FUNNEL := 1.0
+const HOLD_BACK := 1.4
+const HOLD_ASIDE := 0.6
 
 var _holding := false
 var _detour := false
@@ -30,6 +35,9 @@ var _across := Vector3.ZERO
 var _target := Vector3.INF
 var _stuck_time := 0.0
 var _repaths := 0
+## The door being held and the spot to hold it from (INF: where he stands).
+var _held_door: Doorway
+var _hold_at := Vector3.INF
 
 
 func _init(p_unit: Unit) -> void:
@@ -43,6 +51,7 @@ func score() -> float:
 
 func enter() -> void:
 	_holding = false
+	_held_door = null
 	_detour = false
 	label = "Move"
 	_target = unit.order_position
@@ -58,11 +67,18 @@ func tick(delta: float) -> void:
 		enter()
 	var door := unit.fire_team.holding(unit) if unit.fire_team else null
 	if door:
-		unit.stop()
 		_holding = true
 		label = "Hold angle"
+		if door != _held_door:
+			_held_door = door
+			_hold_at = _hold_spot(door)
+			if _hold_at != Vector3.INF:
+				unit.go_to(_hold_at)
+		if _hold_at == Vector3.INF or Flat.distance(unit.global_position, _hold_at) < 0.3 or unit.has_arrived():
+			unit.stop()
 		unit.look_at_point(door.global_position)
 		return
+	_held_door = null
 	if unit.fire_team and unit.fire_team.covering(unit) and _exposed():
 		unit.stop()
 		_holding = true
@@ -158,3 +174,23 @@ func _is_stuck(delta: float) -> bool:
 		unit.go_to(unit.global_position - unit.facing() * 0.3)
 		unit.go_to.call_deferred(_target)
 	return false
+
+
+## Where to hold this door from: INF if he's already clear of its funnel. Back
+## from the doorway on his own side, and to whichever side he's on already.
+func _hold_spot(door: Doorway) -> Vector3:
+	if not door.in_funnel(unit.global_position, FUNNEL):
+		return Vector3.INF
+	var to := Flat.of(unit.global_position - door.global_position)
+	var normal := Flat.of(door.normal()).normalized()
+	var back := normal if to.dot(normal) >= 0.0 else -normal
+	var aside := back.cross(Vector3.UP)
+	if to.dot(aside) < 0.0:
+		aside = -aside
+	var map := unit.get_world_3d().navigation_map
+	for offset: Vector3 in [back * HOLD_BACK + aside * HOLD_ASIDE, back * HOLD_BACK - aside * HOLD_ASIDE, back * HOLD_BACK]:
+		var wanted := door.global_position + offset
+		var spot := NavigationServer3D.map_get_closest_point(map, wanted)
+		if Flat.distance(spot, wanted) < 0.3:
+			return spot
+	return Vector3.INF

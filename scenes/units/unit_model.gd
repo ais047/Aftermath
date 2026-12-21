@@ -20,8 +20,11 @@ enum Preset { OPERATOR, PLAIN_CLOTHES, HOSTILE, OFFICER }
 ## STAND walks and holds the gun; CROUCH kneels behind cover with the gun
 ## up (hidden suspects); COWER is the scared officer; SURRENDER kneels with
 ## hands on the head, gun away; DOWN has dropped to the floor
-## for good (see go_down); HURT lies curled up, and can get back up.
-enum Pose { STAND, COWER, CROUCH, SURRENDER, DOWN, HURT }
+## for good (see go_down); HURT lies curled up, and can get back up; DAZED is flashed,
+## swaying with a hand over the eyes; REEL is doubled over a wound, on one knee if
+## it's the leg.
+## CLINCH: has hold of someone (GrappleAction); HELD: being held, struggling.
+enum Pose { STAND, COWER, CROUCH, SURRENDER, DOWN, HURT, DAZED, REEL, CLINCH, HELD }
 
 ## How far a foot tips as it lands and as it pushes off, and how far the toes point out (radians).
 const HEEL_STRIKE := 0.32
@@ -38,15 +41,18 @@ const ASTRAY := 0.2
 const WALKING := 0.22
 ## Seconds to go from one pose to another (kneeling, surrendering...).
 const POSE_TIME := 0.38
-## Middle to shoulder joint, as the bodies are built (MAN and WOMAN in tools/models/build.py).
+## Middle to shoulder joint, as the bodies are built (`Body.side` in tools/models/people.py).
 const SHOULDER_MAN := 0.16
 const SHOULDER_WOMAN := 0.142
 ## Size of a woman's hands (WOMAN's `hand`).
 const HANDS_WOMAN := 0.88
 ## Seconds to hit the floor.
 const FALL_TIME := 0.62
-## Seconds to get back up.
-const RISE_TIME := 0.8
+## Getting back up: how far along (0-1) they're on hands and knees, then on one knee.
+const ON_ALL_FOURS := 0.36
+const ON_A_KNEE := 0.7
+## Seconds a flinch takes to wear off.
+const WINCE_TIME := 0.5
 const TRAINING_BLUE := Color(0.05, 0.3, 0.95)
 const MAX_MARKS := 14
 const SKIN_TONES: Array[Color] = [
@@ -67,7 +73,13 @@ const OPERATOR_LOOKS: Array[String] = ["op_a", "op_b"]
 ## Optional fixed look for a staged figure, e.g. the title squad.
 @export var appearance_id := -1
 @export var preset := Preset.OPERATOR
-@export var pose := Pose.STAND
+## Once a unit has died, nothing gets it up again: an action ending as it
+## falls (StunnedAction.exit and the like) mustn't stand the body back up.
+@export var pose := Pose.STAND:
+	set(value):
+		if pose == Pose.DOWN and value != Pose.DOWN and unit and unit.is_dead:
+			return
+		pose = value
 ## Which way a cowering figure glances: +1 to its left, -1 to its right.
 @export var glance_side := 1.0
 
@@ -118,6 +130,11 @@ const HIGH_READY := 1.15
 ## chest), how far the stock is below the sights' line, and how far the chest turns
 ## side on (radians).
 const STOCK_AT := Vector3(0.115, 0.05, -0.07)
+## The same with the muzzle down, and how far the gun then lies across the body, at a
+## walk and more at a run (radians).
+const STOCK_LOW := Vector3(0.125, -0.035, -0.1)
+const ACROSS := 0.3
+const ACROSS_RUN := 0.35
 const STOCK_DROP := 0.02
 const BLADE := 0.42
 const BETWEEN_SHOULDERS := Vector3(0.0, 0.5, 0.0)
@@ -158,6 +175,12 @@ var _kick := 0.0
 var _kick_speed := 0.0
 var _jolt := Vector3.ZERO
 var _jolt_speed := Vector3.ZERO
+## Flinching from a hit: how much is left, 1 down to 0, where it landed, which side
+## it's on and which way the round went (the model's space).
+var _wince := 0.0
+var _wince_zone := Wounds.Zone.CHEST
+var _wince_side := 1.0
+var _wince_way := Vector3.ZERO
 ## Where the head is turned (radians), ahead of the body in a turn.
 var _look := 0.0
 ## Own dice for looks, so they never change what happens in a mission.
@@ -166,6 +189,8 @@ var _dice := RandomNumberGenerator.new()
 var _own := Vector3.ZERO
 ## The pose being shown, and the joints as they were when it changed.
 var _shown := -1
+## Added to _shown while sitting, so going down onto it or getting up fades.
+const SITTING_SHOWN := 100
 var _fade := 1.0
 var _faded_from: Array[Transform3D] = []
 
@@ -193,7 +218,7 @@ func _ready() -> void:
 
 
 ## Builds the figure. `kit` decides the guns (null: none).
-func build(p_preset: Preset, kit: Loadout) -> void:
+func build(p_preset: Preset, kit: Loadout, body_look := "") -> void:
 	_built = true
 	preset = p_preset
 	for child in get_children():
@@ -204,7 +229,7 @@ func build(p_preset: Preset, kit: Loadout) -> void:
 	_feet_placed = false
 	_shown = -1
 	_rig = FigureRig.new(self)
-	_build_body()
+	_build_body(body_look)
 	_kit = kit
 	var weapon: WeaponData = kit.main_weapon() if kit else null
 	if weapon:
@@ -224,7 +249,7 @@ func build(p_preset: Preset, kit: Loadout) -> void:
 
 ## Dresses the joints in a baked character. Skin and sex go by callsign, so
 ## someone looks the same on every mission.
-func _build_body() -> void:
+func _build_body(body_look: String) -> void:
 	# Who it is: skin, sex and hair all follow from this.
 	var id := randi()
 	var slot := unit.practice_slot if unit else reference_slot
@@ -233,17 +258,23 @@ func _build_body() -> void:
 	elif unit == null and appearance_id >= 0:
 		id = appearance_id
 	var skin := SKIN_TONES[id % SKIN_TONES.size()]
-	var woman := (id / SKIN_TONES.size()) % 3 == 0
-	var look := _pick_look(id / (SKIN_TONES.size() * 3))
-	if slot >= 0:
-		# A squad of four shows one of each.
-		woman = slot % 2 == 1
-		look = OPERATOR_LOOKS[slot / 2 % OPERATOR_LOOKS.size()]
-	elif unit == null and appearance_id >= 0:
-		woman = appearance_id % 2 == 1
-	if woman and look in WOMEN:
-		look += "_f"
-	if look in FAIR:
+	var staged := unit == null and appearance_id >= 0
+	var look: String
+	var cast := unit != null and unit.data != null and preset == Preset.OPERATOR and not unit.data.look.is_empty()
+	if not body_look.is_empty():
+		look = body_look
+	elif cast:
+		look = unit.data.look
+		if unit.data.skin >= 0:
+			skin = SKIN_TONES[unit.data.skin % SKIN_TONES.size()]
+	elif preset == Preset.OPERATOR or slot >= 0:
+		look = operator_look(id, slot, staged)
+	else:
+		look = _pick_look(id / (SKIN_TONES.size() * 3))
+		var woman := id % 2 == 1 if staged else (id / SKIN_TONES.size()) % 3 == 0
+		if woman and look in WOMEN:
+			look += "_f"
+	if look in FAIR and not cast:
 		skin = SKIN_TONES[id % 2]
 	look = "characters/" + look
 	_dice.seed = id
@@ -256,11 +287,20 @@ func _build_body() -> void:
 	_rig.dress(self, BakedModel.parts(look)["Body"], BakedModel.material(look, skin, BAKED_SKIN))
 
 
+## Shared by the dressed figure and its dialogue portrait.
+static func operator_look(id: int, slot := -1, staged := false) -> String:
+	var pick := slot / 2 if slot >= 0 else id / (SKIN_TONES.size() * 3)
+	var woman := (id / SKIN_TONES.size()) % 3 == 0
+	if slot >= 0:
+		woman = slot % 2 == 1
+	elif staged:
+		woman = id % 2 == 1
+	return OPERATOR_LOOKS[pick % OPERATOR_LOOKS.size()] + ("_f" if woman else "")
+
+
 ## Which baked character to be; `pick` chooses among several.
 func _pick_look(pick: int) -> String:
 	match preset:
-		Preset.OPERATOR:
-			return OPERATOR_LOOKS[pick % OPERATOR_LOOKS.size()]
 		Preset.PLAIN_CLOTHES:
 			return "plain"
 		Preset.OFFICER:
@@ -286,7 +326,7 @@ func show_weapon(weapon: WeaponData) -> void:
 func _process(delta: float) -> void:
 	_time += delta
 	if pose != Pose.DOWN:
-		_fall = move_toward(_fall, 1.0 if pose == Pose.HURT else 0.0, delta / (FALL_TIME if pose == Pose.HURT else RISE_TIME))
+		_fall = move_toward(_fall, 1.0 if pose == Pose.HURT else 0.0, delta / (FALL_TIME if pose == Pose.HURT else Wounds.RISE_TIME))
 	else:
 		_fall = minf(_fall + delta / FALL_TIME, 1.0)
 		_apply_pose(delta)
@@ -308,7 +348,8 @@ func _process(delta: float) -> void:
 		high = unit.weapon.carry == WeaponHandler.Carry.HIGH
 	else:
 		_raise = move_toward(_raise, 1.0 if aiming or aim_override else 0.0, delta * 5.0)
-	_tuck = move_toward(_tuck, 1.0 if _gun and unit and (high or _wall_ahead()) else 0.0, delta * 6.0)
+	_wince = move_toward(_wince, 0.0, delta / WINCE_TIME)
+	_tuck = move_toward(_tuck, 1.0 if _gun and unit and not _is_dazed() and (high or _wall_ahead()) else 0.0, delta * 6.0)
 	# The stride keeps up with the body while it's still getting going.
 	_phase = fposmod(_phase + delta * maxf(_gait.length(), velocity.length()) / _cycle_length(), 1.0)
 	_fade = minf(_fade + delta / POSE_TIME, 1.0)
@@ -342,12 +383,18 @@ func recoil(weapon: WeaponData) -> void:
 	_kick_speed += 26.0 if weapon.id == &"shotgun" else 13.0 if weapon.slot == ItemData.Slot.SECONDARY else 10.0
 
 
-## Knocked by a round from `source` (Unit.damaged).
-func flinch(amount: float, source: Unit) -> void:
+## Knocked by a round from `source` that landed on `zone`, and stays on their feet: a
+## body hit folds them, an arm hit spins that shoulder back, a leg hit buckles the knee.
+func flinch(amount: float, zone: Wounds.Zone, source: Unit) -> void:
+	_wince = 1.0
+	_wince_zone = zone
+	_wince_side = 1.0 if _dice.randf() < 0.5 else -1.0
+	_wince_way = Vector3.ZERO
 	if source == null:
 		return
 	var push := global_basis.inverse() * (global_position - source.global_position)
 	push.y = 0.0
+	_wince_way = push.normalized()
 	_jolt_speed += Vector3.UP.cross(push.normalized()) * clampf(amount / 12.0, 1.2, 4.5) + Vector3.UP * _own.z * 1.5
 
 
@@ -364,6 +411,16 @@ func go_down(onto_back: bool) -> void:
 	set_process(true)
 
 
+## Gun down and the support hand busy: dazed, reeling, or in a clinch.
+func _is_dazed() -> bool:
+	return pose in [Pose.DAZED, Pose.REEL, Pose.CLINCH, Pose.HELD]
+
+
+## The flinch now, 0-1: there at once, and eased off.
+func _winced() -> float:
+	return smoothstep(0.0, 0.85, _wince)
+
+
 func _apply_pose(delta := 0.0) -> void:
 	_move_joints(delta)
 	_rig.follow()
@@ -374,7 +431,14 @@ func _move_joints(delta: float) -> void:
 		_pose_down()
 		return
 	var kneeling := pose == Pose.CROUCH and _gait.length() < WALKING
-	var showing: int = pose if kneeling or pose in [Pose.COWER, Pose.SURRENDER] else Pose.STAND
+	if _is_dazed():
+		kneeling = unit != null and unit.crouching or pose == Pose.REEL and _wince_zone == Wounds.Zone.LEG
+	var sitting := _sitting()
+	if sitting:
+		kneeling = false
+	var showing: int = pose if kneeling or pose in [Pose.COWER, Pose.SURRENDER, Pose.DAZED, Pose.REEL, Pose.CLINCH, Pose.HELD] else Pose.STAND
+	if sitting:
+		showing += SITTING_SHOWN
 	if showing != _shown:
 		if _shown >= 0 and is_inside_tree():
 			_faded_from = _joints_now()
@@ -385,7 +449,10 @@ func _move_joints(delta: float) -> void:
 		_mix_from(_faded_from, smoothstep(0.0, 1.0, _fade))
 	if _fall <= 0.0:
 		return
-	# Part of the way to or from the floor.
+	if pose != Pose.HURT:
+		_pose_rising()
+		return
+	# Part of the way to the floor.
 	var upright := _joints_now()
 	_pose_hurt()
 	_mix_from(upright, smoothstep(0.0, 1.0, _fall))
@@ -419,7 +486,10 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 		_gun.visible = pose != Pose.SURRENDER and (pose != Pose.HURT or _fall < 0.5)
 	var breath := sin(_time * (1.7 + _own.x * 0.2) + _own.y * 9.0)
 	if pose == Pose.SURRENDER:
-		_pose_kneel()
+		if _sitting():
+			_pose_seated()
+		else:
+			_pose_kneel()
 		torso.rotation = Vector3(0.05 + breath * 0.015, 0.0, 0.0)
 		_rig.settle_spine()
 		_rig.head.rotation = Vector3(-0.22, 0, 0)
@@ -431,23 +501,49 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 		return
 	var speed := _gait.length()
 	var stride := clampf(speed / 3.0, 0.0, 1.0)
-	if kneeling:
+	if _sitting():
+		_pose_seated()
+		stride = 0.0
+	elif kneeling:
 		_pose_kneel()
 		torso.rotation = Vector3(-0.07, 0.0, 0.0)
 	else:
 		_legs(delta, speed)
 		# Weight over the front foot, more so behind a raised gun or at a run.
-		torso.rotation.x += -0.04 - 0.02 * _raise - 0.14 * stride * maxf(0.0, -_gait.normalized().z)
+		torso.rotation.x += -0.03 - 0.04 * _raise - (0.08 * stride + 0.2 * clampf((speed - 2.3) / 1.5, 0.0, 1.0)) * maxf(0.0, -_gait.normalized().z)
 	# Into a start, against a stop, and away from a hit.
 	torso.rotation.x += clampf(_lean.z * 0.09, -0.2, 0.2)
 	torso.rotation.z += clampf(-_lean.x * 0.08, -0.16, 0.16)
 	torso.rotation.x += breath * 0.012 + _kick * 0.05
+	var winced := _winced()
+	match _wince_zone:
+		Wounds.Zone.ARM:
+			torso.rotation += Vector3(-0.1, -_wince_side * 0.5, -_wince_side * 0.2) * winced
+		Wounds.Zone.LEG:
+			torso.rotation += Vector3(-0.24, 0.0, -_wince_side * 0.12) * winced
+		_:
+			torso.rotation.x -= 0.42 * winced
+	if pose == Pose.CLINCH:
+		# Leaning into him, working to keep him tied up.
+		torso.rotation += Vector3(-0.3, 0.12 * sin(_time * 4.1), 0.08 * sin(_time * 5.3))
+	elif pose == Pose.HELD:
+		# Pushed back, twisting to get loose.
+		torso.rotation += Vector3(0.16, 0.3 * sin(_time * 6.0 + _own.x), 0.12 * sin(_time * 4.4))
+	elif _is_dazed():
+		# Bent over it, and not steady.
+		torso.rotation += Vector3(-0.5 if pose == Pose.REEL else -0.26, 0.1 * sin(_time * 1.7), 0.09 * sin(_time * 2.6 + _own.x * 3.0))
 	if not _jolt.is_zero_approx():
 		torso.basis = Basis(_jolt.normalized(), minf(_jolt.length(), 0.7)) * torso.basis
 	if _gun:
 		_hold_gun(breath)
 		return
 	_rig.settle_spine()
+	if _is_dazed():
+		_face_dazed()
+		_rig.swing_arm(1, 0.35 - torso.rotation.x, 0.5, 0.1)
+		_rig.close_hand(1, FigureRig.Grip.RELAXED, 0.2)
+		_free_hand()
+		return
 	if panicked:
 		var flail := sin(_time * 11.0)
 		_rig.swing_arm(0, 1.1 + flail * 0.5, 1.3, -0.35)
@@ -472,9 +568,45 @@ func _face(yaw: float, pitch: float, tilt: float) -> void:
 	_rig.head.basis = (_rig.hips.basis * _rig.torso.basis).inverse() * jolt * Basis.from_euler(Vector3(pitch, yaw, tilt))
 
 
+## Flashed: head down, shaking it off. Shot: chin in, looking at it.
+func _face_dazed() -> void:
+	if pose == Pose.CLINCH or pose == Pose.HELD:
+		_face(0.1 * sin(_time * 3.0), -0.15, 0.0)
+	elif pose == Pose.REEL:
+		_face(0.12 * sin(_time * 5.0), -0.5, 0.1 * sin(_time * 3.1))
+	else:
+		_face(0.22 * sin(_time * 7.0) * maxf(0.0, sin(_time * 1.9)), -0.38, 0.12 * sin(_time * 2.2))
+
+
+## The support hand: over the eyes when flashed, on the wound when shot.
+func _free_hand() -> void:
+	if pose == Pose.CLINCH:
+		# Fist in his collar, forearm across him.
+		_rig.hold(0, Vector3(0.02, 0.28 + 0.03 * sin(_time * 4.0), -0.52), FigureRig.hand_way(0, Vector3(0.0, 0.0, -1.0), Vector3(0.0, 1.0, 0.0)), 0.0, Vector3(-0.8, -0.5, 0.0))
+		_rig.close_hand(0, FigureRig.Grip.FIST, 0.3)
+		return
+	if pose == Pose.HELD:
+		# Shoving at the man holding him.
+		_rig.hold(0, Vector3(0.0, 0.25 + 0.05 * sin(_time * 6.0), -0.4), FigureRig.hand_way(0, Vector3(0.0, 0.0, -1.0), Vector3(0.0, 1.0, 0.0)), 0.0, Vector3(-0.8, -0.6, 0.0))
+		_rig.close_hand(0, FigureRig.Grip.FLAT, 0.3)
+		return
+	if pose == Pose.DAZED:
+		var head := _rig.head.transform
+		_rig.hold(0, head * Vector3(0.0, 0.13, -0.15), head.basis * FigureRig.hand_way(0, Vector3(1.0, 0.25, 0.0), Vector3(0.0, 0.0, 1.0)), 0.0, Vector3(-0.8, -0.8, -0.3))
+		_rig.close_hand(0, FigureRig.Grip.FLAT, 0.3)
+		return
+	if _wince_zone == Wounds.Zone.LEG:
+		# On the thigh that's up in front.
+		var thigh := _rig.torso.transform.affine_inverse() * _rig.thigh[0].transform
+		_rig.hold(0, thigh * Vector3(0.0, -0.24, -0.09), thigh.basis * FigureRig.hand_way(0, Vector3(0.7, -0.7, 0.0), Vector3(0.0, 0.0, 1.0)), 0.0, Vector3(-1.0, -0.2, 0.3))
+	else:
+		_rig.hold(0, Vector3(0.0, 0.22, -0.13), FigureRig.hand_way(0, Vector3(1.0, -0.15, -0.1), Vector3(0.0, 0.0, 1.0)), 0.0, Vector3(-0.9, -0.6, 0.1))
+	_rig.close_hand(0, FigureRig.Grip.WRAP, 0.3)
+
+
 ## Metres covered by one step of each foot: longer the faster they go.
 func _cycle_length() -> float:
-	return lerpf(0.85, 2.2, clampf((_gait.length() - 0.8) / 3.4, 0.0, 1.0))
+	return lerpf(0.85, 2.6, clampf((_gait.length() - 0.8) / 3.4, 0.0, 1.0))
 
 
 # --- Legs ----------------------------------------------------------------------
@@ -507,7 +639,7 @@ func _legs(delta: float, speed: float) -> void:
 				tips[i] = -0.3 * up[i]
 		# The hips stay between the feet, and settle on one and then the other.
 		var middle := (soles[0] + soles[1]) * 0.5
-		shift = Vector3(middle.x, 0.0, middle.z) * 0.7 + Vector3(0.0, 0.0, -0.045 * _raise if _gun else 0.0) + Vector3((up[0] - up[1]) * 0.035 + 0.012 * sin(_time * 0.6 + _own.z * 9.0), 0.0, 0.0)
+		shift = Vector3(middle.x, 0.0, middle.z) * 0.7 + Vector3(0.0, 0.0, -0.02 * _raise if _gun else 0.0) + Vector3((up[0] - up[1]) * 0.035 + 0.012 * sin(_time * 0.6 + _own.z * 9.0), 0.0, 0.0)
 		hips.rotation.y = clampf((yaws[0] + yaws[1]) * 0.35, -0.6, 0.6) - 0.14 * _raise * float(_long_gun and _gun != null)
 		hips.rotation.z = (up[0] - up[1]) * 0.05
 	else:
@@ -566,7 +698,8 @@ func _legs(delta: float, speed: float) -> void:
 				var left := 1.0 - smoothstep(0.0, 0.9, swing)
 				up[i] = sin(swing * PI)
 				soles[i] = due + _slip[i] * left
-				soles[i].y = pow(up[i], 1.3) * lerpf(0.06, 0.2, run)
+				# Running, the heel kicks up behind before the leg comes through.
+				soles[i].y = pow(up[i], 1.3) * 0.06 * (1.0 - run) + sin(pow(swing, 0.7) * PI) * 0.3 * run
 				yaws[i] = yaw + _slip_yaw[i] * left
 				tips[i] = lerpf(-lerpf(PUSH_OFF, 1.0, run), HEEL_STRIKE * (1.0 - 0.7 * run), smoothstep(0.0, 0.85, swing))
 				toe = maxf(0.0, -tips[i]) * (1.0 - smoothstep(0.0, 0.3, swing))
@@ -585,6 +718,16 @@ func _legs(delta: float, speed: float) -> void:
 		if unit and unit.wounds.legs > 0:
 			# A limp: dips and leans onto the bad leg's step.
 			limp = maxf(0.0, sin(_phase * TAU)) * into
+	# A hit drops them onto their knees' give, most of all in the leg.
+	var winced := _winced()
+	var leg_hit := _wince_zone == Wounds.Zone.LEG
+	height -= (0.13 if leg_hit else 0.045) * winced
+	shift += _wince_way * 0.06 * winced
+	if leg_hit:
+		hips.rotation.z -= _wince_side * 0.14 * winced
+	if _is_dazed():
+		height -= 0.1 if pose == Pose.REEL else 0.08 if pose == Pose.CLINCH else 0.06
+		shift += Vector3(0.03 * sin(_time * 2.6 + _own.x * 3.0), 0.0, 0.02 * sin(_time * 1.7))
 	# The chest undoes most of what the hips do, so the gun and the eyes stay on target.
 	var counter := hips.rotation
 	_rig.torso.rotation = Vector3(-counter.x, -counter.y * lerpf(1.25, 1.0, _raise), -counter.z * 1.1 + 0.14 * limp)
@@ -630,8 +773,8 @@ func _swing(t: float, reach: float, pull: float) -> float:
 ## Keeps the planted feet, and steps with whichever is furthest from where it belongs.
 func _stand(delta: float, place: Transform3D, facing: float) -> void:
 	# Behind a raised gun the feet go well apart, one ahead, with the legs nearly straight.
-	var spread := 0.125 + 0.045 * _raise if _gun else 0.11
-	var lead := 0.06 + 0.13 * _raise if _gun else 0.015
+	var spread := 0.15 + 0.03 * _raise if _gun else 0.135
+	var lead := 0.06 + 0.1 * _raise if _gun else 0.015
 	var homes: Array[Vector3] = []
 	var turns: Array[float] = []
 	var off: Array[float] = [0.0, 0.0]
@@ -764,6 +907,67 @@ func _pose_hurt() -> void:
 		_rig.close_hand(i, FigureRig.Grip.WRAP, 0.2)
 
 
+## Back up from lying curled: onto hands and knees, a foot under them, then up.
+func _pose_rising() -> void:
+	var upright := _joints_now()
+	var along := 1.0 - _fall
+	if _gun:
+		_gun.visible = pose != Pose.SURRENDER and along > 0.5
+	if along >= ON_A_KNEE:
+		_pose_on_a_knee(upright)
+		var knee := _joints_now()
+		_set_joints(upright)
+		_mix_from(knee, smoothstep(ON_A_KNEE, 1.0, along))
+	elif along >= ON_ALL_FOURS:
+		_pose_all_fours()
+		var fours := _joints_now()
+		_pose_on_a_knee(upright)
+		_mix_from(fours, smoothstep(ON_ALL_FOURS, ON_A_KNEE, along))
+	else:
+		_pose_hurt()
+		var curled := _joints_now()
+		_pose_all_fours()
+		_mix_from(curled, smoothstep(0.0, ON_ALL_FOURS, along))
+	# Halfway between two poses a foot can end up through the floor: bend that leg more.
+	for i in 2:
+		var lowest := 0.0
+		var foot := _rig.hips.transform * _rig.thigh[i].transform * _rig.knee[i].transform * _rig.foot[i].transform
+		for point: Vector3 in [FigureRig.BALL, FigureRig.HEEL, FigureRig.BALL + Vector3.FORWARD * 0.07]:
+			lowest = minf(lowest, (foot * point).y)
+		if lowest < 0.0:
+			_rig.place_leg(i, foot.origin + Vector3.UP * -lowest, foot.basis, Vector3.FORWARD)
+
+
+func _pose_all_fours() -> void:
+	_rig.hips.position = Vector3(0.0, 0.5, 0.12)
+	_rig.hips.rotation = Vector3(-1.2, 0.0, 0.0)
+	_rig.torso.rotation = Vector3(-0.1, 0.0, 0.0)
+	_rig.settle_spine()
+	_rig.head.rotation = Vector3(0.25, 0.0, 0.0)
+	var chest := _rig.chest().affine_inverse()
+	for i in 2:
+		var side := FigureRig.side_of(i)
+		_rig.thigh[i].rotation = Vector3(1.2, 0.0, side * 0.06)
+		_rig.knee[i].rotation = Vector3(-1.5, 0.0, 0.0)
+		_rig.foot[i].rotation = Vector3(-0.9, 0.0, 0.0)
+		_rig.toe[i] = 0.0
+		_rig.hold(i, chest * Vector3(side * 0.2, 0.015, -0.48), chest.basis * FigureRig.hand_way(i, Vector3(-side * 0.15, 0.0, -1.0), Vector3.DOWN), 0.0, Vector3(side, 0.0, 0.4))
+		_rig.close_hand(i, FigureRig.Grip.FLAT, 0.4)
+
+
+## Kneeling and leaning into getting up, with the arms as they'll be when standing.
+func _pose_on_a_knee(upright: Array[Transform3D]) -> void:
+	_set_joints(upright)
+	_pose_kneel()
+	_rig.torso.rotation = Vector3(-0.42, 0.12, 0.0)
+	_rig.settle_spine()
+	_rig.head.rotation = Vector3(0.2, 0.0, 0.0)
+
+
+func _set_joints(to: Array[Transform3D]) -> void:
+	_mix_from(to, 0.0)
+
+
 ## Something solid (a wall, a shut door) where the barrel would be.
 func _wall_ahead() -> bool:
 	var chest := unit.global_position + Vector3.UP * 1.3
@@ -774,6 +978,45 @@ func _wall_ahead() -> bool:
 
 ## On one knee (right knee down), upright. The front foot is flat, the back one up on
 ## its toes.
+## On the floor on their backside (Wounds.is_sitting): knocked there, or a hip
+## wound. Legs out in front, leaning back a little.
+func _sitting() -> bool:
+	return unit != null and unit.wounds.is_sitting() and not unit.is_down()
+
+
+func _pose_seated() -> void:
+	_feet_placed = false
+	_height = 0.0
+	var winded := unit != null and unit.wounds.is_winded()
+	# Gasping while winded.
+	var gasp := sin(_time * 7.0) * 0.04 if winded else 0.0
+	_rig.hips.position = Vector3(0.0, 0.13, 0.1)
+	_rig.hips.rotation = Vector3(0.12, 0.0, 0.0)
+	_rig.torso.rotation = Vector3(-0.05 - gasp, 0.0, 0.0)
+	for i in 2:
+		var side := FigureRig.side_of(i)
+		# One knee up, the other leg out.
+		_rig.thigh[i].rotation = Vector3(SEAT_THIGH[i], 0.0, side * 0.16)
+		_rig.knee[i].rotation = Vector3(SEAT_KNEE[i], 0.0, 0.0)
+		_rig.foot[i].rotation = Vector3(SEAT_FOOT[i], 0.0, side * 0.2)
+		_rig.toe[i] = 0.0
+
+
+const SEAT_THIGH: Array[float] = [1.95, 1.62]
+const SEAT_KNEE: Array[float] = [-1.35, -0.5]
+const SEAT_FOOT: Array[float] = [0.35, 0.2]
+
+
+## Knocked onto their backside by `source`'s round (Unit._sit_down).
+func sit_down(source: Unit) -> void:
+	_wince = 1.0
+	_wince_zone = Wounds.Zone.CHEST
+	if source:
+		var push := global_basis.inverse() * (global_position - source.global_position)
+		push.y = 0.0
+		_jolt_speed += Vector3.UP.cross(push.normalized()) * 3.0
+
+
 func _pose_kneel() -> void:
 	_feet_placed = false
 	_height = 0.0
@@ -824,7 +1067,7 @@ func _hold_gun(breath: float) -> void:
 	var reload := unit.weapon.reload_progress() if unit else -1.0
 	var change := unit.weapon.switch_progress() if unit else -1.0
 	var drop := sin(change * PI) if change >= 0.0 else 0.0
-	lower = maxf(lower, drop)
+	lower = maxf(lower, maxf(drop, 1.0 if _is_dazed() else 0.45 * _winced()))
 	var stride := clampf(_gait.length() / 3.0, 0.0, 1.0)
 	if _long_gun:
 		# Side on to it: the support shoulder comes forward.
@@ -837,14 +1080,19 @@ func _hold_gun(breath: float) -> void:
 	var sway := Vector3(sin(_phase * TAU) * 0.018 * slack, -absf(cos(_phase * TAU)) * 0.014 * slack + breath * 0.002, 0.0)
 	var turned := Basis.from_euler(Vector3(-lower * LOW_READY * (1.0 - _tuck) + HIGH_READY * _tuck + _kick * (0.1 if _long_gun else 0.3) + breath * 0.004,
 			sin(_phase * TAU) * 0.07 * slack, sin(_phase * TAU) * 0.05 * slack))
+	var run := clampf((_gait.length() - 2.3) / 1.5, 0.0, 1.0) * lower * (1.0 - _tuck)
+	if _long_gun:
+		# Muzzle down it lies across the body; running, it comes up flatter.
+		turned = Basis(Vector3.UP, (ACROSS * lower * (1.0 - _tuck) + ACROSS_RUN * run)) * turned * Basis(Vector3.RIGHT, 0.2 * run)
 	var held: Transform3D
 	if _long_gun:
 		# The stock stays in the shoulder whether the muzzle is up or down, except
 		# tucked in at high ready.
-		held = Transform3D(turned, STOCK_AT + turned * Vector3(0.0, STOCK_DROP, -_stock))
+		held = Transform3D(turned, STOCK_AT.lerp(STOCK_LOW, lower * (1.0 - _tuck)) + turned * Vector3(0.0, STOCK_DROP, -_stock))
 		held.origin = held.origin.lerp(Vector3(0.1, -0.3, -0.27), _tuck) + Vector3(drop * 0.08, -drop * 0.2, 0.0)
 	else:
-		held = Transform3D(turned, Vector3(0.01 + drop * 0.14, lerpf(0.1, -0.24, lower) - drop * 0.22, -0.62 + lower * 0.29 + drop * 0.18))
+		held = Transform3D(turned, Vector3(0.01 + drop * 0.14, lerpf(0.1, -0.38, lower) - drop * 0.1, -0.65 + lower * 0.31 + drop * 0.16))
+		held.origin += Vector3(0.0, 0.12, 0.0) * run
 		held.origin += Vector3(0.0, -0.1, 0.1) * _tuck
 	held.origin += turned * Vector3(0.0, 0.0, _kick * 0.09) + sway
 	if reload >= 0.0:
@@ -856,6 +1104,10 @@ func _hold_gun(breath: float) -> void:
 	held.origin += shoulders
 	_gun.transform = chest.affine_inverse() * held
 	_grip_gun(reload, drop)
+	if _is_dazed():
+		_face_dazed()
+		_free_hand()
+		return
 	# Down to the sights behind a long gun, up to look around otherwise; at the gun to reload.
 	var busy := float(reload >= 0.0) * 0.8
 	_face(_look * (1.0 - busy) + 0.05 * busy, (-0.1 if _long_gun else -0.03) * _raise - 0.35 * busy, (-0.18 if _long_gun else -0.04) * _raise * (1.0 - busy))
@@ -906,7 +1158,7 @@ func _grip_gun(reload: float, drop: float) -> void:
 		grip = FigureRig.Grip.RELAXED
 	if away > 0.0:
 		at = at.lerp(other, away)
-		turned = turned.slerp(other_way, away)
+		turned = turned.orthonormalized().slerp(other_way.orthonormalized(), away)
 	_rig.hold(0, at, turned, thick, pole)
 	_rig.close_hand(0, grip, 0.3)
 
@@ -918,10 +1170,30 @@ func _set_held_weapon(weapon: WeaponData) -> void:
 	_support_point = SUPPORT_POINTS.get(weapon.id, Vector3(0, 0.04, -0.23)) if _long_gun else Vector3(-0.012, -0.014, -0.012)
 
 
+## He pulled a gun he had hidden: it's in his hand from now on.
+func reveal_gun(weapon: WeaponData) -> void:
+	if _gun == null and _rig:
+		_gun = _pivot(_rig.torso, Vector3(0.06, 0.4, -0.32))
+	show_weapon(weapon)
+
+
+## Disarmed (WeaponHandler.disarm): every gun he had is gone.
+func drop_guns() -> void:
+	for gun: Node3D in [_gun, _slung, _holstered]:
+		if gun:
+			gun.queue_free()
+	_gun = null
+	_slung = null
+	_holstered = null
+
+
 ## Puts `weapon`'s model under `parent` (tools/models/guns.py, named by item
 ## id). Returns true for a long gun (support hand forward on the handguard).
 func _build_gun(parent: Node3D, weapon: WeaponData) -> bool:
-	BakedModel.add(parent, BakedModel.parts("weapons/" + weapon.id)["Gun"], _blue_gun() if unit and unit.training else null)
+	var parts := BakedModel.parts("weapons/" + weapon.id)
+	BakedModel.add(parent, parts["Gun"], _blue_gun() if unit and unit.training else null)
+	if _kit and _kit.is_suppressed(weapon.slot) and parts.has("Suppressor"):
+		BakedModel.add(parent, parts["Suppressor"], _blue_gun() if unit and unit.training else null)
 	return weapon.slot == ItemData.Slot.PRIMARY
 
 

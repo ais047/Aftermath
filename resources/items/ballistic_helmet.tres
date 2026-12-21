@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="ArmorData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/armor_data.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+coverage = 0.6
+id = &"ballistic_helmet"
+display_name = "Ballistic Helmet"
+slot = 5
+cost = 900
+weight = 1.4
+protection = 0.85
+description = "Stops pistol rounds and buckshot, not rifle rounds. Covers most of the head, not the face."

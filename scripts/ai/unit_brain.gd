@@ -33,6 +33,7 @@ func setup() -> void:
 	actions.append(HoldAction.new(unit))
 	actions.append(StunnedAction.new(unit))
 	actions.append(DownedAction.new(unit))
+	actions.append(HeldAction.new(unit))
 	actions.append(PanicAction.new(unit))
 	actions.append(EngageAction.new(unit))
 	# Reloads and weapon changes happen in WeaponHandler; this gets the unit
@@ -43,6 +44,10 @@ func setup() -> void:
 			actions.append(FollowOrderAction.new(unit))
 			actions.append(CqbTaskAction.new(unit))
 			actions.append(ApprehendAction.new(unit))
+			actions.append(GrappleAction.new(unit))
+			actions.append(MedicAction.new(unit))
+			actions.append(DeadCheckAction.new(unit))
+			actions.append(GetAngleAction.new(unit))
 			# With lives at stake, an idle operator moves to the threat on its
 			# own; player orders (0.5) still come first.
 			var to_contact: bool = Posture.settings(unit.posture).move_to_contact
@@ -52,6 +57,7 @@ func setup() -> void:
 				Unit.HostileRole.FUGITIVE:
 					# Hides where he is; when found, gives up, runs or fights.
 					actions.append(FugitiveAction.new(unit))
+					actions.append(DrawAction.new(unit))
 				Unit.HostileRole.ACTIVE_SHOOTER:
 					# Shooters don't hunt the police: they keep moving room to
 					# room and fight only who they see. The responders must find them.
@@ -59,6 +65,12 @@ func setup() -> void:
 				_:
 					actions.append(InvestigateAction.new(unit, 0.6))
 					actions.append(SlipAwayAction.new(unit))
+					# Rounds at where someone ducked out of sight.
+					actions.append(SuppressAction.new(unit))
+					# Given up, but sees a chance to go back for his gun.
+					actions.append(RearmAction.new(unit))
+					# A gun hidden on him, for when he decides to fight.
+					actions.append(DrawAction.new(unit))
 
 
 func _physics_process(delta: float) -> void:

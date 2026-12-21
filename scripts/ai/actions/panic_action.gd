@@ -21,7 +21,7 @@ func _init(p_unit: Unit) -> void:
 func score() -> float:
 	if unit.custody == Unit.Custody.SURRENDERED and unit.hostile_role == Unit.HostileRole.GUARD:
 		return 1.5
-	if not unit.is_threat():
+	if not unit.is_threat() or unit.wounds.is_grounded():
 		return 0.0
 	if unit.brain.mind.plan == Mind.Plan.GIVE_UP:
 		return 1.25
@@ -61,6 +61,10 @@ func _respond() -> void:
 		unit.crouching = true
 		return
 	if broken and _plan == Mind.Plan.RUN:
+		if unit.team == Unit.Team.HOSTILES and not unit.is_armed() and unit.hostile_role == Unit.HostileRole.GUARD:
+			# Nothing in his hands: he's not falling back, he's off.
+			unit.bolt()
+			return
 		_flee()
 		return
 	var threats: Array[Vector3] = []

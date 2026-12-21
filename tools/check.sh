@@ -15,10 +15,15 @@ list() {
 	for m in quiet picked blown loud raid rush quietrush switch bothways inside single askquiet nopick notools hard arrest menu school_quiet school_hard school_auto; do
 		echo "door_$m door_test -- $m"
 	done
-	for m in 2 3 4; do echo "entry_$m entry_test -- $m"; done
+	for m in 2 3 4 "4 pro"; do echo "entry_${m// /_} entry_test -- $m"; done
 	for m in "loud 60" "quiet 60" "rush 60" "loud 60 0 early"; do echo "flow_${m// /_} flow_test -- $m"; done
-	for m in file wall moving lead; do echo "stack_$m stack_test -- $m"; done
-	for m in figure turn bullet controls contact mind save fog nerve wound wound_mission phone team; do echo "$m ${m}_test"; done
+	for m in file wall moving; do echo "stack_$m stack_test -- $m"; done
+	for m in flash dynamic opendyn; do echo "exposure_$m exposure_test -- $m"; done
+	echo "suppress_flash suppress_test -- flash 2"; echo "suppress_noflash suppress_test -- noflash 3"
+	for m in "mout 4 3" "mout 6 5" raid "map 1" "takeover 4 3"; do echo "commander_${m// /_} commander_test -- $m"; done
+	echo "cohesion_high cohesion_test -- 3 2 22"; echo "cohesion_elite cohesion_test -- 4 2 22"
+	echo "arrest arrest_test -- 2 5 3 1"; echo "unarmed_bare unarmed_test -- bare 1 3 1"; echo "unarmed_hidden unarmed_test -- hidden 1 3 1"
+	for m in figure turn bullet controls contact mind save fog nerve wound wound_mission phone team hearing voice grapple finish flash_budget recruit angle knockdown bleed rearm close_quarters drop director sound position; do echo "$m ${m}_test"; done
 	for m in locked unlocked quiet nopicks alone; do echo "callout_$m callout_test -- $m"; done
 	for m in play carry_on; do echo "officer_$m officer_test -- $m"; done
 }

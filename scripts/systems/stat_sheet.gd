@@ -13,7 +13,7 @@ const ABOUT := {
 	&"cardio": "How long they keep up the pace chasing a runner.",
 	&"composure": "Accuracy under fire, steady reloads, and a voice suspects obey.",
 	&"tactics": "How fast they think, and how thoroughly they search a room.",
-	&"grappling": "Landing a tackle, making it stick, and getting the cuffs on fast.",
+	&"grappling": "Landing a tackle, making it stick, getting the cuffs on fast, and tying up an armed man at arm's reach so a teammate can shoot.",
 }
 ## [at least, word, colour]
 const GRADES := [
@@ -47,6 +47,28 @@ static func bbcode(op: OperatorData) -> String:
 
 
 ## What the stats add up to on the job.
+## Rank in each job they've done, e.g. "Point man 3, Medic 1": what doing it has taught them.
+const RANK_NAMES: Array[String] = ["new", "green", "capable", "practised", "veteran", "expert"]
+const POSITION_EFFECTS := {
+	OperatorData.Position.POINT: "On point: reacts quicker to what's through the door.",
+	OperatorData.Position.BREACHER: "At the door: quicker picks, kicks and pries, and more kicks that work.",
+	OperatorData.Position.MEDIC: "Carries a trauma kit: gets the downed back up and patches the hurt, quicker and better.",
+	OperatorData.Position.MARKSMAN: "Brings up the rear and hits far more often past 12 m.",
+	OperatorData.Position.RIFLEMAN: "No job of his own: goes where the file puts him.",
+}
+
+
+static func positions(op: OperatorData) -> String:
+	var parts := PackedStringArray()
+	for job: OperatorData.Position in OperatorData.POSITION_NAMES:
+		if job == OperatorData.Position.RIFLEMAN:
+			continue
+		var xp: int = op.position_xp.get(job, 0)
+		if xp > 0 or job == op.position:
+			parts.append("[hint=%s]%s: %s (%d XP)[/hint]" % [POSITION_EFFECTS[job], OperatorData.POSITION_NAMES[job], RANK_NAMES[op.rank(job)], xp])
+	return "  ·  ".join(parts) if not parts.is_empty() else "no experience in any job yet"
+
+
 static func summary(op: OperatorData) -> PackedStringArray:
 	return PackedStringArray([
 		"Best at: %s    Needs work: %s" % _extremes(op),

@@ -71,6 +71,10 @@ func _run() -> void:
 	var opened := -1
 	var led := false
 	var strayed := false
+	# While someone works the closed door, another has his gun up on it, with
+	# the one working it out of his line.
+	var working := 0
+	var covered := 0
 	for frame in 5400:
 		await physics_frame
 		for member in mission.operators:
@@ -91,6 +95,18 @@ func _run() -> void:
 			seen.clear()
 			continue
 		led = led or mission.operators[0].cqb_task.get("kind", "") in ["stack", "breach"]
+		if not doorway.door_node.is_open:
+			var worker = null
+			for member in mission.operators:
+				if member.activity() in ["Check door", "Pick lock", "Pry door", "Kick door", "Set charge"]:
+					worker = member
+			if worker:
+				working += 1
+				for member in mission.operators:
+					if member != worker and member.activity().begins_with("Cover door") and member.weapon.readiness > 0.8 \
+							and Geometry3D.get_closest_point_to_segment(worker.global_position, member.global_position, doorway.global_position).distance_to(worker.global_position) > 0.5:
+						covered += 1
+						break
 		# Nobody may be inside before the chosen door is open.
 		if opened < 0:
 			for member in mission.operators:
@@ -98,7 +114,7 @@ func _run() -> void:
 					strayed = strayed or inside.contains_point(member.global_position)
 		if opened < 0 and doorway.door_node.is_open:
 			opened = frame
-		var lead = mission.operators[0]
+		var lead = mission.operators[0].fire_team.leader() if mission.operators[0].fire_team else mission.operators[0]
 		if opened >= 0 and not lead.has_order and lead.cqb_task.is_empty() and mission.clearance.room_progress(room) >= 0.7:
 			var flashes := 0
 			for member in mission.operators:
@@ -117,6 +133,9 @@ func _run() -> void:
 				"rush": ok = ok and flashes == 0 and not seen.has("Stack")
 				"quietrush": ok = ok and flashes == 0 and not seen.has("Stack") and seen.has("Pick lock") and not seen.has("Kick door")
 				"switch": ok = ok and hurried and flashes == 0 and not seen.has("Stack")
+			if _mode not in ["single", "rush", "quietrush", "switch"] and working > 30 and covered < working * 0.6:
+				ok = false
+				print("door covered %d of %d frames while worked" % [covered, working])
 			if strayed or led == (_mode in ["rush", "quietrush", "switch"]):
 				ok = false
 				print("strayed ", strayed, ", leader stacked ", led)
@@ -129,8 +148,8 @@ func _run() -> void:
 			if mission.operators.any(func(m): return m.approach != 0):
 				ok = false
 				print("still on the old approach after the order ended")
-			print("DOOR %s %s open %.1fs done %.1fs flashes %d %s" % [_mode, "OK" if ok else "WRONG",
-				opened / 60.0, frame / 60.0, flashes, seen.keys()])
+			print("DOOR %s %s open %.1fs done %.1fs flashes %d door covered %d%% of the work %s" % [_mode, "OK" if ok else "WRONG",
+				opened / 60.0, frame / 60.0, flashes, roundi(100.0 * covered / maxf(working, 1)), seen.keys()])
 			quit(0 if ok else 1)
 			return
 	print("DOOR %s TIMEOUT opened %d orders %s %s" % [_mode, opened, mission.operators[0].orders, seen.keys()])
@@ -185,7 +204,8 @@ func _check_school() -> void:
 func _check_menu(mission) -> void:
 	var squad = mission.squad_command
 	var doorway = mission.get_node("Level/Doorways/" + ("LibraryDoor" if _mode.begins_with("school") else "Porch"))
-	var lead = mission.operators[0]
+	# The team leader: teams are put in file by position, so not always the first on the roster.
+	var lead = mission.operators[0] if _mode.begins_with("school") or mission.operators[0].fire_team == null else mission.operators[0].fire_team.leader()
 	if _mode.begins_with("school"):
 		lead.global_position = Vector3(-10, 0, 0.5)
 	squad.select(mission.operators)

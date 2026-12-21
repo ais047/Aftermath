@@ -33,8 +33,7 @@ func _run() -> void:
 	gs.tier = 2
 	gs.reputation = 77
 	for i in 4:
-		gs.candidate = gs._generate_unique(0.5)
-		gs.hire_candidate()
+		gs.recruit()
 	for level in 3:
 		gs._unlock_tier_items(level)
 	var op = gs.roster[1]
@@ -66,6 +65,7 @@ func _run() -> void:
 	_expect(gs.rng.randi() == next_roll, "the dice carry on")
 	_expect(gs.squad[0] == gs.roster[3] and gs.rehearsed[0] == gs.roster[2], "squad members are the roster's own")
 	_expect(gs.roster[1].loadout.primary == load("res://resources/items/carbine.tres"), "items are shared")
+	_expect(gs.roster.all(func(o): return o.character_id != &"" and o.look != "" and o.bio != ""), "recruits keep who they are")
 	_expect(gs.active_contract == load("res://resources/contracts/county_narcotics.tres"), "contracts are shared")
 
 	var running := _state(saves)

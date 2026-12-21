@@ -126,11 +126,18 @@ func _tick_free(watcher: Unit) -> void:
 	if roll < surrender:
 		unit.set_custody(Unit.Custody.SURRENDERED)
 		unit.shout("Okay! Okay! Don't shoot!", SpeechLayer.Priority.SUSPECT)
-	elif roll < surrender + FIGHT_CHANCE:
+	elif roll < surrender + FIGHT_CHANCE and (unit.is_armed() or unit.hidden_gun):
+		# Nothing showing but a gun tucked away: it comes out (DrawAction).
 		unit.shout("You ain't taking me!", SpeechLayer.Priority.DANGER)
 		unit.set_custody(Unit.Custody.FIGHTING)
 	else:
 		_start_fleeing()
+
+
+## Off right away (Unit.bolt: an unarmed man running from a raid).
+func run_now() -> void:
+	_challenged_at = unit.time
+	_start_fleeing()
 
 
 func _start_fleeing() -> void:

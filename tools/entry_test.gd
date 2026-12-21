@@ -3,7 +3,12 @@ extends SceneTree
 ## Checks that the front two mirror each other into the corners, that dead
 ## angles are taken most dangerous first, that only those behind them cover, and
 ## that a flash and a hit wear off.
-##   godot4 --headless --fixed-fps 60 -s tools/entry_test.gd -- [people 2-4]
+##   godot4 --headless --fixed-fps 60 -s tools/entry_test.gd -- [people 2-4] [pro]
+## With "pro" the team has top Tactics (RoomEntry.PRO): number two sets up across a
+## shut door when that side is safe, three and four stay put inside and cover.
+
+## RoomEntry.Phase.HOLD. Naming the class here would compile it before the autoloads.
+const HOLD := 5
 
 var _failed := false
 var _ranked := false
@@ -16,6 +21,9 @@ func _initialize() -> void:
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var people := int(args[0]) if not args.is_empty() else 4
+	var pro := args.size() > 1 and args[1] == "pro"
+	var splits := 0
+	var anchored := 0
 	seed(7)
 	var mission = load("res://scenes/mission/maps/mout_house.tscn").instantiate()
 	root.add_child(mission)
@@ -25,6 +33,8 @@ func _run() -> void:
 	for member in mission.operators:
 		for stat in member.data.STATS:
 			member.data.set_stat(stat, 60)
+		if pro:
+			member.data.set_stat(&"tactics", 90)
 	if people == 4:
 		await _check_status(mission)
 	for extra in mission.operators.slice(people):
@@ -37,16 +47,28 @@ func _run() -> void:
 		doors[doorway.global_position.snapped(Vector3.ONE * 0.5)] = doorway
 	for at in [Vector3(-4.5, 0, 6), Vector3.ZERO, Vector3(-3, 0, 2), Vector3(3, 0, -1)]:
 		if at == Vector3.ZERO:
-			if people == 4:
+			# Professionals have kept up and are past that door already.
+			if people == 4 and not pro:
 				await _check_passing(mission)
 			continue
 		var doorway = doors[at]
 		squad.order_through(doorway, false, 2)
 		var goals := {}
+		var was_split := false
+		var strayed := {}
+		var apart_for := 0
 		var nearest := {}
 		var seen := {}
 		for frame in 3600:
 			await physics_frame
+			for entry in mission.cqb.entries:
+				was_split = was_split or entry.split
+				if entry.phase == HOLD and not entry.sweep:
+					for unit in entry.members.slice(2):
+						if unit.cqb_task.get("kind", "") == "clear":
+							strayed[unit] = true
+			var gaps: Array = team.map(func(m): return team.map(func(o): return INF if o == m else m.global_position.distance_to(o.global_position)).min())
+			apart_for += int(gaps.max() > 8.0)
 			for unit in team:
 				seen[unit.activity()] = true
 				if unit.cqb_task.get("kind", "") == "enter" and unit.cqb_task.corner != Vector3.INF:
@@ -65,6 +87,12 @@ func _run() -> void:
 			apart = rad_to_deg(ways[0].angle_to(ways[1]))
 		print("ENTRY %s corners %s reached %s apart %.0f deg  %s" % [at, goals.values().map(func(p): return p.snapped(Vector3.ONE * 0.1)),
 			nearest.values().map(func(d): return snappedf(d, 0.1)), apart, seen.keys()])
+		splits += int(was_split)
+		if pro:
+			print("PRO split ", was_split, ", went searching from behind: ", strayed.size(), ", strung out %.1f s" % (apart_for / 60.0))
+			_expect(apart_for < 90, "nobody is left behind")
+			anchored += int(seen.has("Hold centre") or seen.has("Cover") or seen.has("Hold angle"))
+			_expect(strayed.size() <= 1, "number four stays put and covers")
 		# The entrance hall is too narrow to have corners.
 		if at.x > -4.0:
 			_expect(goals.size() == 2, "the front two have a corner each")
@@ -76,6 +104,9 @@ func _run() -> void:
 			_expect(seen.has("Cover stack"), "whoever is behind covers the stack")
 	if people == 4:
 		_expect(_ranked, "there was a choice of dead angles")
+	if pro:
+		_expect(splits > 0, "number two sets up across the door")
+		_expect(anchored > 0, "those behind cover from just inside")
 	print("ENTRY TEST %d %s" % [people, "FAILED" if _failed else "OK"])
 	quit(1 if _failed else 0)
 
@@ -85,6 +116,18 @@ func _run() -> void:
 func _check_passing(mission) -> void:
 	var file = mission.operators[0].fire_team
 	var squad = mission.squad_command
+	# In file behind the leader, short of the door: where the last entry left them,
+	# some may be past it already.
+	var map = mission.get_world_3d().navigation_map
+	var lead_at: Vector3 = file.leader().global_position
+	var place := 1
+	for member in file.members:
+		if member != file.leader():
+			member.global_position = NavigationServer3D.map_get_closest_point(map, lead_at + Vector3(0, 0, 0.9 * place))
+			place += 1
+	for frame in 30:
+		await physics_frame
+	print("PASSING from ", mission.operators.map(func(m): return "%s %v %s" % [m.data.callsign, m.global_position.snappedf(0.1), m.brain.current_label()]))
 	file.order(Vector3(-4.5, 0, -5), Vector3.ZERO, false, squad._room_at(Vector3(-4.5, 0, -5)), Vector3(-4.5, 0, -5), 2)
 	var held := {}
 	for frame in 2400:

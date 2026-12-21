@@ -4,9 +4,9 @@
 
 Writes assets/models/weapons/<item id>.glb. The names in the game are parodies
 or generic, never real ones. Measurements are centimetres, forward and up from
-the point the shooting hand closes on. UnitModel puts the support hand 34 cm
+the point the shooting hand closes on. Each GLB also has a Suppressor part on its muzzle. UnitModel puts the support hand 34 cm
 ahead on long guns, so a handguard must be there. Slightly oversized to read
-from the mission camera. Needs numpy scipy pillow trimesh (through build.py)."""
+from the mission camera. Needs numpy scipy pillow."""
 import numpy as np
 from build import OUT,write_glb
 
@@ -71,8 +71,16 @@ carbine=lambda:[box(-9,14,3.4,7.4,3.8,'steel',chamfer=.5),box(-6,12,1.0,3.6,3.2,
     box(1,8.4,8.1,9.0,2.6,'black'),box(1.6,7.8,9.0,13.2,3.8,'black',chamfer=.6),box(7.8,7.95,9.9,12.4,2.5,'lens'),box(1.45,1.6,9.9,12.4,2.5,'lens')],
 )
 
+# Suppressors: a can on the muzzle, (where the muzzle is: forward, up; length, radius) in cm.
+# Written as a second part, "Suppressor", that UnitModel shows when one is fitted.
+SUPPRESSORS=dict(pistol=(14.35,5.2,13,1.45),smg=(36.2,4.6,17,1.75),shotgun=(58.2,5.7,21,2.4),carbine=(61.2,5.2,17,1.9))
+
+def suppressor(f,u,length,r):
+    return [tube(f-.5,f+length,u,r,'black',sides=12),tube(f+length,f+length+.2,u,r*.45,'bore'),
+        tube(f+1.2,f+1.8,u,r+.12,'grey',sides=12),tube(f+length-1.6,f+length-1.0,u,r+.12,'grey',sides=12)]
+
 if __name__=='__main__':
     palette=np.zeros((4,4*len(COLOURS),4),'u1'); palette[:,:,3]=255
     for i,c in enumerate(COLOURS.values()): palette[:,4*i:4*i+4,:3]=c
     for name,make in GUNS.items():
-        s=np.concatenate(make()); write_glb(OUT/'weapons'/(name+'.glb'),{'Gun':s},palette); lo,hi=s[:,:,:3].min((0,1)),s[:,:,:3].max((0,1)); print(name,len(s),'triangles',(hi-lo).round(2))
+        s=np.concatenate(make()); write_glb(OUT/'weapons'/(name+'.glb'),{'Gun':s,'Suppressor':np.concatenate(suppressor(*SUPPRESSORS[name]))},palette); lo,hi=s[:,:,:3].min((0,1)),s[:,:,:3].max((0,1)); print(name,len(s),'triangles',(hi-lo).round(2))

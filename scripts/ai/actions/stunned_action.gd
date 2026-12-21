@@ -1,7 +1,8 @@
 class_name StunnedAction
 extends AIAction
-## Flashed or caught by a breaching charge: crouched, hands up, no shooting,
-## no moving, until the stun wears off (Unit.stun). Afterwards everything in
+## Flashed or caught by a breaching charge (Unit.stun), or reeling from a round
+## (Wounds.reel), or winded on their backside (Wounds.winded): no shooting, no
+## moving, until it wears off. Afterwards everything in
 ## view has to be reacted to afresh.
 
 
@@ -17,10 +18,13 @@ func score() -> float:
 func enter() -> void:
 	unit.stop()
 	unit.clear_look()
-	unit.model.pose = UnitModel.Pose.COWER
+	_show()
 
 
 func tick(_delta: float) -> void:
+	# Shot while flashed, or the other way round.
+	if unit.model.pose in [UnitModel.Pose.DAZED, UnitModel.Pose.REEL]:
+		_show()
 	# Still dazed: whoever is in view is a new sight once it wears off.
 	for contact: Perception.Contact in unit.perception.contacts.values():
 		contact.first_seen = unit.time
@@ -31,3 +35,9 @@ func exit() -> void:
 		unit.model.pose = UnitModel.Pose.SURRENDER
 	else:
 		unit.model.pose = UnitModel.Pose.CROUCH if unit.crouching else UnitModel.Pose.STAND
+
+
+func _show() -> void:
+	var hit := unit.wounds.is_reeling()
+	label = "Reeling" if hit else "Winded" if unit.wounds.is_winded() else "Stunned"
+	unit.model.pose = UnitModel.Pose.REEL if hit else UnitModel.Pose.DAZED

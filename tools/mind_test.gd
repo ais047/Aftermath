@@ -10,6 +10,7 @@ const FIGHT := 1
 const FALL_BACK := 3
 const COVER_MATE := 4
 const HUNT := 6
+const AMBUSH := 7
 const DUCK := 9
 const FREEZE := 11
 const GIVE_UP := 13
@@ -75,9 +76,14 @@ func _run() -> void:
 	guard.wounds.arms = 0
 	guard.perception.contacts[op].visible = false
 	green = _rates(guard, 80, 10, 1)
+	print("hostile hears a step ", green)
+	_expect(green.get(HUNT, 0.0) > 0.5, "a noise is mostly checked out")
+	guard.raided = true
+	green = _rates(guard, 80, 10, 1)
 	tough = _rates(guard, 40, 95, 8)
-	print("hostile hears them   bold ", green, "  clever ", tough)
+	print("hostile knows a raid  bold ", green, "  clever ", tough)
 	_expect(green.get(HUNT, 0.0) > tough.get(HUNT, 0.0) + 0.1, "the bold come looking, the clever wait")
+	_expect(tough.get(AMBUSH, 0.0) > 0.4, "the clever set up an ambush")
 	# Back to normal for the part that's played out.
 	op.wounds.legs = 0
 	op.wounds.arms = 0

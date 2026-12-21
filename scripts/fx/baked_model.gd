@@ -28,6 +28,7 @@ static func material(path: String, color: Color, base: Color, roughness := 0.85)
 	result.shader = SHADER
 	if path.begins_with("characters/"):
 		result.set_shader_parameter(&"detail_bias", -0.35)
+		result.set_shader_parameter(&"tinted_corners", true)
 	result.set_shader_parameter(&"albedo", (mesh.surface_get_material(0) as BaseMaterial3D).albedo_texture)
 	result.set_shader_parameter(&"color", color)
 	result.set_shader_parameter(&"base", base)

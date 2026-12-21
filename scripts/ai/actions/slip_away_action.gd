@@ -29,7 +29,7 @@ func _init(p_unit: Unit) -> void:
 
 func score() -> float:
 	var mind := unit.brain.mind
-	if mind.plan != Mind.Plan.SLIP_AWAY or not unit.is_threat():
+	if mind.plan != Mind.Plan.SLIP_AWAY or not unit.is_threat() or unit.wounds.is_grounded():
 		_goal = Vector3.INF
 		return 0.0
 	if _goal == Vector3.INF:

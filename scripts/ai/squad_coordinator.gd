@@ -14,6 +14,11 @@ signal route_completed
 var members: Array[Unit] = []
 var route: Array[Vector3] = []
 var teams: Array[FireTeam] = []
+## Where each position goes in a team's file, front first.
+const FILE_ORDER := {
+	OperatorData.Position.POINT: 0, OperatorData.Position.BREACHER: 1, OperatorData.Position.RIFLEMAN: 2,
+	OperatorData.Position.MEDIC: 3, OperatorData.Position.MARKSMAN: 4,
+}
 
 var _index := -1
 
@@ -47,8 +52,13 @@ func make_team(units: Array[Unit]) -> FireTeam:
 	while index < FireTeam.NAMES.size() - 1 and teams.any(func(t: FireTeam) -> bool: return t.name == FireTeam.NAMES[index]):
 		index += 1
 	var team := FireTeam.new(FireTeam.NAMES[index], FireTeam.COLORS[index])
+	# The point man leads and the marksman brings up the rear; the breacher is
+	# right behind the point man, to be at the door first.
 	var ordered := units.duplicate()
-	ordered.sort_custom(func(a: Unit, b: Unit) -> bool: return members.find(a) < members.find(b))
+	ordered.sort_custom(func(a: Unit, b: Unit) -> bool:
+		var ka: int = FILE_ORDER[a.data.position]
+		var kb: int = FILE_ORDER[b.data.position]
+		return ka < kb if ka != kb else members.find(a) < members.find(b))
 	for unit: Unit in ordered:
 		team.add(unit)
 	teams.append(team)

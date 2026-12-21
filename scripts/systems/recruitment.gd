@@ -18,6 +18,10 @@ static func generate(rng: RandomNumberGenerator, quality := 0.0) -> OperatorData
 	for stat in OperatorData.STATS:
 		op.set_stat(stat, roundi(average + rng.randfn(0.0, 8.0)))
 	op.loadout = ItemCatalog.starter_loadout()
+	# Everyone comes having done some job before, a little or a lot.
+	op.position = rng.randi_range(0, OperatorData.Position.size() - 1) as OperatorData.Position
+	if op.position != OperatorData.Position.RIFLEMAN:
+		op.position_xp[op.position] = roundi(rng.randf_range(0.0, 1.0) * lerpf(6.0, 24.0, quality))
 	return op
 
 

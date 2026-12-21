@@ -26,19 +26,15 @@ MODELS = {name: {} for name in """sofa armchair coffee_table tv_stand bookcase c
     washer bar_counter booth bar_stool pool_table jukebox desk office_chair filing_cabinet safe workbench
     tool_chest parts_shelf tyre_stack engine_hoist oil_drum grow_table cook_table stacked_boxes dumpster
     wheelie_bin pallet_stack crate stacked_hay propane_tank picnic_table tree dead_tree tall_bush
-    small_bush pickup_truck van""".split()}
+    small_bush pickup_truck van mattress bathtub shower_stall corner_counter hay_bale barricade""".split()}
 MODELS['dryer'] = dict(model='washer')
 MODELS['knocked_over_chair'] = dict(model='dining_chair', tipped=True)
 MODELS['car_on_lift'] = dict(model='sedan', keep=('steel','gold'))
 for name, height in dict(vanity=1.1, desk=1.12, workbench=1.75, cook_table=1.35,
                          stove=1.08, van=2.2).items():
     MODELS[name]['h'] = height
-for name, copies in dict(bookcase=2, parts_shelf=2, stacked_boxes=2, wardrobe=2).items():
-    MODELS[name]['n'] = copies
 for name, w, h, d in [('tree',2.7,3.3,2.6), ('dead_tree',2.2,3.4,1.5), ('small_bush',.95,.8,.95), ('tall_bush',1.05,1.35,1)]:
     MODELS[name].update(w=w, h=h, d=d)
-for name in ('pool_table', 'bar_counter', 'engine_hoist', 'office_chair'):
-    MODELS[name]['turn'] = True
 SIZES = json.loads((ROOT / 'tools/models/sizes.json').read_text())
 
 catalog = []

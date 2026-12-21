@@ -11,14 +11,14 @@ const TIERS := [
 		location = "Ashford, a small town",
 		reputation = 0,
 		roster_cap = 6,
-		unlocks = [&"pistol", &"smg", &"shotgun", &"soft_armor", &"flashbang", &"lockpick", &"haligan"],
+		unlocks = [&"pistol", &"soft_armor", &"flashbang", &"lockpick", &"haligan", &"medkit"],
 	},
 	{
 		name = "County-Licensed Contractor",
 		location = "Harlow County seat",
 		reputation = 100,
 		roster_cap = 8,
-		unlocks = [&"carbine"],
+		unlocks = [&"carbine", &"radio", &"suppressor", &"ballistic_helmet"],
 	},
 	{
 		name = "State-Certified Contractor",

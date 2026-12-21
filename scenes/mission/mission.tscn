@@ -9,6 +9,7 @@
 [ext_resource type="Script" path="res://scripts/level/room.gd" id="9_room"]
 [ext_resource type="Script" path="res://scripts/level/doorway.gd" id="10_door"]
 [ext_resource type="Script" path="res://scripts/ai/cqb_coordinator.gd" id="11_cqb"]
+[ext_resource type="Script" path="res://scripts/level/furnishing.gd" id="12_furnishing"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 sky_top_color = Color(0.38, 0.45, 0.55, 1)
@@ -121,23 +122,29 @@ material = SubResource("StandardMaterial3D_wall")
 
 [node name="Furniture" type="Node3D" parent="Level"]
 
-[node name="Couch" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Couch" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(-3.5, 0.5, -5.2)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "sofa"
 size = Vector3(2.4, 1, 0.8)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 180
+copies = 1
 
-[node name="KitchenCounter" type="CSGBox3D" parent="Level/Furniture"]
+[node name="KitchenCounter" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(4.2, 0.6, -5)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "counter"
 size = Vector3(0.7, 1.2, 3)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 90
+copies = 2
 
-[node name="Dresser" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Dresser" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(-4.6, 0.55, -8.1)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "dresser"
 size = Vector3(1.6, 1.1, 0.6)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 0
+copies = 1
 
 [node name="Rooms" type="Node3D" parent="Level"]
 

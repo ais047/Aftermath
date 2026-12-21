@@ -2,7 +2,8 @@ class_name ItemData
 extends Resource
 ## Base for anything an operator can carry into a mission.
 
-enum Slot { PRIMARY, SECONDARY, ARMOR, UTILITY }
+## ATTACHMENT: fitted to a gun (Loadout.attachments), not carried on its own.
+enum Slot { PRIMARY, SECONDARY, ARMOR, UTILITY, ATTACHMENT, HELMET }
 
 @export var id: StringName
 @export var display_name := ""

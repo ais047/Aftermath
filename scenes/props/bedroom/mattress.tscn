@@ -2,17 +2,7 @@
 
 [ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
 
-[ext_resource type="Material" path="res://assets/materials/chalk.tres" id="chalk"]
-
-[ext_resource type="Material" path="res://assets/materials/sand.tres" id="sand"]
-
-[sub_resource type="BoxMesh" id="m0"]
-material = ExtResource("sand")
-size = Vector3(1.4, 0.23, 2)
-
-[sub_resource type="BoxMesh" id="m1"]
-material = ExtResource("chalk")
-size = Vector3(1.36, 0.02, 1.96)
+[ext_resource type="PackedScene" path="res://assets/models/props/mattress.glb" id="model"]
 
 [node name="mattress" type="StaticBody3D"]
 collision_layer = 1
@@ -24,13 +14,5 @@ clearance = 0
 cover = 0
 room_kinds = PackedStringArray("bedroom", "motel")
 
-[node name="Part0" type="MeshInstance3D" parent="."]
-position = Vector3(0, 0.115, 0)
-rotation = Vector3(0, 0, 0)
-mesh = SubResource("m0")
-metadata/paint = true
-
-[node name="Part1" type="MeshInstance3D" parent="."]
-position = Vector3(0, 0.24, 0)
-rotation = Vector3(0, 0, 0)
-mesh = SubResource("m1")
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(1.4, 0, 0, 0, 0.25, 0, 0, 0, 2, 0, 0, 0)

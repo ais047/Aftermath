@@ -2,11 +2,16 @@ class_name Nerve
 extends RefCounted
 ## Per-unit stress. Keep the response clock independent of AI think intervals.
 enum Stage { STEADY, RATTLED, PINNED, BROKEN }
-enum Event { SHOT, MISS, FLASH, HIT, LOSS, ISOLATED }
+enum Event { SHOT, MISS, FLASH, HIT, LOSS, ISOLATED, MATE_HIT }
 
 const LABELS := ["Steady", "Rattled", "Pinned", "Broken"]
 ## Stress points before Composure, familiarity and support.
-const IMPACT := [3.0, 14.0, 26.0, 38.0, 48.0, 51.0]
+const IMPACT := [3.0, 14.0, 26.0, 38.0, 48.0, 51.0, 14.0]
+## A teammate hit or killed shakes the green and the soft far more: this many
+## times as hard with no training (Tactics and experience) and no mentality
+## (Composure), down to SHOCK_STEADY for the best.
+const SHOCK_GREEN := 1.7
+const SHOCK_STEADY := 0.55
 const RATTLE := 22.0
 const PIN := 50.0
 const BREAK := 78.0
@@ -17,8 +22,6 @@ const SUPPORT_DISTANCE := 7.0
 const CHECK_INTERVAL := 0.35
 const STAGGER := 0.32
 const DUCK := 0.18
-const WOUND_THRESHOLD := 0.4
-const WOUND_PACE := 0.74
 const RATTLED_AIM := 0.88
 
 var stress := 0.0
@@ -33,11 +36,13 @@ var _check := 0.0
 var _isolated := false
 var _resolve := 0.0
 var _experience := 0.0
+var _training := 0.0
 
 
 func setup(data: OperatorData) -> void:
 	_resolve = data.composure / 100.0
 	_experience = clampf((data.level - 1) / 10.0 + data.missions / 50.0, 0.0, 1.0)
+	_training = (data.tactics / 100.0 + _experience) / 2.0
 
 
 func add(event: Event, origin := Vector3.INF) -> void:
@@ -48,6 +53,8 @@ func add(event: Event, origin := Vector3.INF) -> void:
 	var familiar := event == Event.SHOT or event == Event.MISS
 	var gain: float = IMPACT[event] * (1.15 - 0.8 * _resolve)
 	gain *= 1.0 - _experience * (0.65 if familiar else 0.12)
+	if event == Event.LOSS or event == Event.MATE_HIT:
+		gain *= lerpf(SHOCK_GREEN, SHOCK_STEADY, (_training + _resolve) / 2.0)
 	if supported:
 		gain *= 0.72
 	stress = minf(100.0, stress + gain)

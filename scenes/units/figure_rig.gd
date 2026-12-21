@@ -36,8 +36,9 @@ const SPINE_LOW := Vector3(0.0, 0.05, 0.0)
 const SPINE_HIGH := Vector3(0.0, 0.2, 0.0)
 const SPINE_SHARE := 0.45
 const COLLAR := Vector3(0.02, 0.5, 0.0)
-## How far a bent elbow or knee pushes out, so it doesn't thin.
+## How far a bent knee or elbow pushes out, so it doesn't thin.
 const BULGE := 0.016
+const BULGE_ARM := 0.004
 ## The most a wrist bends (radians).
 const WRIST_BEND := 1.15
 
@@ -275,7 +276,7 @@ func follow() -> void:
 		_skeleton.set_bone_pose(bone, upper)
 		_skeleton.set_bone_pose(bone + 1, pelvis * Transform3D(_half(thigh[i].basis), thigh[i].position))
 		_skeleton.set_bone_pose(bone + 2, lower)
-		_skeleton.set_bone_pose(bone + 3, upper * _mid(knee[i]))
+		_skeleton.set_bone_pose(bone + 3, upper * _mid(knee[i], BULGE))
 		_skeleton.set_bone_pose(bone + 4, sole)
 		_skeleton.set_bone_pose(bone + 5, sole * Transform3D(Basis(Vector3.RIGHT, toe[i]), TOE))
 		var collar := Vector3(side * COLLAR.x, COLLAR.y, COLLAR.z)
@@ -287,7 +288,7 @@ func follow() -> void:
 		_skeleton.set_bone_pose(bone + 7, arm)
 		_skeleton.set_bone_pose(bone + 8, breast * Transform3D(_half(shoulder[i].basis * rest.inverse()) * rest, shoulder[i].position))
 		_skeleton.set_bone_pose(bone + 9, fore)
-		_skeleton.set_bone_pose(bone + 10, arm * _mid(elbow[i]))
+		_skeleton.set_bone_pose(bone + 10, arm * _mid(elbow[i], BULGE_ARM))
 		_skeleton.set_bone_pose(bone + 11, fore * Transform3D(Basis(Vector3.UP, _roll(hand[i].basis.get_rotation_quaternion()) * 0.6), Vector3.ZERO))
 		_skeleton.set_bone_pose(bone + 12, fore * hand[i].transform)
 
@@ -298,8 +299,8 @@ func _half(turn: Basis) -> Basis:
 
 
 ## The bone on a hinge: turned half as far, and pushed out of the bend.
-func _mid(joint: Node3D) -> Transform3D:
-	return Transform3D(_half(joint.basis), joint.position - (Vector3.UP - joint.basis.y) * BULGE)
+func _mid(joint: Node3D, bulge: float) -> Transform3D:
+	return Transform3D(_half(joint.basis), joint.position - (Vector3.UP - joint.basis.y) * bulge)
 
 
 ## How much of a turn is about the arm's own line.

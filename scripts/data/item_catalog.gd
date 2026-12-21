@@ -8,10 +8,14 @@ const ITEMS := [
 	preload("res://resources/items/shotgun.tres"),
 	preload("res://resources/items/soft_armor.tres"),
 	preload("res://resources/items/plate_carrier.tres"),
+	preload("res://resources/items/ballistic_helmet.tres"),
 	preload("res://resources/items/flashbang.tres"),
 	preload("res://resources/items/breaching_charge.tres"),
 	preload("res://resources/items/lockpick.tres"),
 	preload("res://resources/items/haligan.tres"),
+	preload("res://resources/items/radio.tres"),
+	preload("res://resources/items/medkit.tres"),
+	preload("res://resources/items/suppressor.tres"),
 ]
 
 
@@ -34,7 +38,7 @@ static func items_for_slot(slot: ItemData.Slot, ids: Array[StringName]) -> Array
 
 static func starter_loadout() -> Loadout:
 	var loadout := Loadout.new()
-	loadout.primary = get_item(&"smg")
+	# A new company has handguns only; long guns come later.
 	loadout.secondary = get_item(&"pistol")
 	loadout.armor = get_item(&"soft_armor")
 	loadout.utility.append(get_item(&"flashbang") as UtilityData)

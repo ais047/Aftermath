@@ -1,7 +1,7 @@
 extends SceneTree
 ## Plays a raid and puts people on the floor by force: a guard who freaks out
 ## has to give up lying down and end up in cuffs; an operator who does has to
-## stay put, get back up and carry on.
+## stay put, get back up and carry on; one who only reels stays on his feet.
 ##   godot4 --headless --fixed-fps 60 -s tools/wound_mission_test.gd
 
 var _failed := false
@@ -30,6 +30,29 @@ func _run() -> void:
 	_expect(guard.custody == 1, "the guard gives up")
 	_expect(guard.model.pose == 5, "he stays on the floor")
 	_expect(not guard.is_threat(), "he's no longer a threat")
+	var dazed = mission.operators[0]
+	dazed.wounds.reel = 1.0
+	dazed.brain.think_now()
+	for i in 10:
+		await physics_frame
+	_expect(dazed.is_dead or (dazed.model.pose == 7 and dazed.is_stunned() and not dazed.is_down()), "a hit leaves him reeling, not on the floor")
+	for i in 90:
+		await physics_frame
+	_expect(dazed.is_dead or not dazed.wounds.is_reeling() and dazed.model.pose != 7, "he shakes it off")
+	# Killed while reeling, or while getting up: he goes down and stays down.
+	for rising in [false, true]:
+		var victim = mission.hostiles[1 + int(rising)]
+		if rising:
+			victim.wounds.down = 1.0
+		else:
+			victim.wounds.reel = 1.0
+		victim.brain.think_now()
+		for i in 10:
+			await physics_frame
+		victim.die(null)
+		for i in 30:
+			await physics_frame
+		_expect(victim.model.pose == 4, "killed %s, he stays on the floor (pose %d)" % ["getting up" if rising else "reeling", victim.model.pose])
 	var op = mission.operators[1]
 	op.wounds.legs = 1
 	_floor(op, 4.0)

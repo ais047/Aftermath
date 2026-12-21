@@ -326,6 +326,31 @@ func dead_space(unit: Unit, room: Room, reach := INF, skip: Array[int] = [], are
 	return patches
 
 
+## How much of a room nobody has seen lies to this side of a line: the unseen
+## points further than `margin` (m) from `origin` along `direction`.
+func unseen_beyond(room: Room, origin: Vector3, direction: Vector3, margin := 0.5) -> int:
+	var room_index := _rooms.find(room)
+	var count := 0
+	for i in _points.size():
+		if _point_room[i] == room_index and not _cleared[i] and (_points[i] - origin).dot(direction) > margin:
+			count += 1
+	return count
+
+
+## Whether the team has seen the ground at `point`: the nearest grid point is
+## cleared. Ground with no point near it (outside every zone) counts as seen.
+func is_checked(point: Vector3) -> bool:
+	var best := -1
+	var nearest := spacing * spacing
+	for i in _points.size():
+		var p := _points[i]
+		var d := (p.x - point.x) * (p.x - point.x) + (p.z - point.z) * (p.z - point.z)
+		if d < nearest:
+			nearest = d
+			best = i
+	return best < 0 or _cleared[best] == 1
+
+
 func point_at(index: int) -> Vector3:
 	return _points[index]
 

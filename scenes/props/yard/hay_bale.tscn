@@ -2,21 +2,7 @@
 
 [ext_resource type="Script" path="res://scripts/level/prop.gd" id="prop"]
 
-[ext_resource type="Material" path="res://assets/materials/ash.tres" id="ash"]
-
-[ext_resource type="Material" path="res://assets/materials/sand.tres" id="sand"]
-
-[sub_resource type="BoxMesh" id="m0"]
-material = ExtResource("sand")
-size = Vector3(1.6, 0.85, 1)
-
-[sub_resource type="BoxMesh" id="m1"]
-material = ExtResource("ash")
-size = Vector3(0.07, 0.86, 1.02)
-
-[sub_resource type="BoxMesh" id="m2"]
-material = ExtResource("ash")
-size = Vector3(0.07, 0.86, 1.02)
+[ext_resource type="PackedScene" path="res://assets/models/props/hay_bale.glb" id="model"]
 
 [sub_resource type="BoxShape3D" id="c0"]
 size = Vector3(1.6, 0.85, 1)
@@ -31,21 +17,8 @@ clearance = 0.8
 cover = 0
 room_kinds = PackedStringArray("yard", "street")
 
-[node name="Part0" type="MeshInstance3D" parent="."]
-position = Vector3(0, 0.425, 0)
-rotation = Vector3(0, 0, 0)
-mesh = SubResource("m0")
-metadata/paint = true
-
-[node name="Part1" type="MeshInstance3D" parent="."]
-position = Vector3(-0.48, 0.43, 0)
-rotation = Vector3(0, 0, 0)
-mesh = SubResource("m1")
-
-[node name="Part2" type="MeshInstance3D" parent="."]
-position = Vector3(0.48, 0.43, 0)
-rotation = Vector3(0, 0, 0)
-mesh = SubResource("m2")
+[node name="Model0" parent="." instance=ExtResource("model")]
+transform = Transform3D(1.6, 0, 0, 0, 0.86, 0, 0, 0, 1.02, 0, 0, 0)
 
 [node name="Body0" type="CollisionShape3D" parent="."]
 position = Vector3(0, 0.425, 0)

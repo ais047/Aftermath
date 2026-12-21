@@ -18,10 +18,7 @@ cover = 2
 room_kinds = PackedStringArray("bedroom", "motel")
 
 [node name="Model0" parent="." instance=ExtResource("model")]
-transform = Transform3D(0.85, 0, 0, 0, 2.15, 0, 0, 0, 0.735, -0.425, 0, -0.0175)
-
-[node name="Model1" parent="." instance=ExtResource("model")]
-transform = Transform3D(0.85, 0, 0, 0, 2.15, 0, 0, 0, 0.735, 0.425, 0, -0.0175)
+transform = Transform3D(1.7, 0, 0, 0, 2.15, 0, 0, 0, 0.735, 0, 0, -0.0175)
 
 [node name="Body0" type="CollisionShape3D" parent="."]
 position = Vector3(0, 1.075, 0)

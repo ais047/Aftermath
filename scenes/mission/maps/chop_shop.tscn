@@ -26,6 +26,7 @@
 [ext_resource type="Script" path="res://scripts/level/room.gd" id="9_room"]
 [ext_resource type="Script" path="res://scripts/level/doorway.gd" id="10_door"]
 [ext_resource type="Script" path="res://scripts/ai/cqb_coordinator.gd" id="11_cqb"]
+[ext_resource type="Script" path="res://scripts/level/furnishing.gd" id="12_furnishing"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 sky_top_color = Color(0.38, 0.45, 0.55, 1)

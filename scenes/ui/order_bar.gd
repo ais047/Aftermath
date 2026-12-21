@@ -9,8 +9,8 @@ const ORDERS := [
 	["Hold", "H", &"hold", "Drop their orders and hold where they are, covering the angles."],
 	["Form up", "V", &"form_up", "The team lines up behind its point man."],
 	["Undo", "Backspace", &"undo", "Take back the last waypoint."],
-	["Team", "G", &"make_team", "Make the selected operators one fire team."],
-	["Split", "U", &"split", "Take the selected operators out of their team."],
+	["Merge", "G", &"make_team", "Merge the selected teams into one."],
+	["Split", "U", &"split", "Split each selected team in two, alternate men to the new one."],
 ]
 
 var _command: SquadCommand

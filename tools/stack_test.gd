@@ -1,9 +1,9 @@
 extends SceneTree
 ## Stacking up on a teammate, with real right-clicks.
-##   godot4 --headless --fixed-fps 60 -s tools/stack_test.gd -- file|wall|moving|lead
+##   godot4 --headless --fixed-fps 60 -s tools/stack_test.gd -- file|wall|moving
 ## file: three operators join one standing in the open. wall: he has his back
-## to a wall. moving: he's on his way somewhere. lead: the team's leader is
-## told to stack up on one of his own, and falls in right behind him.
+## to a wall. moving: he's on his way somewhere. (The player picks whole teams,
+## so nobody stacks up on a man in his own team.)
 
 
 func _initialize() -> void:
@@ -19,11 +19,8 @@ func _run() -> void:
 	var squad = mission.squad_command
 	var team = mission.operators
 	var target = team[2]
-	if mode == "lead":
-		squad.select(team.slice(0, 1))
-	else:
-		mission.squad_command.squad.ungroup(team)
-		squad.select(team.filter(func(u): return u != target))
+	mission.squad_command.squad.ungroup(team)
+	squad.select(team.filter(func(u): return u != target))
 	var start: Vector3 = target.global_position
 	for i in 4:
 		if team[i] != target:
@@ -54,8 +51,7 @@ func _run() -> void:
 	squad._hover_on(null)
 	var dark: bool = not target.find_children("*", "MeshInstance3D", true, false).any(func(m): return m.material_overlay != null)
 	var fire_team = target.fire_team
-	var joined: bool = fire_team != null and fire_team.members.size() == 4 and (fire_team.leader() == target \
-		if mode != "lead" else fire_team.members[fire_team.members.find(target) + 1] == team[0]) and squad.selected.size() == 4
+	var joined: bool = fire_team != null and fire_team.members.size() == 4 and fire_team.leader() == target and squad.selected.size() == 4
 	var seconds := 0.0
 	var still := 0
 	while seconds < 25.0 and still < 60:

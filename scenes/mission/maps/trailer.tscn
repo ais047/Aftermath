@@ -9,6 +9,7 @@
 [ext_resource type="Script" path="res://scripts/level/room.gd" id="9_room"]
 [ext_resource type="Script" path="res://scripts/level/doorway.gd" id="10_door"]
 [ext_resource type="Script" path="res://scripts/ai/cqb_coordinator.gd" id="11_cqb"]
+[ext_resource type="Script" path="res://scripts/level/furnishing.gd" id="12_furnishing"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 sky_top_color = Color(0.38, 0.45, 0.55, 1)
@@ -187,89 +188,113 @@ material = SubResource("StandardMaterial3D_paving")
 
 [node name="Furniture" type="Node3D" parent="Level"]
 
-[node name="Sofa" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Sofa" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(-7.72, 0.69, -0.74)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "sofa"
 size = Vector3(0.86, 1.38, 3.1)
-material = SubResource("StandardMaterial3D_fabric")
+facing = 270
+copies = 1
+model_height = 0
 
-[node name="TV" type="CSGBox3D" parent="Level/Furniture"]
+[node name="TV" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(-5.7, 0.5, -2)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "tv_stand"
 size = Vector3(2, 1, 0.65)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 180
+copies = 1
+model_height = 1.23
 
-[node name="BreakfastBar" type="CSGBox3D" parent="Level/Furniture"]
+[node name="BreakfastBar" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(-1.6, 0.68, -0.48)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "bar_counter"
 size = Vector3(2.8, 1.36, 0.66)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 180
+copies = 1
+model_height = 0
 
-[node name="Washer" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Washer" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(1.7, 0.75, -0.54)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "washer_dryer"
 size = Vector3(1, 1.5, 0.84)
-material = SubResource("StandardMaterial3D_linen")
+facing = 180
+copies = 1
+model_height = 0
 
-[node name="Shower" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Shower" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(3.98, 1, -1.34)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "shower_stall"
 size = Vector3(0.76, 2, 1.96)
-material = SubResource("StandardMaterial3D_fabric")
+facing = 90
+copies = 1
+model_height = 0
 
-[node name="Bed" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Bed" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(8.79, 0.29, -1.08)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "double_bed"
 size = Vector3(1.8, 0.58, 2.2)
-material = SubResource("StandardMaterial3D_linen")
+facing = 180
+copies = 1
+model_height = 0.9
 
-[node name="BedThrow" type="CSGBox3D" parent="Level/Furniture"]
-position = Vector3(8.79, 0.61, -0.43)
-use_collision = true
-size = Vector3(1.81, 0.06, 0.7)
-material = SubResource("StandardMaterial3D_fabric")
-
-[node name="BedPillow" type="CSGBox3D" parent="Level/Furniture"]
-position = Vector3(8.79, 0.645, -1.82)
-use_collision = true
-size = Vector3(1.36, 0.13, 0.46)
-material = SubResource("StandardMaterial3D_linen")
-
-[node name="Dresser" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Dresser" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(7.51, 0.85, 0.02)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "wardrobe"
 size = Vector3(0.68, 1.7, 1.84)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 90
+copies = 1
+model_height = 0
 
-[node name="Scrap" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Scrap" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(-10, 0.675, 5)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "tyre_stack"
 size = Vector3(2.4, 1.35, 1)
-material = SubResource("StandardMaterial3D_metal")
+facing = 0
+copies = 3
+model_height = 0
 
-[node name="Crate" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Crate" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(-11, 0.47, 6.2)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "crate"
 size = Vector3(1, 0.94, 1)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 0
+copies = 1
+model_height = 0
 
-[node name="WorkBench" type="CSGBox3D" parent="Level/Furniture"]
+[node name="WorkBench" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(3, 0.55, -5)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "workbench"
 size = Vector3(3, 1.1, 1)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 180
+copies = 1
+model_height = 1.75
 
-[node name="Tank" type="CSGBox3D" parent="Level/Furniture"]
+[node name="Tank" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(11.4, 0.9, -4)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "tank"
 size = Vector3(3.2, 1.8, 1.4)
-material = SubResource("StandardMaterial3D_linen")
+facing = 0
+copies = 1
+model_height = 0
 
-[node name="PrivacyFence" type="CSGBox3D" parent="Level/Furniture"]
+[node name="PrivacyFence" type="StaticBody3D" parent="Level/Furniture"]
 position = Vector3(-6, 0.95, -6)
-use_collision = true
+script = ExtResource("12_furnishing")
+model = "fence"
 size = Vector3(10, 1.9, 0.18)
-material = SubResource("StandardMaterial3D_furniture")
+facing = 0
+copies = 5
+model_height = 0
 
 [node name="Rooms" type="Node3D" parent="Level"]
 

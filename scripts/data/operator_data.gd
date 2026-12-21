@@ -4,13 +4,52 @@ extends Resource
 ## Hostiles use this too, generated per mission.
 
 enum Status { READY, INJURED, KIA }
+## The job they're put on (in the hub): who goes first, who works the door, who
+## patches people up, who covers from afar. Rifleman is no job in particular.
+enum Position { RIFLEMAN, POINT, BREACHER, MEDIC, MARKSMAN }
+const POSITION_NAMES := {
+	Position.RIFLEMAN: "Rifleman", Position.POINT: "Point man", Position.BREACHER: "Breacher",
+	Position.MEDIC: "Medic", Position.MARKSMAN: "Marksman",
+}
+## Position XP needed for each rank, 0 (new to it) to 5 (it's second nature).
+const RANK_XP: Array[int] = [0, 4, 10, 20, 35, 55]
 
 const STATS: Array[StringName] = [&"aim", &"reflexes", &"mobility", &"strength", &"cardio",
 	&"composure", &"tactics", &"grappling"]
 const STAT_MAX := 100
+## Seconds between going through the decision tree (UnitBrain), Tactics 0 to
+## 100: a sharp operator re-reads the situation several times as often.
+const THINK_SLOW := 0.4
+const THINK_FAST := 0.1
+## The same for choosing what to cover (Perception, AngleWatch.pick) and looking
+## for dead corners (AngleWatch).
+const ANGLE_SLOW := 0.2
+const ANGLE_FAST := 0.2
+const CORNER_SLOW := 0.5
+const CORNER_FAST := 0.5
+## Missions together for two people to know each other fully (familiarity 1).
+const COHESION_MISSIONS := 10
+## Drilled for a faster pace (drill()): the lower of Tactics and average
+## Strength/Cardio, from DRILLED_FROM (0) to DRILLED_FULL (1).
+const DRILLED_FROM := 80.0
+const DRILLED_FULL := 88.0
 
 @export var callsign := ""
 @export var status := Status.READY
+
+@export_group("Who they are")
+## Who in RecruitPool.CHARACTERS they are (empty: a generated recruit or a hostile).
+@export var character_id: StringName
+## RecruitPool.Rarity.
+@export var rarity := 0
+@export var full_name := ""
+## What they did before, and a line or two about them.
+@export var background := ""
+@export var bio := ""
+## Their figure: "op_a", "op_b", "op_a_f"... (UnitModel), and skin tone
+## (UnitModel.SKIN_TONES). Empty / -1: picked from the callsign.
+@export var look := ""
+@export var skin := -1
 ## Missions left until an injured operator is ready again.
 @export var recovery_missions := 0
 
@@ -37,10 +76,52 @@ const STAT_MAX := 100
 @export var xp := 0
 @export var missions := 0
 @export var kills := 0
+## The job they're put on, and XP in each job: earned by doing it (see position_skill).
+@export var position := Position.RIFLEMAN
+@export var position_xp := {}  # Position -> int
+## Missions done alongside each teammate: callsign -> count. Cohesion
+## (familiarity, Unit.cohesion) comes from it.
+@export var worked_with := {}
 
 @export_group("Equipment")
 ## Default kit. A copy is taken at the start of each run.
 @export var loadout: Loadout
+
+
+## Rank in a position, 0-5, from the XP they have in it.
+func rank(of: Position) -> int:
+	var have: int = position_xp.get(of, 0)
+	var result := 0
+	for k in RANK_XP.size():
+		if have >= RANK_XP[k]:
+			result = k
+	return result
+
+
+## How good they are at a job from doing it, 0-1.
+## How well they know `other` from missions together, 0-1.
+func familiarity(other: OperatorData) -> float:
+	return clampf(float(worked_with.get(other.callsign, 0)) / COHESION_MISSIONS, 0.0, 1.0)
+
+
+## Missions together, counted for both.
+func worked_alongside(other: OperatorData) -> void:
+	worked_with[other.callsign] = int(worked_with.get(other.callsign, 0)) + 1
+
+
+## Fit and sharp enough to clear at a faster pace with people they know, 0-1:
+## nobody below DRILLED_FROM in Tactics or fitness gets any of it.
+func drill() -> float:
+	var level := minf(tactics, (strength + cardio) * 0.5)
+	return clampf((level - DRILLED_FROM) / (DRILLED_FULL - DRILLED_FROM), 0.0, 1.0)
+
+
+func position_skill(of: Position) -> float:
+	return rank(of) / float(RANK_XP.size() - 1)
+
+
+func add_position_xp(of: Position, amount: int) -> void:
+	position_xp[of] = int(position_xp.get(of, 0)) + amount
 
 
 func get_stat(stat: StringName) -> int:
@@ -77,7 +158,11 @@ func add_xp(amount: int) -> int:
 ## Paid after every mission while alive (injured operators still get paid).
 ## Experienced, skilled operators cost more.
 func salary() -> int:
-	return 80 + 15 * (level - 1) + rating()
+	return 80 + 15 * (level - 1) + rating() + RecruitPool.RARITY_SALARY[clampi(rarity, 0, RecruitPool.RARITY_SALARY.size() - 1)]
+
+
+func rarity_name() -> String:
+	return RecruitPool.RARITY_NAMES[clampi(rarity, 0, RecruitPool.RARITY_NAMES.size() - 1)]
 
 
 ## Average of all stats; used for recruit cost and quick comparisons.
@@ -119,4 +204,4 @@ func solo_arrest_label() -> String:
 
 ## Seconds between AI decisions.
 func think_interval() -> float:
-	return lerpf(0.4, 0.1, tactics / 100.0)
+	return lerpf(THINK_SLOW, THINK_FAST, tactics / 100.0)

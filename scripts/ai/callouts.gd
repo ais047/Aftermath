@@ -5,6 +5,10 @@ extends RefCounted
 ## Unit.call_out.
 ##
 ## - Only to someone who can hear it: a man on his own keeps his mouth shut.
+## - How it's said (voice): on a quiet approach over the radio if he and a teammate
+##   have one (nobody else hears it), else in a whisper (only those at his elbow
+##   do); otherwise said out loud, or shouted in a fight or for something urgent.
+##   Hostiles hear shouts and talk through walls (Hearing.sound).
 ## - One of them says it. The same call isn't repeated within its `gap` (s).
 ## - On a quiet approach it's a whisper: the `quiet` wording. An empty one means
 ##   it isn't said at all.
@@ -13,7 +17,7 @@ extends RefCounted
 enum Call {
 	STACKED, CHECKING, LOCKED, UNLOCKED, NO_PICKS, OPENING, KICKING, PICKING, PRYING, SHOTGUN, CHARGE,
 	FLASH, BACK_OFF, CORNER, COVERING, WATCHING_DOOR, HOLDING_DOOR, ROOM_CLEAR,
-	CONTACT, ENEMY_DOWN, MAN_DOWN, RELOADING, PISTOL, CUFFED,
+	CONTACT, ENEMY_DOWN, MAN_DOWN, RELOADING, PISTOL, CUFFED, COMPROMISED, GRAPPLE, PINNED,
 }
 
 ## %s is the detail: a room, a direction or a name.
@@ -42,6 +46,14 @@ const LINES := {
 	Call.RELOADING: {loud = ["Reloading!"], quiet = ["Reloading!"], gap = 1.5, priority = SpeechLayer.Priority.COMMAND},
 	Call.PISTOL: {loud = ["Switching to pistol!"], quiet = ["Switching to pistol!"], gap = 1.5, priority = SpeechLayer.Priority.COMMAND},
 	Call.CUFFED: {loud = ["He's cuffed."], quiet = ["He's cuffed."], gap = 1.0},
+	Call.GRAPPLE: {loud = ["I've got him! Take the shot!"], quiet = ["I've got him! Take the shot!"], gap = 2.0, priority = SpeechLayer.Priority.DANGER},
+	Call.COMPROMISED: {loud = ["They know we're here!"], quiet = ["They know we're here."], gap = 6.0, priority = SpeechLayer.Priority.DANGER},
+	Call.PINNED: {loud = ["Heavy fire! Get off the door!"], quiet = ["Heavy fire! Get off the door!"], gap = 3.0, priority = SpeechLayer.Priority.DANGER},
+}
+## How far hostiles hear each voice (m).
+const LOUDNESS := {
+	SpeechLayer.Voice.SHOUT: Hearing.VOICE, SpeechLayer.Voice.TALK: Hearing.TALK,
+	SpeechLayer.Voice.WHISPER: Hearing.WHISPER, SpeechLayer.Voice.RADIO: 0.0,
 }
 ## What someone says about to work on a door that way.
 const METHODS := {
@@ -54,6 +66,8 @@ const METHODS := {
 }
 ## How far a teammate can be and still be worth telling (m).
 const EARSHOT := 15.0
+## A whisper reaches this far (m).
+const WHISPER_REACH := 4.0
 const SECONDS := 2.2
 
 ## Call -> when it was last said, and how often (to vary the wording without
@@ -68,7 +82,7 @@ func _init() -> void:
 
 ## Has `unit` say these in one breath, leaving out what was only just said.
 func say(unit: Unit, calls: Array, detail: String, quiet: bool) -> void:
-	if unit.team != Unit.Team.OPERATORS or unit.is_dead or unit.is_down() or not _is_heard(unit):
+	if unit.team != Unit.Team.OPERATORS or unit.is_dead or unit.is_down():
 		return
 	var parts: PackedStringArray = []
 	var priority := SpeechLayer.Priority.CHATTER
@@ -84,8 +98,20 @@ func say(unit: Unit, calls: Array, detail: String, quiet: bool) -> void:
 		_times[call] = int(_times.get(call, 0)) + 1
 		parts.append(text % detail if "%s" in text else text)
 		priority = maxi(priority, line.get("priority", SpeechLayer.Priority.CHATTER)) as SpeechLayer.Priority
-	if not parts.is_empty():
-		unit.shout(" ".join(parts), priority, SECONDS)
+	if parts.is_empty():
+		return
+	var voice := voice_of(unit, quiet, priority)
+	var hearers := who_hears(unit, voice)
+	if hearers.is_empty():
+		return
+	unit.shout(" ".join(parts), priority, SECONDS, voice)
+	if voice == SpeechLayer.Voice.RADIO:
+		Sfx.play(unit, &"radio")
+	Hearing.sound(unit, LOUDNESS[voice])
+	if calls.has(Call.FLASH):
+		# Everyone who hears it turns away from the door.
+		for mate in hearers:
+			mate.brace_for_flash()
 
 
 ## Which way `point` is for `unit`, the way you'd call it.
@@ -98,9 +124,26 @@ static func direction(unit: Unit, point: Vector3) -> String:
 	return "left" if angle > 0.0 else "right"
 
 
-func _is_heard(unit: Unit) -> bool:
-	return unit.teammates().any(func(mate: Unit) -> bool:
-		return not mate.is_down() and mate.global_position.distance_to(unit.global_position) < EARSHOT)
+## How `unit` says something: over the radio or in a whisper going quietly,
+## shouted in a fight or when it matters, otherwise just said.
+static func voice_of(unit: Unit, quiet: bool, priority: SpeechLayer.Priority) -> SpeechLayer.Voice:
+	if quiet:
+		var radio := unit.loadout.has_radio() and unit.teammates().any(func(mate: Unit) -> bool: return mate.loadout.has_radio())
+		return SpeechLayer.Voice.RADIO if radio else SpeechLayer.Voice.WHISPER
+	if priority >= SpeechLayer.Priority.COMMAND or unit.perception.has_visible_enemy() or unit.is_under_fire():
+		return SpeechLayer.Voice.SHOUT
+	return SpeechLayer.Voice.TALK
+
+
+## The teammates who hear it: anyone on the radio, or near enough for the voice.
+static func who_hears(unit: Unit, voice: SpeechLayer.Voice) -> Array[Unit]:
+	var reach := WHISPER_REACH if voice == SpeechLayer.Voice.WHISPER else EARSHOT
+	var radio := unit.loadout.has_radio() and voice != SpeechLayer.Voice.WHISPER
+	var heard: Array[Unit] = []
+	for mate in unit.teammates():
+		if not mate.is_down() and (radio and mate.loadout.has_radio() or mate.global_position.distance_to(unit.global_position) < reach):
+			heard.append(mate)
+	return heard
 
 
 func _on_unit_killed(victim: Unit, killer: Unit) -> void:

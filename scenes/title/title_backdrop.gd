@@ -22,7 +22,7 @@ func _ready() -> void:
 	environment.background_color = DUSK
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.5, 0.62, 0.85)
-	environment.ambient_light_energy = 0.35
+	environment.ambient_light_energy = 0.6
 	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_light_color = DUSK
@@ -31,9 +31,9 @@ func _ready() -> void:
 	world.environment = environment
 	add_child(world)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-28, 55, 0)
+	sun.rotation_degrees = Vector3(-30, 34, 0)
 	sun.light_color = Color(1.0, 0.72, 0.48)
-	sun.light_energy = 0.6
+	sun.light_energy = 1.1
 	sun.shadow_enabled = true
 	add_child(sun)
 	var ground := MeshInstance3D.new()

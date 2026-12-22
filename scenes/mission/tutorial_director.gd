@@ -324,6 +324,7 @@ func _say(line: Array) -> void:
 	if speaker == StoryText.OFFICER:
 		_officer.shake_head()
 	mission.speech.clear()
+	GameAudio.speak(speaker, line[1], StoryText.SHOUT)
 	mission.speech.say(figure, line[1], StoryText.speaker_color(speaker).lightened(0.25),
 		SpeechLayer.Priority.STORY, float(line[2]))
 

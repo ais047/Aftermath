@@ -13,7 +13,10 @@ extends Node
 const DEFAULT_COMPANY_NAME := "Black River LLC"
 const MAX_COMPANY_NAME_LENGTH := 40
 const DEFAULT_MAP := "res://scenes/mission/mission.tscn"
-const MAX_SQUAD_SIZE := 4
+## Two vans of four (VanDrop).
+const MAX_SQUAD_SIZE := 8
+## Who goes when nobody has been picked: one van's worth.
+const DEFAULT_SQUAD_SIZE := 4
 const STARTING_FUNDS := 2000
 ## Most missions anyone is out for wounds (recovery_for).
 const RECOVERY_MAX := 5
@@ -343,6 +346,18 @@ func toggle_suppressor(op: OperatorData, slot: ItemData.Slot) -> void:
 	Events.roster_changed.emit()
 
 
+## One more spare magazine for his long gun (or pistol without one), round from
+## Loadout.MAX_MAGS back to one.
+func cycle_mags(op: OperatorData) -> void:
+	if op == null:
+		return
+	if op.loadout.primary:
+		op.loadout.primary_mags = op.loadout.primary_mags % Loadout.MAX_MAGS + 1
+	else:
+		op.loadout.secondary_mags = op.loadout.secondary_mags % Loadout.MAX_MAGS + 1
+	Events.roster_changed.emit()
+
+
 ## Puts the operator on the next job: rifleman, point man, breacher, medic, marksman.
 func cycle_position(op: OperatorData) -> void:
 	if op == null:
@@ -394,22 +409,60 @@ func _cycle_utility(op: OperatorData) -> void:
 	Events.roster_changed.emit()
 
 
+## In or out of the squad. Someone joining takes his job's place in the file
+## (point man first, marksman last: by_file_order); move_in_squad changes it.
 func toggle_squad(op: OperatorData) -> void:
 	if op in squad:
 		squad.erase(op)
 	elif op.is_available() and squad.size() < MAX_SQUAD_SIZE:
-		squad.append(op)
+		var at := squad.size()
+		for i in squad.size():
+			if _file_rank(squad[i]) > _file_rank(op):
+				at = i
+				break
+		squad.insert(at, op)
 	Events.roster_changed.emit()
 
 
-## The operators who will deploy: the chosen squad, or the first available.
+## Moves him `step` places along the squad (-1: towards the front). The squad's
+## order is the order a team walks and stacks in, and its numbers (1, 2, 3...).
+func move_in_squad(op: OperatorData, step: int) -> void:
+	var at := squad.find(op)
+	if at < 0:
+		return
+	var to := clampi(at + step, 0, squad.size() - 1)
+	if to == at:
+		return
+	squad.remove_at(at)
+	squad.insert(to, op)
+	Events.roster_changed.emit()
+
+
+## The operators who will deploy: the chosen squad in its order, or the first
+## DEFAULT_SQUAD_SIZE available in file order.
 func mission_squad() -> Array[OperatorData]:
 	var result: Array[OperatorData] = []
 	var pool := squad if not squad.is_empty() else roster
+	var most := MAX_SQUAD_SIZE if not squad.is_empty() else DEFAULT_SQUAD_SIZE
 	for op in pool:
-		if op.is_available() and result.size() < MAX_SQUAD_SIZE:
+		if op.is_available() and result.size() < most:
 			result.append(op)
+	return result if not squad.is_empty() else by_file_order(result)
+
+
+## The default order of a file: point man, breacher, rifleman, medic, marksman,
+## keeping the given order within a job.
+static func by_file_order(ops: Array[OperatorData]) -> Array[OperatorData]:
+	var result: Array[OperatorData] = []
+	for rank in 5:
+		for op in ops:
+			if _file_rank(op) == rank:
+				result.append(op)
 	return result
+
+
+static func _file_rank(op: OperatorData) -> int:
+	return SquadCoordinator.FILE_ORDER.get(op.position, 2)
 
 
 func build_run_loadout(op: OperatorData) -> Loadout:
@@ -429,7 +482,7 @@ func build_run_loadout(op: OperatorData) -> Loadout:
 
 # --- Mission results ----------------------------------------------------------
 
-## result = { success: bool, operators: [{ data, survived, health_fraction, kills, wounds }] }
+## result = { success: bool, operators: [{ data, survived, health_fraction, kills, wounds, cause (of death) }] }
 func apply_mission_result(result: Dictionary) -> void:
 	var lines := PackedStringArray()
 	var success: bool = result.success
@@ -447,7 +500,8 @@ func apply_mission_result(result: Dictionary) -> void:
 			killed += 1
 			op.status = OperatorData.Status.KIA
 			squad.erase(op)
-			lines.append("%s was killed in action." % op.callsign)
+			var cause: String = entry.get("cause", "")
+			lines.append("%s was killed in action%s." % [op.callsign, ": " + cause[0].to_lower() + cause.substr(1) if cause else ""])
 			continue
 		var where: String = entry.get("wounds", "")
 		if entry.health_fraction < 0.5 or where != "":

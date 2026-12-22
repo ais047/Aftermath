@@ -29,12 +29,13 @@ func _run() -> void:
 		data.missions = profile[3]
 		for zone in ZONES:
 			for armored in [false, true]:
-				var taken: float = wounds.strike(46.0, zone, plated if armored else bare, 0).taken
+				var struck: Dictionary = wounds.strike(46.0, zone, plated if armored else bare, 0)
+				var taken: float = struck.taken
 				var freaked := 0
 				var reeled := 0
 				for i in ROLLS:
 					var w = wounds.new()
-					if w.add(zone, taken, data, false):
+					if w.add(zone, taken, data, false, 0.0, struck.stopped, struck.force):
 						if w.freaked:
 							freaked += 1
 						elif w.is_reeling() and not w.is_down():
@@ -45,6 +46,9 @@ func _run() -> void:
 	_expect(rates["green chest"][0] > rates["tough chest"][0] * 2.0, "green people freak out more")
 	_expect(rates["average leg"][1] > rates["average arm"][1] * 2.0, "legs make people reel more than arms")
 	_expect(rates["average chest plates"][2] < rates["average chest"][2] * 0.5, "plates protect the chest")
+	_expect(rates["average chest plates"][0] < rates["average chest"][0] and rates["average chest plates"][0] > rates["average chest"][0] * 0.65 \
+			and rates["average chest plates"][1] > rates["average chest"][1] * 0.65,
+			"and take a little of the blow: plates keep him alive more than in the fight")
 	_expect(is_equal_approx(rates["average leg plates"][2], rates["average leg"][2]), "plates don't protect legs")
 	_expect(wounds.strike(27.0, 0, plated, 0).taken >= 100.0, "a headshot kills (no helmet)")
 	var hurt = wounds.new()

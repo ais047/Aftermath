@@ -130,6 +130,11 @@ func dress(parent: Node3D, mesh: Mesh, material: Material) -> void:
 		_close_fingers(i)
 
 
+## Puts on something skinned to the same bones (armor, tools/models/gear.py).
+func wear(mesh: Mesh, material: Material) -> void:
+	BakedModel.add_on(_skeleton, mesh, material)
+
+
 # --- Placing things (call settle_spine first; it moves the shoulders) ------------
 
 ## Shares the chest's turn out over the spine. Call once the torso's rotation is final.

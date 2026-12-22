@@ -8,7 +8,13 @@ extends AIAction
 ##   side, so they aren't in each other's way. If there's a door nobody else is
 ##   watching, his gun goes there.
 ##   Given up in a doorway into a room nobody has checked (the fatal funnel), he's
-##   called out first: he walks CALL_BACK m out to the cuffer's side.
+##   called out first: he walks CALL_BACK m out to the cuffer's side. From
+##   Unit.TRAINED, so is one anywhere in a room nobody has checked: nobody walks
+##   into unseen space to go hands-on (_door_out).
+##   Contact and cover (trained): while one walks up, the other has the gun on
+##   the suspect and the one walking watches the room; once he's hands-on, the
+##   cover man takes the worst open angle (_watch_while_covering), from a spot
+##   that sees the suspect and covers the team best (AngleWatch.post_value).
 ## - **Running:** both chase, faster than a walk, to where he is or was last
 ##   seen. In reach, they try a tackle: Grappling and Strength, his against
 ##   theirs, decide whether it lands. A miss costs a stumble and gives him a second wind.
@@ -22,12 +28,14 @@ extends AIAction
 ##   cleared: he'll be back up in a few seconds. If he gets up first, armed, it's
 ##   a fight again.
 
-const SCORE := 0.8
+const SCORE := Scores.APPREHEND
 const CHASERS := 2
 const CUFF_REACH := 1.1
 const CUFF_TIME_LOW := 3.5
 const CUFF_TIME_HIGH := 1.5
 const COVER_DISTANCE := 2.5
+## A cover spot keeps this far (m) from where teammates are and are going.
+const COVER_APART := 1.2
 ## The one covering stands this far round (degrees) from the one doing the cuffing.
 const COVER_SIDE := 80.0
 ## As close as the floor allows but something's in the way (he gave up behind
@@ -68,6 +76,22 @@ const CALL_BACK := 2.0
 const CALL_LIMIT := 6.0
 ## Kicking a downed man's gun away takes this long (s).
 const KICK_TIME := 0.6
+## Contact and cover, from Unit.TRAINED: once his partner is this close (m) to the
+## suspect (hands on), the cover man's gun goes on the worst open angle instead;
+## the one walking up watches the room while his partner has the suspect.
+const HANDS_ON := 2.0
+## What a cover spot that also covers the team (AngleWatch.post_value) is worth,
+## in metres of walking.
+const POST_PULL := 1.5
+## A cover spot is looked for at most this often (s).
+const COVER_LOOK := 0.5
+## Given up in a room nobody has checked: a trained man doesn't go in after him.
+## He's called out to our side of the door (CALL_BACK), for this long (s) at most.
+const CALL_ROOM_LIMIT := 12.0
+## Taken off an arrest he'd started (a fight, a sweep of the room), he goes
+## back to it within this long (s) without waiting for the room again: the man
+## on his knees was his, and walking off to the next door would leave him there.
+const RESUME := 12.0
 
 var _target: Unit
 var _cuffing := 0.0
@@ -81,17 +105,22 @@ var _cover_spot := Vector3.INF
 ## When he was told to walk out of the doorway, and whom.
 var _called_at := -INF
 var _called: Unit
+var _called_door: Doorway
+var _call_spot := Vector3.INF
+var _next_cover_look := 0.0
 var _kicking := 0.0
+## The arrest he was last on, and when.
+var _committed: Unit
+var _committed_at := -INF
 
 
 func _init(p_unit: Unit) -> void:
 	super(p_unit)
+	needs = Needs.WALK
 	label = "Pursue"
 
 
 func score() -> float:
-	if unit.wounds.is_grounded():
-		return 0.0
 	return SCORE if _find_target() else 0.0
 
 
@@ -108,6 +137,8 @@ func tick(delta: float) -> void:
 	_target = _find_target()
 	if _target == null:
 		return
+	_committed = _target
+	_committed_at = unit.time
 	if _target.custody == Unit.Custody.SURRENDERED or _target.is_down():
 		_tick_arrest(delta)
 	else:
@@ -126,9 +157,10 @@ func _tick_arrest(delta: float) -> void:
 	if not _is_cuffer(delta):
 		# Cover the one doing the cuffing; one still armed gets the gun on him.
 		label = "Cover suspect"
-		if _target.custody == Unit.Custody.SURRENDERED:
-			_watch_door()
-		if _cover_spot == Vector3.INF or Flat.distance(_cover_spot, _target.global_position) > COVER_DISTANCE + 1.0:
+		_watch_while_covering()
+		if (_cover_spot == Vector3.INF or Flat.distance(_cover_spot, _target.global_position) > COVER_DISTANCE + 1.0) \
+				and unit.time >= _next_cover_look:
+			_next_cover_look = unit.time + COVER_LOOK
 			_cover_spot = _pick_cover_spot()
 		if distance > COVER_DISTANCE + 3.0 or Flat.distance(unit.global_position, _cover_spot) > 0.4 and not unit.has_arrived():
 			_move_to(_cover_spot, delta)
@@ -140,7 +172,7 @@ func _tick_arrest(delta: float) -> void:
 	# He may be tucked behind furniture, off the floor we can walk: get as
 	# close as the floor allows.
 	var spot := _target.floor_beside()
-	var off_floor := Vector2(spot.x - _target.global_position.x, spot.z - _target.global_position.z).length()
+	var off_floor := Flat.distance(spot, _target.global_position)
 	var still := unit.get_real_velocity().length() < 0.2
 	_blocked_for = _blocked_for + delta if still and distance < REACH_ROUND_DISTANCE else 0.0
 	var in_reach := distance <= CUFF_REACH + off_floor \
@@ -150,7 +182,7 @@ func _tick_arrest(delta: float) -> void:
 		label = "Secure him" if armed else "Arrest"
 		_kicking = 0.0
 		if distance > COVER_DISTANCE:
-			_watch_door()
+			_watch_on_the_way()
 		_cuffing = 0.0
 		_move_to(spot, delta)
 		return
@@ -183,15 +215,56 @@ func can_look_away() -> bool:
 			and label in ["Cover suspect", "Arrest"]
 
 
-func _watch_door() -> void:
+## The cover man: his gun on the suspect, a door he was handed, or (trained,
+## the suspect surrendered and his partner hands-on) the worst open angle: the
+## man on his knees is held, the room around them isn't.
+func _watch_while_covering() -> void:
+	if _target.custody != Unit.Custody.SURRENDERED:
+		return
 	if unit.perception.duty_point != Vector3.INF:
 		unit.look_at_point(unit.perception.duty_point)
+	elif unit.is_trained() and unit.perception.angle_point != Vector3.INF and _partner_within(HANDS_ON):
+		unit.look_at_point(unit.perception.angle_point)
+
+
+## Walking up to cuff: his door, or (trained) the room, while his partner has
+## the gun on the suspect.
+func _watch_on_the_way() -> void:
+	if unit.perception.duty_point != Vector3.INF:
+		unit.look_at_point(unit.perception.duty_point)
+	elif unit.is_trained() and unit.perception.angle_point != Vector3.INF and _partner_on_him():
+		unit.look_at_point(unit.perception.angle_point)
+
+
+## Someone else on this arrest is this close to the suspect.
+func _partner_within(reach: float) -> bool:
+	for mate in _partners():
+		if Flat.distance(mate.global_position, _target.global_position) < reach:
+			return true
+	return false
+
+
+## Someone else on this arrest has his gun on the suspect.
+func _partner_on_him() -> bool:
+	for mate in _partners():
+		if mate.is_facing(_target.global_position, 40.0) \
+				and mate.perception.has_line_of_sight(mate.eye_position(), _target.eye_position()):
+			return true
+	return false
+
+
+func _partners() -> Array[Unit]:
+	var result: Array[Unit] = []
+	for mate in unit.teammates():
+		var action := mate.brain.current as ApprehendAction
+		if action and action._target == _target and not mate.is_incapacitated():
+			result.append(mate)
+	return result
 
 
 ## Off to one side of whoever is doing the cuffing, with a line to the suspect and
 ## out of the doorways. Failing that, straight up to him.
 func _pick_cover_spot() -> Vector3:
-	var nav := unit.get_world_3d().navigation_map
 	var at := _target.global_position
 	var from := unit.global_position
 	for mate in unit.teammates():
@@ -201,18 +274,58 @@ func _pick_cover_spot() -> Vector3:
 	var way := (from - at) * Vector3(1, 0, 1)
 	if way.length_squared() < 0.01:
 		way = Vector3.FORWARD
-	var best := at
+	# Where the others are and are headed: not on top of them, if it can be helped.
+	var taken: Array[Vector3] = []
+	for mate in unit.teammates():
+		taken.append(mate.global_position)
+		var action := mate.brain.current as ApprehendAction
+		if action and action._cover_spot != Vector3.INF:
+			taken.append(action._cover_spot)
+	# Trained: of the spots that see him, one that also covers the team.
+	var threats: Array[Dictionary] = []
+	var clearance := ClearanceMap.of(unit)
+	if unit.is_trained() and clearance:
+		threats = clearance.angles.team_threats(unit)
+	var spot := _cover_spot_from(at, way.normalized(), taken, threats)
+	if spot == Vector3.INF:
+		spot = _cover_spot_from(at, way.normalized(), [] as Array[Vector3], threats)
+	if spot == Vector3.INF and unit.is_trained():
+		# Nowhere checked to stand nearer: he covers him from here, or from a
+		# step away that has the line; he doesn't walk up to him into the unknown.
+		if unit.perception.has_line_of_sight(unit.eye_position(), _target.eye_position()) or clearance == null:
+			return unit.global_position
+		var step := clearance.angles.stand(unit, _target.global_position, 3.0)
+		return step if step != Vector3.INF else unit.global_position
+	return spot if spot != Vector3.INF else at
+
+
+## The cover spot with the shortest walk, COVER_APART from everything in `taken`;
+## INF if there's none. With `threats` (AngleWatch.team_threats), what a spot
+## covers for the team takes POST_PULL m a point off its walk.
+func _cover_spot_from(at: Vector3, way: Vector3, taken: Array[Vector3], threats: Array[Dictionary]) -> Vector3:
+	var best := Vector3.INF
 	var shortest := INF
+	var clearance := ClearanceMap.of(unit)
+	var angles: AngleWatch = clearance.angles if clearance and not threats.is_empty() else null
 	for turn: float in [COVER_SIDE, -COVER_SIDE, COVER_SIDE * 0.6, -COVER_SIDE * 0.6, COVER_SIDE * 1.5, -COVER_SIDE * 1.5]:
 		for range_: float in [COVER_DISTANCE, COVER_DISTANCE * 0.7]:
-			var wanted := at + way.normalized().rotated(Vector3.UP, deg_to_rad(turn)) * range_
-			var point := NavigationServer3D.map_get_closest_point(nav, wanted)
-			if Flat.distance(point, wanted) > 0.5 or unit.room_at(point) != unit.room_at(at) \
+			var wanted := at + way.rotated(Vector3.UP, deg_to_rad(turn)) * range_
+			var point := Nav.floor_at(unit, wanted, 0.5)
+			# Trained: only floor someone has seen, where he is or in a room that's
+			# clear; nobody steps into unseen space to cover a suspect.
+			var trained := unit.is_trained() and clearance != null
+			var there := unit.room_at(point)
+			if point == Vector3.INF or (trained and not clearance.is_checked(point)) \
+					or (trained and there != unit.room_at() and there != null and not there.hallway and not clearance.is_clear(there)) \
+					or (not trained and unit.room_at(point) != unit.room_at(at)) \
 					or not unit.perception.has_line_of_sight(point + Vector3.UP * Unit.EYE_HEIGHT, _target.eye_position()) \
 					or unit.get_tree().get_nodes_in_group(&"doorways").any(func(door: Doorway) -> bool:
-						return Flat.distance(door.global_position, point) < AngleWatch.DOOR_CLEAR):
+						return Flat.distance(door.global_position, point) < AngleWatch.DOOR_CLEAR) \
+					or taken.any(func(other: Vector3) -> bool: return Flat.distance(other, point) < COVER_APART):
 				continue
 			var walk := _walk(unit, point)
+			if angles:
+				walk -= POST_PULL * float(angles.post_value(unit, point, threats).value)
 			if walk < shortest:
 				shortest = walk
 				best = point
@@ -236,7 +349,7 @@ func _tick_pursuit(delta: float) -> void:
 	var off_floor := 0.0
 	if visible:
 		var spot := _target.floor_beside()
-		off_floor = Vector2(spot.x - goal.x, spot.z - goal.z).length()
+		off_floor = Flat.distance(spot, goal)
 	if visible and unit.global_position.distance_to(_target.global_position) <= TACKLE_REACH + off_floor:
 		var chance := lerpf(TACKLE_LOW, TACKLE_HIGH, unit.data.takedown()) \
 			- TACKLE_RESIST * _target.data.takedown()
@@ -268,13 +381,39 @@ func _move_to(point: Vector3, delta: float) -> void:
 func _find_target() -> Unit:
 	if unit.is_stunned() or unit.is_down() or _is_dangerous():
 		return null
-	if unit.brain.current == self and _wanted(_target) and unit.perception.contacts.has(_target) and not _room_first(_target):
+	# Already on it: he sees it through. Room first decides whether to start,
+	# or a sweep of the room starting up meanwhile takes him off it and back.
+	if unit.brain.current == self and _wanted(_target) and unit.perception.contacts.has(_target):
 		return _target
+	# Pulled off one he'd started: back to him, room or no room (but not out of
+	# a doorway halfway through an entry).
+	if _resumable() and not _entering():
+		return _committed
 	for contact: Perception.Contact in unit.perception.contacts.values():
 		var other := contact.unit
 		if _wanted(other) and _rank(other) < CHASERS and not _room_first(other):
 			return other
 	return null
+
+
+## An arrest he started and was taken off, still to finish.
+func _resumable() -> bool:
+	return unit.time - _committed_at < RESUME and _wanted(_committed) \
+		and unit.perception.contacts.has(_committed) and _rank(_committed) < CHASERS
+
+
+func _entering() -> bool:
+	var task := unit.cqb_task
+	return task.get("kind", "") == "enter" and not task.has("checked")
+
+
+## On an arrest, or one to go back to: his team shouldn't be sent on yet.
+static func unfinished(someone: Unit) -> bool:
+	for action in someone.brain.actions:
+		if action is ApprehendAction:
+			var apprehend := action as ApprehendAction
+			return someone.brain.current == apprehend or apprehend._resumable()
+	return false
 
 
 func _wanted(other: Unit) -> bool:
@@ -312,7 +451,7 @@ func _is_cuffer(delta: float) -> bool:
 
 
 func _walk(from: Unit, to: Vector3) -> float:
-	return Flat.path_length(NavigationServer3D.map_get_path(unit.get_world_3d().navigation_map, from.global_position, to, true))
+	return Nav.walk(unit, from.global_position, to)
 
 
 ## How many other operators are closer to the fugitive than this one.
@@ -330,16 +469,19 @@ func _rank(fugitive: Unit) -> int:
 
 
 ## Someone who has given up can wait on his knees a moment: a man still going
-## through a door to his spot finishes that, and nobody puts his gun away while
+## through a door to his spot, or sweeping his corners, finishes that, and nobody puts his gun away while
 ## the room the suspect is in is still being cleared (ROOM_FIRST at most). Then
 ## he gets secured before the team moves on.
 func _room_first(other: Unit) -> bool:
 	if other.custody != Unit.Custody.SURRENDERED or other.is_down():
 		return false
 	var task := unit.cqb_task
-	if task.get("kind", "") == "enter" and not task.has("checked"):
+	if _entering():
 		return true
-	var cqb := unit.get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	# Sweeping his corners: those first. He's on his knees; he'll keep.
+	if task.get("kind", "") == "clear":
+		return true
+	var cqb := CqbCoordinator.of(unit)
 	return cqb != null and cqb.is_clearing_room_of(other, ROOM_FIRST)
 
 
@@ -356,28 +498,57 @@ func _is_dangerous() -> bool:
 ## he does. False once he's out (or won't come).
 func _call_out() -> bool:
 	var door := _funnel_door(_target)
+	var limit := CALL_LIMIT
+	if door == null and unit.is_trained():
+		door = _door_out(_target)
+		limit = CALL_ROOM_LIMIT
 	if door == null:
 		return false
-	if _called != _target:
+	# Called again at each door on the way (out of the back room, then the front).
+	if _called != _target or _called_door != door:
+		var again := _called == _target
 		_called = _target
+		_called_door = door
 		_called_at = unit.time
 		var normal := Flat.of(door.normal()).normalized()
 		var side := normal if Flat.of(unit.global_position - door.global_position).dot(normal) >= 0.0 else -normal
-		var spot := NavigationServer3D.map_get_closest_point(unit.get_world_3d().navigation_map, door.global_position + side * CALL_BACK)
-		unit.shout("Walk to me! Hands where I can see them!", SpeechLayer.Priority.COMMAND)
+		_call_spot = Nav.closest(unit, door.global_position + side * CALL_BACK)
+		unit.shout("Keep coming! To me!" if again else "Walk to me! Hands where I can see them!", SpeechLayer.Priority.COMMAND)
 		_target.tempo_override = 0.5
-		_target.go_to(spot)
-	if unit.time - _called_at > CALL_LIMIT:
+		_target.go_to(_call_spot)
+	if unit.time - _called_at > limit:
 		return false
+	# Stood still short of it (he flinched, sank back down): told again.
+	if _target.has_arrived() and Flat.distance(_target.global_position, _call_spot) > 0.5:
+		_target.tempo_override = 0.5
+		_target.go_to(_call_spot)
 	unit.stop()
 	label = "Calling him out"
 	_cuffing = 0.0
 	return true
 
 
+## He's in a room nobody has checked and we're not: the doorway out of it on
+## his way to us, to call him out through. Null if his room is clear, we're in
+## it too, or his way to us doesn't go through an open door of it.
+func _door_out(suspect: Unit) -> Doorway:
+	var clearance := ClearanceMap.of(unit)
+	var room := unit.room_at(suspect.global_position)
+	if clearance == null or room == null or room.hallway or clearance.is_clear(room) or unit.room_at() == room:
+		return null
+	var doors := unit.get_tree().get_nodes_in_group(&"doorways").filter(func(door: Doorway) -> bool:
+		return not door.has_closed_door() and (door.room_positive == room or door.room_negative == room))
+	var path := Nav.path(unit, suspect.global_position, unit.global_position)
+	for i in range(1, path.size()):
+		for door: Doorway in doors:
+			if door.crossing_side(path[i - 1], path[i]) != 0.0:
+				return door
+	return null
+
+
 ## The open doorway into an unchecked room he's standing in, or null.
 func _funnel_door(suspect: Unit) -> Doorway:
-	var clearance := unit.get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	var clearance := ClearanceMap.of(unit)
 	if clearance == null:
 		return null
 	for door: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):

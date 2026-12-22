@@ -55,7 +55,7 @@ func _play_campaign(number: int, missions: int) -> void:
 				break
 			log.append("[%s %s]" % ["renew" if gs.is_renewal(contract) else "sign", contract.id])
 			gs.sign_contract(contract)
-		while gs.can_hire() and gs.mission_squad().size() < gs.MAX_SQUAD_SIZE:
+		while gs.can_hire() and gs.mission_squad().size() < gs.DEFAULT_SQUAD_SIZE:
 			gs.hire_candidate()
 		_train_with_spare_funds()
 		if not gs.can_deploy():
@@ -136,7 +136,7 @@ func _report_stall() -> void:
 			unit.wounds.is_sitting(), unit.wounds.bleed, unit.health, unit.global_position.snapped(Vector3.ONE * 0.1), unit.activity()])
 		var scores := []
 		for action in unit.brain.actions:
-			var s: float = action.score()
+			var s: float = unit.brain.score_of(action)
 			if s > 0.0:
 				scores.append("%s %.2f" % [action.label, s])
 		var knows := []

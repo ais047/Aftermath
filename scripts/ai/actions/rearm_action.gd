@@ -9,7 +9,7 @@ extends AIAction
 ## (PICKUP s, no shooting), fights again, and won't give up again for NO_GIVE_UP
 ## s. So a surrendered man left uncovered is a risk; one with a gun on him isn't.
 
-const SCORE := 1.6
+const SCORE := Scores.REARM
 ## Seconds between looks for a chance.
 const LOOK_EVERY := 0.5
 ## Mentality (0-1, the average of Composure and Tactics) from which he'd try,
@@ -47,8 +47,8 @@ func mentality() -> float:
 func score() -> float:
 	if _going:
 		return SCORE
-	if unit.custody != Unit.Custody.SURRENDERED or unit.training or unit.is_down() or unit.is_held() \
-			or unit.is_stunned() or unit.weapon.weapon == null and unit.hidden_gun == null or mentality() < MIND_FROM:
+	if unit.custody != Unit.Custody.SURRENDERED or unit.training \
+			or unit.weapon.weapon == null and unit.hidden_gun == null or mentality() < MIND_FROM:
 		return 0.0
 	if unit.time < _next_look:
 		return 0.0

@@ -16,9 +16,11 @@ var mind: Mind
 ## it's urgent: no dithering.
 const SECOND_THOUGHTS := 0.8
 const SECOND_THOUGHTS_MARGIN := 0.25
-const URGENT := 0.9
 
 var _think_timer := 0.0
+## Tools set this to have every switch noted in last_switch (scores and all).
+static var record_switches := false
+var last_switch := ""
 var _dropped: AIAction
 var _dropped_at := -1000.0
 
@@ -32,6 +34,7 @@ func setup() -> void:
 	actions.append(PlanAction.new(unit))
 	actions.append(HoldAction.new(unit))
 	actions.append(StunnedAction.new(unit))
+	actions.append(FlashReactAction.new(unit))
 	actions.append(DownedAction.new(unit))
 	actions.append(HeldAction.new(unit))
 	actions.append(PanicAction.new(unit))
@@ -48,10 +51,11 @@ func setup() -> void:
 			actions.append(MedicAction.new(unit))
 			actions.append(DeadCheckAction.new(unit))
 			actions.append(GetAngleAction.new(unit))
+			actions.append(CoverTeamAction.new(unit))
 			# With lives at stake, an idle operator moves to the threat on its
-			# own; player orders (0.5) still come first.
+			# own; player orders still come first.
 			var to_contact: bool = Posture.settings(unit.posture).move_to_contact
-			actions.append(InvestigateAction.new(unit, 0.45 if to_contact else 0.3))
+			actions.append(InvestigateAction.new(unit, Scores.INVESTIGATE_TO_CONTACT if to_contact else Scores.INVESTIGATE))
 		Unit.Team.HOSTILES:
 			match unit.hostile_role:
 				Unit.HostileRole.FUGITIVE:
@@ -63,7 +67,7 @@ func setup() -> void:
 					# room and fight only who they see. The responders must find them.
 					actions.append(RampageAction.new(unit))
 				_:
-					actions.append(InvestigateAction.new(unit, 0.6))
+					actions.append(InvestigateAction.new(unit, Scores.INVESTIGATE_HOSTILE))
 					actions.append(SlipAwayAction.new(unit))
 					# Rounds at where someone ducked out of sight.
 					actions.append(SuppressAction.new(unit))
@@ -100,25 +104,49 @@ func _think() -> void:
 	mind.decide()
 	var best: AIAction = null
 	var best_score := -1.0
+	var noted: Array[String] = []
+	var able := not unit.is_incapacitated()
+	var walks := able and not unit.wounds.is_grounded()
 	for action in actions:
-		var action_score := action.score()
+		var action_score := _score(action, able, walks)
+		if record_switches and action_score > 0.0:
+			noted.append("%s %.2f" % [action.label, action_score])
 		if action_score > best_score:
 			best = action
 			best_score = action_score
 	if best == current:
 		return
 	if current:
-		var keep := current.score()
+		var keep := _score(current, able, walks)
 		var margin := switch_margin
-		if best == _dropped and best_score < URGENT and keep > 0.0 and unit.time - _dropped_at < SECOND_THOUGHTS:
+		if best == _dropped and best_score < Scores.URGENT and keep > 0.0 and unit.time - _dropped_at < SECOND_THOUGHTS:
 			margin = SECOND_THOUGHTS_MARGIN
 		if best_score < keep + margin:
 			return
 		current.exit()
 		_dropped = current
 		_dropped_at = unit.time
+	if record_switches:
+		last_switch = "%s -> %s (%s)" % [current.label if current else "-", best.label, ", ".join(noted)]
 	current = best
 	current.enter()
+
+
+## An action's score, or 0 if the unit can't do what it needs (AIAction.Needs).
+func score_of(action: AIAction) -> float:
+	var able := not unit.is_incapacitated()
+	return _score(action, able, able and not unit.wounds.is_grounded())
+
+
+func _score(action: AIAction, able: bool, walks: bool) -> float:
+	match action.needs:
+		AIAction.Needs.ACT:
+			if not able:
+				return 0.0
+		AIAction.Needs.WALK:
+			if not walks:
+				return 0.0
+	return action.score()
 
 
 ## Re-decide on the next physics frame instead of waiting for the think timer

@@ -107,7 +107,7 @@ func setup(p_operators: Array[Unit], p_hostiles: Array[Unit], camera: Camera3D) 
 	var rim := CONE_RAYS + BACK_RAYS + 2
 	for i in rim:
 		fan.append_array([0, i + 1, (i + 1) % rim + 1])
-	_clearance = get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	_clearance = ClearanceMap.of(self)
 	for doorway: Doorway in get_tree().get_nodes_in_group(&"doorways"):
 		# The way in can be seen from the street.
 		if doorway.room_positive == null or doorway.room_negative == null:
@@ -220,7 +220,7 @@ func _update() -> void:
 		var seen := _in_sight(space, hostile)
 		if seen:
 			_last_shown[hostile] = _time
-		if hostile.is_dead or hostile.custody == Unit.Custody.SURRENDERED or hostile.custody == Unit.Custody.IN_CUSTODY:
+		if hostile.is_dead or hostile.is_captive():
 			# Not going anywhere: once seen, they stay shown.
 			_shown_dead[hostile] = _shown_dead.get(hostile, false) or seen or (hostile.visible and not reveal)
 			hostile.visible = reveal or _shown_dead[hostile]

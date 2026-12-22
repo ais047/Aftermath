@@ -40,11 +40,6 @@ def decay(seconds, time_constant, attack=0.0005):
     return env
 
 
-def pad(x, seconds):
-    n = int(seconds * RATE)
-    return np.pad(x, (0, max(0, n - len(x))))[:max(n, len(x))]
-
-
 def mix(*parts):
     n = max(len(p) for p in parts)
     return sum(np.pad(p, (0, n - len(p))) for p in parts)
@@ -81,16 +76,6 @@ def save(name, x, peak=0.9):
         f.writeframes(data.tobytes())
 
 
-def gunshot(rng, crack, body, body_tone, thump_hz, thump_len, tail, length):
-    """crack: the supersonic snap; body: the blast; thump: the low punch."""
-    snap = filt(noise(rng, 0.02), 'high', 2500) * decay(0.02, 0.0025) * crack
-    blast = filt(noise(rng, length), 'low', body_tone, 1) * decay(length, body, 0.0003)
-    x = t(thump_len)
-    thump = np.sin(2 * np.pi * thump_hz * x * (1 - 0.3 * x / thump_len)) * decay(thump_len, thump_len / 4, 0.001) * 0.8
-    shot = mix(snap, blast, thump)
-    return room(pad(shot, length), rng, tail, 0.5)
-
-
 def ring(hz, seconds, time_constant, amount):
     """A bit of metal ringing: the gun's own parts."""
     x = t(seconds)
@@ -102,71 +87,94 @@ def click(rng, seconds_in, total, tone=(1500, 7000), amount=0.3, length=0.012):
     return at(filt(noise(rng, length), 'band', tone) * decay(length, length / 5), seconds_in, total) * amount
 
 
-def pistol(rng, quiet):
-    """Cluck 19: a flat, snappy pop and the slide slamming back; suppressed, a
-    hollow cough with the slide louder than the shot."""
+# Low punch (Hz), blast decay (s), crack brightness (Hz), action timing (s).
+GUNS = {
+    'pistol': (118, 0.041, 6200, 0.047),
+    'smg': (136, 0.029, 5100, 0.033),
+    'carbine': (91, 0.057, 8800, 0.061),
+    'shotgun': (72, 0.096, 4100, 0.42),
+}
+
+
+def burst(rng, seconds, band, falloff, attack=0.0003):
+    """Match the energy of narrow bass bands to the wider noise layers."""
+    samples = filt(noise(rng, seconds), 'band', band)
+    return samples / np.std(samples) * decay(seconds, falloff, attack)
+
+
+def gunshot(rng, gun, quiet):
+    bass, body, top, cycle = GUNS[gun]
+    bass *= rng.uniform(0.95, 1.05)
+    body *= rng.uniform(0.91, 1.09)
     if quiet:
-        cough = filt(noise(rng, 0.25), 'low', 900, 2) * decay(0.25, 0.018, 0.001)
-        shot = mix(cough, click(rng, 0.004, 0.25, amount=0.55, length=0.01), click(rng, 0.045, 0.25, (900, 5000), 0.6, 0.02))
-        return room(shot, rng, 0.15, 0.25)
-    shot = mix(gunshot(rng, 0.7, 0.028, 3400, 145, 0.07, 0.3, 0.45), click(rng, 0.035, 0.45, amount=0.25),
-               ring(2400, 0.45, 0.012, 0.08))
-    return shot
-
-
-def smg(rng, quiet):
-    """Stubby 9 mm: thinner and quicker, the bolt chattering; suppressed, a soft
-    thup and the bolt doing most of the talking."""
+        body *= 0.62
+    length = 0.24 + body * 8
+    # A brief pressure wave, then irregular low-mid energy that carries
+    # the impact on small speakers without a sustained bass note.
+    x = t(length)
+    phase = 2 * np.pi * bass * (x + 0.007 * (1 - np.exp(-x / 0.006)))
+    punch = np.sin(phase) * decay(length, body * 0.48)
+    weight = burst(rng, length, (bass * 0.68, bass * 2.7), body, 0.002)
+    bark = burst(rng, length, (240, 850 if quiet else 2050), body * 0.62)
+    crack = burst(rng, length, (1500, top), 0.004 if quiet else 0.009)
     if quiet:
-        thup = filt(noise(rng, 0.2), 'band', (180, 1200)) * decay(0.2, 0.014, 0.001)
-        shot = mix(thup, click(rng, 0.006, 0.2, (2000, 8000), 0.7, 0.008), click(rng, 0.028, 0.2, (1200, 6000), 0.5, 0.01),
-                   ring(3100, 0.2, 0.01, 0.12))
-        return room(shot, rng, 0.12, 0.2)
-    shot = mix(gunshot(rng, 0.5, 0.02, 3800, 170, 0.05, 0.22, 0.32), click(rng, 0.018, 0.32, (2500, 9000), 0.3, 0.008),
-               ring(3100, 0.32, 0.008, 0.1))
-    return shot
+        # Short gas release and the sound of the action cycling.
+        vent = burst(rng, length, (500, 1550), 0.019, 0.004)
+        muzzle = punch + 0.46 * weight + 0.35 * bark + 0.29 * vent
+        muzzle += crack * (0.48 if gun == 'carbine' else 0.18)
+    else:
+        muzzle = punch + 0.64 * weight + 0.72 * bark + 0.86 * crack
+    muzzle = np.tanh(muzzle * 1.35)
+
+    # Staggered returns build a single broad bang. Godot adds the room.
+    reflected = filt(muzzle, 'band', (90, 1950 if quiet else 3400))
+    returns = np.zeros_like(muzzle)
+    for delay, level in [(0.011, 0.48), (0.028, 0.35), (0.064, 0.24), (0.114, 0.13)]:
+        returns += at(reflected, delay * rng.uniform(0.86, 1.14), length) * level
+    tail = burst(rng, length, (90, 1250), body * 1.9, 0.036)
+    blast = muzzle + (returns + 0.24 * tail) * (0.25 if quiet else 1.0)
+
+    # The slide or bolt hits its stop, then seats. A pump has a longer scrape.
+    metal = burst(rng, 0.075, (1700, 7800), 0.005)
+    clack = burst(rng, 0.09, (420, 2100), 0.009)
+    action = at(metal, 0.006, length) + at(clack, cycle, length)
+    action += at(metal * 0.65, cycle + 0.005, length)
+    if gun == 'shotgun':
+        action += at(burst(rng, 0.14, (600, 4500), 0.048, 0.02), cycle, length)
+        action += at(clack, cycle + 0.145, length)
+    shot = blast + action * (0.49 if quiet else 0.20)
+    return filt(np.tanh(shot * 1.35), 'high', 38)
 
 
-def carbine(rng, quiet):
-    """The carbine: a hard supersonic crack, a ringing receiver and a long room tail;
-    suppressed, the crack of the round is still there, the blast isn't."""
-    if quiet:
-        crack = filt(noise(rng, 0.02), 'high', 3500) * decay(0.02, 0.002) * 0.7
-        body = filt(noise(rng, 0.3), 'low', 1400) * decay(0.3, 0.02, 0.001) * 0.6
-        shot = mix(crack, body, click(rng, 0.03, 0.3, (1000, 5000), 0.35, 0.015), ring(1150, 0.3, 0.03, 0.08))
-        return room(shot, rng, 0.25, 0.3)
-    shot = gunshot(rng, 1.4, 0.034, 4400, 92, 0.1, 0.45, 0.6)
-    return mix(shot, ring(1150, 0.6, 0.05, 0.1), ring(2900, 0.6, 0.02, 0.05))
+def build_guns():
+    for gun in GUNS:
+        for take in range(3):
+            for quiet in (False, True):
+                name = f"{gun}{'_sup' if quiet else ''}_{take}"
+                rng = np.random.default_rng(list(name.encode()))
+                save(name, gunshot(rng, gun, quiet), 0.78 if quiet else 0.94)
 
 
-def shotgun(rng, quiet):
-    """The pump: a deep, wide boom that fills the room, then the pump racked; even
-    suppressed it's a big muffled thump."""
-    if quiet:
-        boom = filt(noise(rng, 0.6), 'low', 700, 2) * decay(0.6, 0.06, 0.001)
-        thump = np.sin(2 * np.pi * 60 * t(0.3)) * decay(0.3, 0.06) * 0.8
-        shot = mix(boom, thump, click(rng, 0.38, 0.75, (500, 3000), 0.35, 0.05), click(rng, 0.5, 0.75, (700, 4000), 0.35, 0.04))
-        return room(shot, rng, 0.35, 0.35)
-    shot = gunshot(rng, 0.6, 0.085, 2000, 58, 0.2, 0.6, 0.95)
-    rack = mix(click(rng, 0.55, 0.95, (500, 3000), 0.2, 0.05), click(rng, 0.68, 0.95, (700, 4000), 0.22, 0.04))
-    return mix(shot, rack)
-
-
-GUNS = dict(pistol=pistol, smg=smg, carbine=carbine, shotgun=shotgun)
+def door_slam(rng):
+    """The swinging door hits its stop, then the hardware rattles."""
+    hit = filt(noise(rng, 0.28), 'low', 620) * decay(0.28, 0.041)
+    latch = ring(1670, 0.13, 0.02, 0.065)
+    return mix(hit, ring(109, 0.28, 0.052, 0.24),
+               at(latch, 0.012, 0.28), at(latch * 0.45, 0.049, 0.28))
 
 
 def build():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(7)
-    for v in range(3):
-        for gun in GUNS:
-            save(f'{gun}_{v}', GUNS[gun](rng, False))
-            save(f'{gun}_sup_{v}', GUNS[gun](rng, True), 0.55)
+    gear_rng = np.random.default_rng(31)
+    build_guns()
+    # Preserve the existing non-weapon takes after splitting off the gun RNG.
+    rng.bit_generator.advance(856368)
     # Training: a paint marker's pop.
     for v in range(2):
         pop = filt(noise(rng, 0.06), 'band', (900, 3500)) * decay(0.06, 0.008)
-        click = filt(noise(rng, 0.005), 'high', 4000) * 0.5
-        save(f'paint_{v}', mix(pop, click), 0.6)
+        marker_click = filt(noise(rng, 0.005), 'high', 4000) * 0.5
+        save(f'paint_{v}', mix(pop, marker_click), 0.6)
     # Flashbang: a huge flat bang, then the room ringing with it.
     bang = filt(noise(rng, 1.6), 'low', 5000, 1) * decay(1.6, 0.12, 0.0002)
     low = np.sin(2 * np.pi * 45 * t(0.5)) * decay(0.5, 0.12) * 0.9
@@ -178,6 +186,7 @@ def build():
     for k in range(26):
         bit = filt(noise(rng, 0.03), 'band', (1500, 6000)) * decay(0.03, 0.006) * rng.uniform(0.05, 0.25)
         debris += at(bit, rng.uniform(0.15, 1.4), 1.8)
+    debris += at(door_slam(gear_rng), 0.24, 1.8)
     save('breach', room(mix(boom, sub, debris), rng, 0.9, 0.6, 2000))
     # Door kicked: a thud and splintering wood.
     for v in range(2):
@@ -186,6 +195,7 @@ def build():
         crack = np.zeros(int(0.5 * RATE))
         for k in range(6):
             crack += at(filt(noise(rng, 0.04), 'band', (800, 4000)) * decay(0.04, 0.01) * rng.uniform(0.2, 0.5), rng.uniform(0.0, 0.15), 0.5)
+        crack += at(door_slam(gear_rng), gear_rng.uniform(0.18, 0.22), 0.5)
         save(f'kick_{v}', room(mix(thud, hit, crack), rng, 0.4, 0.4))
     # Door opened by the handle: the latch, then a short creak.
     latch = filt(noise(rng, 0.03), 'band', (1500, 5000)) * decay(0.03, 0.004)
@@ -215,14 +225,16 @@ def build():
     for v in range(4):
         heel = filt(noise(rng, 0.08), 'low', rng.uniform(500, 900)) * decay(0.08, 0.012)
         toe = at(filt(noise(rng, 0.05), 'band', (300, 2500)) * decay(0.05, 0.008) * 0.4, 0.045, 0.14)
-        save(f'step_{v}', mix(heel, toe), 0.4)
+        cloth = filt(noise(gear_rng, 0.24), 'band', (650, 3600)) * decay(0.24, 0.06, 0.04)
+        buckle = click(gear_rng, 0.105, 0.24, amount=0.07)
+        save(f'step_{v}', mix(heel, toe, cloth * 0.13, buckle), 0.48)
     # Reloads: the magazine out, and in.
     out = mix(filt(noise(rng, 0.03), 'band', (1500, 6000)) * decay(0.03, 0.004),
               at(filt(noise(rng, 0.06), 'band', (400, 2000)) * decay(0.06, 0.01) * 0.6, 0.05, 0.15))
-    save('mag_out', out, 0.45)
+    save('mag_out', mix(out, at(ring(820, 0.15, 0.026, 0.1), 0.052, 0.22)), 0.55)
     seat = mix(filt(noise(rng, 0.05), 'band', (600, 4000)) * decay(0.05, 0.006),
                at(filt(noise(rng, 0.03), 'high', 3000) * decay(0.03, 0.003) * 0.8, 0.1, 0.2))
-    save('mag_in', seat, 0.5)
+    save('mag_in', mix(seat, at(ring(320, 0.16, 0.024, 0.25), 0.094, 0.26)), 0.62)
     # Rounds landing: in a body, and in a wall.
     for v in range(3):
         thud = filt(noise(rng, 0.12), 'low', 600) * decay(0.12, 0.02) + np.sin(2 * np.pi * 110 * t(0.12)) * decay(0.12, 0.025) * 0.6
@@ -242,7 +254,8 @@ def build():
     # Radio: the key-up squelch and a breath of static.
     squelch = filt(noise(rng, 0.12), 'band', (1200, 4000)) * decay(0.12, 0.04, 0.002)
     tone = np.sin(2 * np.pi * 1800 * t(0.03)) * decay(0.03, 0.01) * 0.5
-    save('radio', mix(tone, squelch), 0.35)
+    static = filt(noise(gear_rng, 0.32), 'band', (400, 3200)) * decay(0.32, 0.095)
+    save('radio', mix(tone, squelch, static * 0.23, click(gear_rng, 0, 0.1)), 0.4)
     # A scuffle: cloth, a grunt of effort.
     for v in range(2):
         x = t(0.5)

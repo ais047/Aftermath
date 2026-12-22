@@ -158,8 +158,8 @@ func setup(p_operators: Array[Unit], p_squad: SquadCoordinator = null) -> void:
 	squad = p_squad
 	for unit in operators:
 		unit.died.connect(func(_u: Unit, _k: Unit) -> void: _deselect(unit))
-	_clearance = get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
-	_cqb = get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	_clearance = ClearanceMap.of(self)
+	_cqb = CqbCoordinator.of(self)
 
 
 func select(units: Array[Unit], additive := false) -> void:
@@ -609,7 +609,15 @@ func _approach_for(rush: bool) -> Posture.Approach:
 
 
 ## Quiet or loud, from now on and for what the selection is already doing.
+## Everyone in the squad is trained and seasoned enough to go in quiet.
+func can_go_quiet() -> bool:
+	return CqbCoordinator.can_go_quiet(operators)
+
+
 func set_manner(value: Posture.Approach) -> void:
+	# A green squad can't go in quiet (Unit.can_go_quiet): it stays loud.
+	if value == Posture.Approach.QUIET and not can_go_quiet():
+		value = Posture.Approach.BREACH
 	manner = value
 	for unit in _busy_selected():
 		# Someone sent off at a run keeps running.
@@ -652,6 +660,9 @@ func _give(group: Variant, points: Array[Vector3], queued: bool, room: Room, are
 		if fresh:
 			lead.approach = approach
 	lead.order_door = doorway
+	if lead:
+		ReplayRecorder.note("You: %s %s" % [(group as FireTeam).name if group is FireTeam else lead.data.callsign,
+			("to clear " + (room.display_name if room.display_name else room.name)) if room else "moved"], lead)
 
 
 ## The selection as orders see it: whole teams get team orders; everyone

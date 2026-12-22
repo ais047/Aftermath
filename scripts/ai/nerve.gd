@@ -23,6 +23,15 @@ const CHECK_INTERVAL := 0.35
 const STAGGER := 0.32
 const DUCK := 0.18
 const RATTLED_AIM := 0.88
+## Knowing he's being raided (on_edge): stress won't settle below DREAD_HIGH at
+## Composure 0 down to DREAD_LOW at 100 (less with experience), and every scare
+## after hits up to EDGE_JUMPY harder and his aim costs up to EDGE_AIM. The floor
+## stays under RATTLE: knowing alone doesn't rattle him (a rattled hostile holds
+## his ground), but a few rounds his way soon do.
+const DREAD_HIGH := 18.0
+const DREAD_LOW := 4.0
+const EDGE_JUMPY := 0.7
+const EDGE_AIM := 0.15
 
 var stress := 0.0
 var stage := Stage.STEADY
@@ -37,6 +46,8 @@ var _isolated := false
 var _resolve := 0.0
 var _experience := 0.0
 var _training := 0.0
+## The floor stress sits on once he knows he's being raided (on_edge); 0: calm.
+var dread := 0.0
 
 
 func setup(data: OperatorData) -> void:
@@ -57,7 +68,24 @@ func add(event: Event, origin := Vector3.INF) -> void:
 		gain *= lerpf(SHOCK_GREEN, SHOCK_STEADY, (_training + _resolve) / 2.0)
 	if supported:
 		gain *= 0.72
+	gain *= 1.0 + EDGE_JUMPY * _edge()
 	stress = minf(100.0, stress + gain)
+
+
+## He knows the raid is on: stress jumps to a floor (DREAD_HIGH to DREAD_LOW by
+## Composure and experience) and won't settle below it.
+func on_edge() -> void:
+	dread = lerpf(DREAD_HIGH, DREAD_LOW, _resolve) * (1.0 - 0.5 * _experience)
+	stress = maxf(stress, dread)
+
+
+## What being on edge costs his aim: 1 calm, down to 1 - EDGE_AIM at DREAD_HIGH.
+func aim() -> float:
+	return 1.0 - EDGE_AIM * _edge()
+
+
+func _edge() -> float:
+	return clampf(dread / DREAD_HIGH, 0.0, 1.0)
 
 
 func advance(delta: float) -> void:
@@ -65,7 +93,7 @@ func advance(delta: float) -> void:
 	hesitate = maxf(0, hesitate - delta)
 	_rally = maxf(0, _rally - delta)
 	var decay := 6.0 + 9.0 * _resolve + 5.0 * _experience
-	stress = maxf(0, stress - delta * decay * (1.4 if supported else 1.0))
+	stress = maxf(dread, stress - delta * decay * (1.4 if supported else 1.0))
 	if stage >= Stage.PINNED:
 		_pause += delta
 		if _pause >= MAX_PAUSE or stress < PIN:

@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[2]; OUT=ROOT/'assets/models'
 # Not 0: Godot's importer overwrites the colour of see-through pixels.
 MARK=51
 
-def write_glb(path,parts,tex,rough=.85,bones=None,generator='Aftermath tools/models',tint=False):
+def write_glb(path,parts,tex,rough=.85,bones=None,generator='Private Security tools/models',tint=False):
     """tex alpha MARK marks what the game may recolour (skin, car paint). With
     `bones` (name -> 4x4 rest), each corner also carries a weight per bone; with `tint`,
     four numbers before those: what its colour is multiplied by, and its roughness."""

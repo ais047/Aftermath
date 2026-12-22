@@ -3,8 +3,6 @@ extends SceneTree
 ## the right side, inside the chat, not overlapping, with the newest in full.
 ##   godot4 --headless --fixed-fps 60 -s tools/phone_test.gd
 
-const DIALOG := preload("res://scenes/ui/dialog_box.gd")
-
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -12,6 +10,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
+	var dialog: GDScript = load("res://scenes/ui/dialog_box.gd")
 	var story = load("res://scripts/story/story_text.gd")
 	var ok := true
 	var scenes := 0
@@ -23,7 +22,7 @@ func _run() -> void:
 		if lines.is_empty():
 			continue
 		scenes += 1
-		var box = DIALOG.new()
+		var box = dialog.new()
 		root.add_child(box)
 		paused = true
 		box.play(lines)

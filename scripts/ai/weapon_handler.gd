@@ -19,6 +19,14 @@ extends Node
 ##   sweep across a teammate, and it has to be up again to shoot.
 ## - **Line of fire:** nobody fires with a teammate in or near the line
 ##   (friend_in_line). Wild panic fire doesn't look.
+## - **Sway and recoil** (aim_offset): the muzzle never sits still. It drifts
+##   (SWAY_LOW to SWAY_HIGH by Aim, wider with stress, moving, wounds and
+##   lethargy), and every shot kicks it up and to a side (WeaponData.recoil,
+##   RECOIL_LOW_AIM to RECOIL_HIGH_AIM by Aim) and it settles back
+##   (SETTLE_LOW to SETTLE_HIGH /s). A round the dice say is good goes to the
+##   middle of what shows of the target, off by that much: into his head over
+##   cover, into the cover, or over him. Trained shooters wait for the muzzle to
+##   come back down before the next shot (SETTLE_WAIT); the rest just keep pulling.
 
 ## The weapon in hand changed (the figure swaps its gun).
 signal weapon_changed(weapon: WeaponData)
@@ -26,7 +34,12 @@ signal weapon_changed(weapon: WeaponData)
 signal fired(weapon: WeaponData)
 
 ## Hold fire below this chance to hit: close the distance instead.
-const MIN_HIT_CHANCE := 0.15
+const MIN_HIT_CHANCE := 0.09
+## In a gunfight a round finds its mark this much as often as a calm, aimed one
+## would: people are moving, ducking and shooting back, so it takes a string of
+## rounds to put a man down and both sides throw a lot of lead (and use up
+## their magazines). Not the drop, nor an aimed shot at a man on the floor.
+const FIGHT_HIT := 0.6
 ## Draw the pistol rather than reload when the target is this close.
 const TRANSITION_RANGE := 10.0
 ## A reload this far along is finished rather than abandoned for the pistol.
@@ -104,12 +117,34 @@ var readiness := 0.0
 var line_blocked := false
 
 var _mags: Array[int] = [0, 0]
+## Rounds left in the spare magazines for each gun (Loadout.primary_mags...).
+var _reserve: Array[int] = [0, 0]
+## Said he's out, so he doesn't keep saying it.
+var _said_dry := false
+
+
+## Not a round left in any gun or magazine.
+func is_dry() -> bool:
+	return _mags[0] + _mags[1] + _reserve[0] + _reserve[1] <= 0
+
+
+## Rounds left in the spare magazines for the gun in `of`.
+func spare_rounds(of: Slot) -> int:
+	return _reserve[of]
 
 
 ## Rounds in the gun in `of` (in hand or not).
 func rounds(of: Slot) -> int:
 	return _mags[of]
 var _cooldown := 0.0
+## The muzzle kicked off the aim by recent shots (radians: x right, y up).
+var _recoil := Vector2.ZERO
+## Where the drift is (aim_offset): its clock and four phases (from the unit's
+## id, so it leaves the game's dice alone: setup()).
+var _sway_clock := 0.0
+var _sway_phase: Array[float] = [0.0, 0.0, 0.0, 0.0]
+## When he last fired at someone (Unit.time).
+var last_shot_at := -1000.0
 var _reload_left := 0.0
 var _reload_total := 1.0
 var _switch_left := 0.0
@@ -137,10 +172,13 @@ var _exposure_at := -1.0
 @onready var unit: Unit = get_parent()
 
 
-func setup(p_primary: WeaponData, p_secondary: WeaponData) -> void:
+func setup(p_primary: WeaponData, p_secondary: WeaponData, primary_mags := 3, secondary_mags := 2) -> void:
 	primary = p_primary
 	secondary = p_secondary
 	_mags = [primary.magazine_size if primary else 0, secondary.magazine_size if secondary else 0]
+	for i in 4:
+		_sway_phase[i] = fposmod(float(hash([get_instance_id(), i])), 1000.0) / 1000.0 * TAU
+	_reserve = [primary.magazine_size * primary_mags if primary else 0, secondary.magazine_size * secondary_mags if secondary else 0]
 	slot = Slot.PRIMARY if primary else Slot.SECONDARY
 	weapon = primary if primary else secondary
 
@@ -149,10 +187,14 @@ func _physics_process(delta: float) -> void:
 	if unit.is_dead:
 		return
 	_cooldown = maxf(0.0, _cooldown - delta)
+	_sway_clock += delta
+	_recoil *= exp(-delta * lerpf(SETTLE_LOW, SETTLE_HIGH, unit.data.aim / 100.0))
 	if _reload_left > 0.0:
 		_reload_left -= delta
 		if _reload_left <= 0.0:
-			ammo = weapon.magazine_size
+			var taken := mini(weapon.magazine_size - ammo, _reserve[slot])
+			_reserve[slot] -= taken
+			ammo += taken
 			Sfx.play(unit, &"mag_in")
 	if _switch_left > 0.0:
 		_switch_left -= delta
@@ -249,7 +291,7 @@ func is_drawing_secondary() -> bool:
 
 ## Worth topping off: below the unit's top-off threshold (from Tactics).
 func needs_reload() -> bool:
-	if weapon == null:
+	if weapon == null or _reserve[slot] <= 0:
 		return false
 	var threshold := lerpf(TOP_OFF_LOW_TACTICS, TOP_OFF_HIGH_TACTICS, unit.data.tactics / 100.0)
 	return ammo < ceili(weapon.magazine_size * threshold)
@@ -257,6 +299,16 @@ func needs_reload() -> bool:
 
 func start_reload() -> void:
 	if weapon == null or is_busy() or ammo >= weapon.magazine_size:
+		return
+	if _reserve[slot] <= 0:
+		# Nothing to reload with: the other gun, if it has any, else he's out.
+		var other := Slot.SECONDARY if slot == Slot.PRIMARY else Slot.PRIMARY
+		var other_gun := secondary if other == Slot.SECONDARY else primary
+		if other_gun and _mags[other] + _reserve[other] > 0 and not is_switching():
+			_start_switch(other)
+		elif is_dry() and not _said_dry:
+			_said_dry = true
+			unit.shout("I'm out! I'm out of ammo!", SpeechLayer.Priority.DANGER, 2.0)
 		return
 	var fumble := lerpf(1.6, 1.0, unit.data.composure / 100.0) if unit.is_under_fire() else 1.0
 	_reload_total = weapon.reload_time * fumble * unit.wounds.reload_drag()
@@ -329,6 +381,9 @@ func try_fire(target: Unit, delta: float) -> bool:
 		line_blocked = true
 		return false
 	if not is_up():
+		return false
+	# Good hands bring the muzzle back on before the next one.
+	if unit.is_trained() and _recoil.length() * unit.global_position.distance_to(target.global_position) > SETTLE_WAIT:
 		return false
 	_fire(target)
 	return true
@@ -427,8 +482,16 @@ func _is_preaimed(target: Unit) -> bool:
 
 
 ## Too far or too shaky to bother.
+## Judged on the shot, not the shooter: a poor shot fires wherever a good one
+## would, and just misses more.
 func is_hopeless(target: Unit) -> bool:
-	return hit_chance(target) < MIN_HIT_CHANCE
+	return hit_chance(target) < MIN_HIT_CHANCE * aim_skill()
+
+
+## What his Aim makes of any shot: poor shots are really poor (a second factor,
+## LOW_AIM at Aim 0 and gone at 100, halves the bottom end), the best keep it all.
+func aim_skill() -> float:
+	return lerpf(0.25, 1.0, unit.data.aim / 100.0) * lerpf(LOW_AIM, 1.0, unit.data.aim / 100.0)
 
 
 func _secondary_ready() -> bool:
@@ -438,12 +501,13 @@ func _secondary_ready() -> bool:
 func hit_chance(target: Unit) -> float:
 	var distance := unit.global_position.distance_to(target.global_position)
 	var range_factor := clampf(1.0 - maxf(0.0, distance - weapon.effective_range) / weapon.effective_range, 0.1, 1.0)
-	var skill := lerpf(0.25, 1.0, unit.data.aim / 100.0)
+	var skill := aim_skill()
 	var nerve := lerpf(0.55, 1.0, unit.data.composure / 100.0) if unit.is_under_fire() else 1.0
 	if unit.nerve.stage == Nerve.Stage.BROKEN:
 		nerve *= PanicAction.FIRE_PENALTY
 	elif unit.nerve.stage != Nerve.Stage.STEADY:
 		nerve *= Nerve.RATTLED_AIM
+	nerve *= unit.nerve.aim()
 	# Standing is steadiest; a slow, deliberate walk costs a little; a sprint a lot.
 	var speed := unit.get_real_velocity().length()
 	var steadiness := 1.0 if speed < 0.3 else lerpf(0.9, 0.6, clampf((speed - 1.0) / 2.2, 0.0, 1.0))
@@ -456,6 +520,8 @@ func hit_chance(target: Unit) -> float:
 	var reach := lerpf(1.0, MARKSMAN_AIM, unit.data.position_skill(OperatorData.Position.MARKSMAN)) if distance > MARKSMAN_RANGE else 1.0
 	var drained := lerpf(1.0, Unit.LETHARGIC_AIM, unit.lethargy())
 	var chance := weapon.accuracy * skill * range_factor * nerve * steadiness * evasion * hurt * low * reach * drained * _surprise(target) * unit.status.aim() * _showing(target)
+	if not is_finishing_shot(target):
+		chance *= FIGHT_HIT
 	# A man who doesn't know you're there, close and standing still, is all but
 	# a sure thing whoever you are: no one's shooting back yet.
 	if is_drop_shot(target):
@@ -621,6 +687,27 @@ const MARKSMAN_AIM := 1.4
 ## this much likelier to hit, and at least this long between shots. Aim it takes.
 const CAREFUL_AIM := 0.45
 const CAREFUL_HIT := 1.3
+## What the worst Aim keeps of the hit chance it had before (hit_chance): the
+## skill factor runs 0.125 at Aim 0, 0.385 at 40, 0.765 at 80, 1 at 100.
+const LOW_AIM := 0.5
+## Muzzle drift (radians) at Aim 0 and 100, and how much more with full stress,
+## on the move, and worn out.
+const SWAY_LOW := 0.03
+const SWAY_HIGH := 0.006
+const SWAY_STRESS := 1.0
+const SWAY_MOVING := 1.8
+const SWAY_LETHARGIC := 1.6
+## WeaponData.recoil times this at Aim 0 and 100; it settles back at
+## SETTLE_LOW to SETTLE_HIGH (1/s).
+const RECOIL_LOW_AIM := 1.8
+const RECOIL_HIGH_AIM := 0.5
+const SETTLE_LOW := 4.0
+const SETTLE_HIGH := 12.0
+## A trained shooter holds the next shot while the kick would put it more than
+## this (m) off at the target's range.
+const SETTLE_WAIT := 0.22
+## Scatter (m) round the point of aim on top of that.
+const SCATTER := 0.04
 const CAREFUL_GAP := 0.5
 const CAREFUL_AIM_SKILL := 60
 ## On the floor under a teammate: this share of the careful aim, and the trained hold
@@ -644,6 +731,7 @@ const FINISH_HEAD_MAX := 0.85
 
 
 func _fire(target: Unit) -> void:
+	last_shot_at = unit.time
 	ammo -= 1
 	_cooldown = 1.0 / weapon.fire_rate
 	fired.emit(weapon)
@@ -663,12 +751,50 @@ func _fire(target: Unit) -> void:
 	var showing := Ballistics.exposed(unit, target, Wounds.Zone.HEAD if head else Wounds.roll(unit, target))
 	var zone := showing as Wounds.Zone if showing >= 0 else Wounds.Zone.CHEST
 	var from := Ballistics.origin(unit)
-	# The dice say whether it's good. Where it goes from there is up to what's in the way.
-	var landed := Ballistics.trace(unit, from, Ballistics.aim_point(target, zone)) if hit \
+	# The dice say whether it's good. Where it goes from there is where the muzzle
+	# really points (sway and recoil) and what's in the way: the part it reaches
+	# is the part it hits.
+	var landed := Ballistics.trace(unit, from, _off_aim(from, Ballistics.aim_point(target, zone))) if hit \
 			else Ballistics.trace(unit, from, Ballistics.wide(unit, target), target)
-	if landed.body == target:
-		landed.zone = zone
+	_kick()
 	_release(from, landed, target, quiet)
+
+
+## `point` moved by where the muzzle really points (aim_offset), plus a little
+## scatter, at that range.
+func _off_aim(from: Vector3, point: Vector3) -> Vector3:
+	var to := point - from
+	var flat := Flat.of(to).normalized()
+	var right := flat.cross(Vector3.UP)
+	var off := aim_offset()
+	var reach := to.length()
+	return point + (right * off.x + Vector3.UP * off.y) * reach \
+			+ (right * randfn(0.0, 1.0) + Vector3.UP * randfn(0.0, 1.0)) * SCATTER
+
+
+## Each shot throws the muzzle up and to a side; how far, Aim decides.
+func _kick() -> void:
+	var kick := weapon.recoil * lerpf(RECOIL_LOW_AIM, RECOIL_HIGH_AIM, unit.data.aim / 100.0)
+	_recoil += Vector2(randf_range(-0.5, 0.5) * kick, kick)
+
+
+## Where the muzzle points off the aim right now (radians: x right, y up): the
+## drift plus what recent shots kicked it. The figure shows it too.
+func aim_offset() -> Vector2:
+	var t := _sway_clock
+	var drift := Vector2(sin(t * 1.3 + _sway_phase[0]) + 0.5 * sin(t * 2.9 + _sway_phase[1]),
+			sin(t * 1.1 + _sway_phase[2]) + 0.5 * sin(t * 3.3 + _sway_phase[3])) / 1.5
+	return drift * sway_size() + _recoil
+
+
+## How far (radians) the muzzle drifts: Aim, then stress, moving, wounds and lethargy.
+func sway_size() -> float:
+	var size := lerpf(SWAY_LOW, SWAY_HIGH, unit.data.aim / 100.0)
+	size *= 1.0 + unit.nerve.stress / 100.0 * SWAY_STRESS
+	if unit.get_real_velocity().length() > 0.3:
+		size *= SWAY_MOVING
+	size /= maxf(unit.wounds.aim(weapon == null or weapon.slot == ItemData.Slot.PRIMARY), 0.3)
+	return size * lerpf(1.0, SWAY_LETHARGIC, unit.lethargy())
 
 
 ## What a round does once it's on its way: the tracer or paint, the noise, the
@@ -678,6 +804,7 @@ func _release(from: Vector3, landed: Dictionary, target: Unit, quiet: bool) -> v
 	var struck: Unit = landed.body
 	var muzzle := from + unit.facing() * 0.6
 	var end: Vector3 = landed.point
+	ReplayRecorder.shot(unit, muzzle, end, struck, landed.get("zone", 0))
 	if unit.training:
 		Paintball.spawn(unit, muzzle, landed)
 	else:

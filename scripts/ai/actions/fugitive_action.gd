@@ -12,6 +12,9 @@ extends AIAction
 ##   Operators chase and tackle (ApprehendAction).
 ## - **Fight** (rare): becomes a threat, and operators may shoot.
 ##
+## A runner (Unit.runner, a chase job) bolts as soon as he sees an operator,
+## at any range, unless he's still seeing spots from a flashbang.
+##
 ## A surrendered fugitive left alone for long enough may bolt once. One who
 ## fights may give up when hit.
 
@@ -62,6 +65,7 @@ var _bolt_rolled := false
 
 func _init(p_unit: Unit) -> void:
 	super(p_unit)
+	needs = Needs.NOTHING
 	label = "Hiding"
 	unit.broke_free.connect(_on_broke_free)
 
@@ -69,9 +73,9 @@ func _init(p_unit: Unit) -> void:
 func score() -> float:
 	match unit.custody:
 		Unit.Custody.FREE:
-			return 0.95 if _challenged_at >= 0.0 else 0.15
+			return Scores.FUGITIVE if _challenged_at >= 0.0 else Scores.FUGITIVE_HIDING
 		Unit.Custody.SURRENDERED, Unit.Custody.FLEEING:
-			return 0.95
+			return Scores.FUGITIVE
 	return 0.0
 
 
@@ -106,7 +110,7 @@ func _tick_free(watcher: Unit) -> void:
 			and watcher.global_position.distance_to(unit.global_position) <= CHALLENGE_RANGE
 		# Or he sees them coming up on him.
 		var seen := unit.perception.nearest_visible_enemy()
-		if seen and seen.global_position.distance_to(unit.global_position) <= CHALLENGE_RANGE * 0.5:
+		if seen and (unit.runner or seen.global_position.distance_to(unit.global_position) <= CHALLENGE_RANGE * 0.5):
 			near = true
 			watcher = watcher if watcher else seen
 		if not near:
@@ -123,7 +127,10 @@ func _tick_free(watcher: Unit) -> void:
 	if unit.time < unit.stunned_until + STUNNED_MEMORY:
 		surrender += SURRENDER_STUNNED_BONUS
 	var roll := randf()
-	if roll < surrender:
+	# A runner runs, unless the flashbang still has him.
+	if unit.runner and unit.time >= unit.stunned_until + STUNNED_MEMORY:
+		_start_fleeing()
+	elif roll < surrender:
 		unit.set_custody(Unit.Custody.SURRENDERED)
 		unit.shout("Okay! Okay! Don't shoot!", SpeechLayer.Priority.SUSPECT)
 	elif roll < surrender + FIGHT_CHANCE and (unit.is_armed() or unit.hidden_gun):
@@ -211,7 +218,6 @@ func _pace(running_for: float) -> float:
 ## Just outside the way out that's quickest to reach, counting one an
 ## operator would get to first as much further. INF if there is none.
 func _best_exit() -> Vector3:
-	var map := unit.get_world_3d().navigation_map
 	var best := Vector3.INF
 	var best_cost := INF
 	for node in unit.get_tree().get_nodes_in_group(&"doorways"):
@@ -219,8 +225,8 @@ func _best_exit() -> Vector3:
 		if (doorway.room_positive == null) == (doorway.room_negative == null):
 			continue
 		var side := 1.0 if doorway.room_positive == null else -1.0
-		var point := NavigationServer3D.map_get_closest_point(map, doorway.global_position + doorway.normal() * side * 2.0)
-		var path := NavigationServer3D.map_get_path(map, unit.global_position, point, true)
+		var point := Nav.closest(unit, doorway.global_position + doorway.normal() * side * 2.0)
+		var path := Nav.path(unit, unit.global_position, point)
 		if path.is_empty() or path[-1].distance_to(point) > 1.0:
 			continue
 		var cost := 0.0

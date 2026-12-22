@@ -426,12 +426,11 @@ func corner_point(index: int) -> Vector3:
 ## The furthest point from `base` toward a corner that can be walked to without
 ## going a long way round.
 func _walk_to(base: Vector3, direction: Vector3, reach: float) -> Vector3:
-	var map := room.get_world_3d().navigation_map
 	while reach > CORNER_GAP:
 		var wanted := base + direction * reach
 		var point := snap(wanted)
 		if Flat.distance(point, wanted) < 0.5:
-			var path := NavigationServer3D.map_get_path(map, snap(base), point, true)
+			var path := Nav.path(room, snap(base), point)
 			if not path.is_empty() and Flat.path_length(path) < reach * 1.4 + 0.6:
 				return point
 		reach -= 0.6
@@ -495,5 +494,5 @@ func _room_extent(box: AABB, origin: Vector3, direction: Vector3) -> float:
 
 
 func snap(point: Vector3) -> Vector3:
-	var on_mesh := NavigationServer3D.map_get_closest_point(room.get_world_3d().navigation_map, point)
+	var on_mesh := Nav.closest(room, point)
 	return Vector3(on_mesh.x, 0.0, on_mesh.z)

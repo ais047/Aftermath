@@ -114,12 +114,33 @@ const DOOR_CLEAR := 1.3
 const POST_DOOR_CLEAR := 1.0
 const ELBOW_ROOM := 1.1
 
+## Choosing where to stand (best_post): the most threats weighed at once.
+const THREATS_MAX := 8
+## A threat is worth this much more for each teammate it has a line to, worst
+## Tactics to best: the expert stands where he covers his team, not just a door.
+const EXPOSED_MIN := 0.1
+const EXPOSED_MAX := 0.6
+## A door the team is already stacked on or going through counts this much: the
+## stack has it.
+const HANDLED_DOOR := 0.4
+## Seeing a second threat from the same spot is worth this much of it: he can
+## only aim at one at a time, but he can scan between them.
+const ALSO_SEEN := 0.3
+## Candidate spots: rings this far apart (m), this many points round each.
+const POST_STEP := 0.8
+const POST_DIRECTIONS := 10
+## What each metre of walking to a spot costs, in threat value.
+const POST_WALK := 0.06
+## Out of a teammate's line of fire by this much (m).
+const LANE := 0.6
+
 var _map: ClearanceMap
 var _held := {}  # Unit -> Vector3
 var _held_since := {}  # Unit -> when he picked it
 var _corners := {}  # Unit -> { time, points }
 var _assigned := {}  # Unit -> Vector3
 var _duty := {}  # Unit -> Doorway
+var _posts := {}  # Unit -> the threat he took up a post for (best_post, keep_post)
 var _share_timer := 0.0
 
 
@@ -133,6 +154,7 @@ func release(unit: Unit) -> void:
 	_corners.erase(unit)
 	_assigned.erase(unit)
 	_duty.erase(unit)
+	_posts.erase(unit)
 
 
 ## The angle `unit` should cover now, or Vector3.INF. `floor_threat` is unseen
@@ -432,10 +454,9 @@ func _blind_corners(unit: Unit, notice: float) -> Dictionary:
 func dead_angles(unit: Unit, patches: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var eye := unit.eye_position()
-	var nav := unit.get_world_3d().navigation_map
 	var contact := unit.perception.latest_unseen_contact()
 	for patch in patches.slice(0, MAX_PATCHES):
-		var path := NavigationServer3D.map_get_path(nav, patch.point, unit.global_position, true)
+		var path := Nav.path(unit, patch.point, unit.global_position)
 		var edge := _first_in_view(unit, eye, path)
 		var in_view := edge != Vector3.INF
 		if not in_view:
@@ -506,16 +527,17 @@ func _on_it(other: Unit, point: Vector3) -> bool:
 ## The nearest place in `room` for `unit` to cover a doorway from, or INF. Where
 ## it stands is fine if it has the line. `taken` are spots others are using.
 func post(unit: Unit, doorway: Doorway, room: Room, taken: Array[Vector3]) -> Vector3:
-	var nav := unit.get_world_3d().navigation_map
 	var doorways := unit.get_tree().get_nodes_in_group(&"doorways")
 	var best := Vector3.INF
 	var best_cost := INF
 	for ring in 5:
 		for step in (1 if ring == 0 else 10):
 			var wanted := unit.global_position + Vector3.FORWARD.rotated(Vector3.UP, TAU * step / 10.0) * ring
-			var point := NavigationServer3D.map_get_closest_point(nav, wanted)
+			var point := Nav.floor_at(unit, wanted)
+			if point == Vector3.INF:
+				continue
 			var distance := Flat.distance(point, doorway.global_position)
-			if Flat.distance(point, wanted) > 0.4 or distance < POST_NEAR or distance > POST_FAR \
+			if distance < POST_NEAR or distance > POST_FAR \
 					or not room.contains_point(point + Vector3.UP * 0.2) \
 					or taken.any(func(spot: Vector3) -> bool: return Flat.distance(spot, point) < 1.0) \
 					or doorways.any(func(door: Doorway) -> bool: return door.in_funnel(point, POST_DOOR_CLEAR)) \
@@ -537,7 +559,6 @@ func post(unit: Unit, doorway: Doorway, room: Room, taken: Array[Vector3]) -> Ve
 ## not on top of a teammate. Where the unit stands if that will do, else within
 ## `reach` (m). INF if there's nowhere.
 func stand(unit: Unit, spot: Vector3, reach: float) -> Vector3:
-	var nav := unit.get_world_3d().navigation_map
 	var doorways := unit.get_tree().get_nodes_in_group(&"doorways")
 	var mates := unit.teammates()
 	var room := unit.room_at()
@@ -545,8 +566,8 @@ func stand(unit: Unit, spot: Vector3, reach: float) -> Vector3:
 		var best := Vector3.INF
 		for step in (1 if ring == 0 else 10):
 			var wanted := unit.global_position + Vector3.FORWARD.rotated(Vector3.UP, TAU * step / 10.0) * ring * 0.7
-			var point := NavigationServer3D.map_get_closest_point(nav, wanted)
-			if Flat.distance(point, wanted) > 0.4 or ring > 0 and unit.room_at(point) != room \
+			var point := Nav.floor_at(unit, wanted)
+			if point == Vector3.INF or ring > 0 and unit.room_at(point) != room \
 					or not unit.perception.has_line_of_sight(point + Vector3.UP * Unit.EYE_HEIGHT, spot + Vector3.UP * 1.2) \
 					or doorways.any(func(door: Doorway) -> bool: return Flat.distance(door.global_position, point) < DOOR_CLEAR) \
 					or mates.any(func(mate: Unit) -> bool: return _place_of(mate, point) < ELBOW_ROOM):
@@ -562,3 +583,145 @@ func stand(unit: Unit, spot: Vector3, reach: float) -> Vector3:
 func _place_of(mate: Unit, point: Vector3) -> float:
 	var going: Vector3 = mate.cqb_task.get("point", mate.global_position)
 	return minf(Flat.distance(mate.global_position, point), Flat.distance(going, point))
+
+
+# --- Where to stand -------------------------------------------------------------
+
+## Where trouble for the team could come from near `unit`, for choosing where to
+## stand: [{ point, weight }], worst first. Unlike what he aims at (_dangers) it
+## doesn't depend on what he can see from where he is: doors into unchecked
+## rooms, unchecked floor (in patches), an enemy who dropped out of sight, all
+## within his notice range. Each is worth more for every teammate it has a line
+## to (EXPOSED_MIN..MAX by Tactics): covering the team, not just a door.
+func team_threats(unit: Unit) -> Array[Dictionary]:
+	var here := unit.global_position
+	var notice := notice_range(unit)
+	var cqb := CqbCoordinator.of(unit)
+	var found: Array[Dictionary] = []
+	for doorway: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):
+		if Flat.distance(here, doorway.global_position) > notice or not leads_to_danger(doorway, here):
+			continue
+		var weight := SHUT_DOOR if doorway.has_closed_door() else OPEN_DOOR
+		if cqb and cqb.is_handling(doorway):
+			weight *= HANDLED_DOOR
+		found.append({point = doorway.global_position + Vector3.UP * 1.2, weight = weight})
+	for patch in _map.unchecked_patches(here, notice):
+		found.append({point = patch.point, weight = FLOOR * clampf(SMALLEST + 0.1 * patch.size, SMALLEST, LARGEST)})
+	var contact := unit.perception.latest_unseen_contact()
+	if contact and contact.unit.is_threat() and Flat.distance(here, contact.last_position) < CONTACT_RANGE:
+		found.append({point = contact.last_position + Vector3.UP * 1.2,
+				weight = FRESH_CONTACT if unit.time - contact.last_seen < FRESH else OLD_CONTACT})
+	var exposed := lerpf(EXPOSED_MIN, EXPOSED_MAX, clampf(unit.data.tactics / 100.0, 0.0, 1.0))
+	var mates := unit.teammates().filter(func(mate: Unit) -> bool: return not mate.is_down())
+	for threat in found:
+		var seen := 0
+		for mate: Unit in mates:
+			if unit.perception.has_line_of_sight(threat.point, mate.eye_position()):
+				seen += 1
+		threat.weight *= 1.0 + exposed * seen
+	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.weight > b.weight)
+	return found.slice(0, THREATS_MAX)
+
+
+## How well a man standing at `at` covers `threats` (team_threats): the best one
+## he'd have a line to, and ALSO_SEEN of each other, a little less far off and
+## much less if a teammate already has it. { value, threat (the main one, or INF) }.
+func post_value(unit: Unit, at: Vector3, threats: Array[Dictionary]) -> Dictionary:
+	var eye := at + Vector3.UP * Unit.EYE_HEIGHT
+	var shared := lerpf(SHARED_MIN, SHARED_MAX, clampf(unit.data.tactics / 100.0, 0.0, 1.0))
+	var best := 0.0
+	var total := 0.0
+	var main := Vector3.INF
+	for threat in threats:
+		var point: Vector3 = threat.point
+		if not unit.perception.has_line_of_sight(eye, point):
+			continue
+		var worth: float = threat.weight / (1.0 + Flat.distance(at, point) / HALF_AT)
+		if _covered_by_other(unit, point) or _posted_by_other(unit, point):
+			worth *= shared
+		total += worth
+		if worth > best:
+			best = worth
+			main = point
+	return {value = best + ALSO_SEEN * (total - best), threat = main}
+
+
+## The most post_value could give at `at`: every threat in sight, none shared.
+func _post_bound(at: Vector3, threats: Array[Dictionary]) -> float:
+	var best := 0.0
+	var total := 0.0
+	for threat in threats:
+		var worth: float = threat.weight / (1.0 + Flat.distance(at, threat.point) / HALF_AT)
+		total += worth
+		best = maxf(best, worth)
+	return best + ALSO_SEEN * (total - best)
+
+
+## The best place within `reach` (m) of `around` for `unit` to cover the team from
+## (post_value, less POST_WALK a metre from where he is): { point, value, threat,
+## here (what where he stands is worth) }, or {} with nothing to cover. Only
+## checked floor, out of every doorway's funnel, clear of teammates and where
+## they're going, and out of their lines of fire; with `must_see`, a spot with
+## a line to that too (the suspect he's covering).
+func best_post(unit: Unit, around: Vector3, reach: float, must_see := Vector3.INF) -> Dictionary:
+	var threats := team_threats(unit)
+	if threats.is_empty():
+		return {}
+	var doorways := unit.get_tree().get_nodes_in_group(&"doorways")
+	var mates := unit.teammates()
+	var here := {value = 0.0, threat = Vector3.INF}
+	if _post_ok(unit, unit.global_position, doorways, mates, must_see):
+		here = post_value(unit, unit.global_position, threats)
+	var best := {point = unit.global_position, value = here.value, threat = here.threat}
+	for ring in ceili(reach / POST_STEP) + 1:
+		for step in (1 if ring == 0 else POST_DIRECTIONS):
+			var wanted := around + Vector3.FORWARD.rotated(Vector3.UP, TAU * step / POST_DIRECTIONS) * ring * POST_STEP
+			var point := Nav.floor_at(unit, wanted)
+			if point == Vector3.INF:
+				continue
+			var walk := Flat.distance(point, unit.global_position) * POST_WALK
+			# Not worth the rays if it couldn't win seeing everything.
+			if _post_bound(point, threats) - walk <= best.value or not _post_ok(unit, point, doorways, mates, must_see):
+				continue
+			var worth := post_value(unit, point, threats)
+			var net: float = worth.value - walk
+			if net > best.value:
+				best = {point = point, value = net, threat = worth.threat}
+	if best.threat == Vector3.INF:
+		return {}
+	best.here = here.value
+	return best
+
+
+## He's taken up a post for `threat` (INF: none): teammates count it as covered.
+func keep_post(unit: Unit, threat: Vector3) -> void:
+	if threat == Vector3.INF:
+		_posts.erase(unit)
+	else:
+		_posts[unit] = threat
+
+
+func _posted_by_other(unit: Unit, point: Vector3) -> bool:
+	for other: Unit in _posts:
+		if other != unit and is_instance_valid(other) and not other.is_dead and Flat.distance(_posts[other], point) < SAME:
+			return true
+	return false
+
+
+func _post_ok(unit: Unit, point: Vector3, doorways: Array, mates: Array[Unit], must_see: Vector3) -> bool:
+	for door: Doorway in doorways:
+		if door.in_funnel(point, POST_DOOR_CLEAR):
+			return false
+	for mate in mates:
+		if _place_of(mate, point) < ELBOW_ROOM:
+			return false
+		var aim := mate.perception.angle_point
+		if aim != Vector3.INF and Flat.distance(mate.global_position, point) > 0.3:
+			var from := Vector2(mate.global_position.x, mate.global_position.z)
+			var closest := Geometry2D.get_closest_point_to_segment(Vector2(point.x, point.z), from, Vector2(aim.x, aim.z))
+			if closest.distance_to(Vector2(point.x, point.z)) < LANE and closest.distance_to(from) > 0.5:
+				return false
+	# Not out into floor nobody has seen.
+	if not _map.is_checked(point):
+		return false
+	return must_see == Vector3.INF or unit.perception.has_line_of_sight(point + Vector3.UP * Unit.EYE_HEIGHT, must_see)

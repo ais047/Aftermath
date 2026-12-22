@@ -206,7 +206,7 @@ func _move_up(entry: RoomEntry, unit: Unit) -> Vector3:
 			nearest = mate
 	if nearest == null or Flat.distance(nearest.global_position, unit.global_position) < KEEP_UP:
 		return Vector3.INF
-	var path := NavigationServer3D.map_get_path(unit.get_world_3d().navigation_map, nearest.global_position, unit.global_position, true)
+	var path := Nav.path(unit, nearest.global_position, unit.global_position)
 	# The two of them behind him, not on the same spot.
 	var left := BEHIND_HIM + 1.2 * maxi(0, entry.members.find(unit) - RoomEntry.FRONT)
 	for i in range(1, path.size()):

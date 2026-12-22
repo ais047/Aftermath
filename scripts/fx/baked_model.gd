@@ -49,6 +49,15 @@ static func add_skinned(parent: Node3D, mesh: Mesh, material_: Material, bones: 
 	return skeleton
 
 
+## Adds a skinned `mesh` made on the same bones (by name) to a skeleton that
+## add_skinned made: it moves with the body, like clothes.
+static func add_on(skeleton: Skeleton3D, mesh: Mesh, material_: Material) -> MeshInstance3D:
+	var instance := add(skeleton, mesh, material_)
+	instance.skin = _skins[mesh]
+	instance.skeleton = NodePath("..")
+	return instance
+
+
 static func add(parent: Node3D, mesh: Mesh, material_: Material) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh

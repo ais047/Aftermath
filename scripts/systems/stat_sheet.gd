@@ -6,7 +6,7 @@ class_name StatSheet
 const BAR_CELLS := 10
 ## What each stat does, for tooltips.
 const ABOUT := {
-	&"aim": "Hit chance with any weapon.",
+	&"aim": "Hit chance with any weapon, how steady the gun sits, and how hard it kicks and how fast it comes back on.",
 	&"reflexes": "How fast they act on a threat, turn to face it, and get the pistol out.",
 	&"mobility": "Top speed on their feet.",
 	&"strength": "Carrying kit without slowing down, kicking doors in, holding a suspect down.",

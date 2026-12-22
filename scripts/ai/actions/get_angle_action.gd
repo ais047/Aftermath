@@ -17,7 +17,7 @@ extends AIAction
 ## MIN_TACTICS he stays where he is. Not while pinned down, in a room entry, or
 ## with an enemy in view.
 
-const SCORE := 0.56
+const SCORE := Scores.GET_ANGLE
 ## Trained operators leave a man alone in a room cleared less than this.
 const ROOM_CLEAR := 0.9
 const MIN_TACTICS := 25
@@ -55,8 +55,7 @@ func _init(p_unit: Unit) -> void:
 
 
 func score() -> float:
-	if unit.team != Unit.Team.OPERATORS or unit.data.tactics < MIN_TACTICS or unit.is_down() or unit.is_stunned() \
-			or unit.holding or unit.is_held() or unit.is_unavailable() or not unit.cqb_task.is_empty() \
+	if unit.data.tactics < MIN_TACTICS or unit.holding or unit.is_unavailable() or not unit.cqb_task.is_empty() \
 			or unit.is_pinned_down() or unit.perception.has_visible_enemy() or unit.weapon.weapon == null:
 		return 0.0
 	if unit.time >= _next_search:
@@ -126,8 +125,7 @@ func _guns_on(enemy: Unit) -> int:
 ## The best spot within his search radius that can see `enemy` (see the class
 ## notes), or INF.
 func find_spot(enemy: Unit) -> Vector3:
-	var map := unit.get_world_3d().navigation_map
-	var clearance := unit.get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	var clearance := ClearanceMap.of(unit)
 	var tactics := unit.data.tactics
 	var radius := lerpf(SEARCH_MIN, SEARCH_MAX, tactics / 100.0)
 	var target := enemy.global_position + Vector3.UP * 1.2
@@ -143,8 +141,8 @@ func find_spot(enemy: Unit) -> Vector3:
 			break
 		for k in DIRECTIONS:
 			var wanted := unit.global_position + Vector3.FORWARD.rotated(Vector3.UP, TAU * k / DIRECTIONS) * ring
-			var point := NavigationServer3D.map_get_closest_point(map, wanted)
-			if Flat.distance(point, wanted) > 0.5 or Flat.distance(point, enemy.global_position) < TOO_CLOSE:
+			var point := Nav.floor_at(unit, wanted, 0.5)
+			if point == Vector3.INF or Flat.distance(point, enemy.global_position) < TOO_CLOSE:
 				continue
 			if not unit.perception.has_line_of_sight(point + Vector3.UP * Unit.EYE_HEIGHT, target):
 				continue
@@ -154,7 +152,7 @@ func find_spot(enemy: Unit) -> Vector3:
 				continue
 			if unit.is_trained() and _in_unchecked_funnel(point, clearance):
 				continue
-			var path := NavigationServer3D.map_get_path(map, unit.global_position, point, true)
+			var path := Nav.path(unit, unit.global_position, point)
 			var walk := Flat.path_length(path)
 			if path.is_empty() or walk > radius * DETOUR:
 				continue
@@ -223,7 +221,7 @@ func _in_unchecked_funnel(point: Vector3, clearance: ClearanceMap) -> bool:
 
 ## The enemy is in a room under ROOM_CLEAR clear and he isn't in it.
 func _behind_uncleared_door(enemy: Unit) -> bool:
-	var clearance := unit.get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	var clearance := ClearanceMap.of(unit)
 	if clearance == null:
 		return false
 	var rooms := unit.get_tree().get_nodes_in_group(&"rooms")

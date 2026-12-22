@@ -1,4 +1,4 @@
-# Aftermath: agent instructions
+# Private Security: agent instructions
 
 Godot 4.7 (GDScript) isometric top-down CQB squad game. The player recruits, trains and commands operators; an AI plays the missions.
 

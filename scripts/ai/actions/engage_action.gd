@@ -23,7 +23,7 @@ extends AIAction
 ##   pushing (toward its order, or the target if it has none) instead of
 ##   stopping to trade long shots.
 
-const SCORE := 0.9
+const SCORE := Scores.ENGAGE
 ## Nobody leaves an enemy to the others who is this close (m) or aiming this
 ## near him (degrees), or for an angle less than this far (degrees) from him.
 const TOO_CLOSE := 2.5
@@ -40,6 +40,13 @@ const BLOCKED_TIME := 0.25
 const SIDESTEPS := [0.9, -0.9, 1.6, -1.6]
 ## Keep the gun on where he was for this long (s) after losing sight of him.
 const LINGER := 0.6
+## Keeping the rounds going in: a target who drops out of sight while being shot at
+## gets this long (s) more fire at where he went, if he was fired at this recently.
+## Hostiles keep spraying at where he went for longer (PRESS_HOSTILE); operators put
+## a pair or two through the cover and get on with it.
+const PRESS := 0.9
+const PRESS_HOSTILE := 1.6
+const PRESS_AFTER := 0.4
 ## A shot this long (s) hopeless: close in.
 const HOPELESS_TIME := 0.6
 ## Nearer than this (m) to the wall of a doorway into an unchecked room is in its funnel;
@@ -65,6 +72,9 @@ func _init(p_unit: Unit) -> void:
 func score() -> float:
 	# A fugitive only shoots once he has decided to fight.
 	if not unit.is_threat():
+		return 0.0
+	# Out of ammo: nothing to fight with (TakeCover gets him out of sight).
+	if unit.weapon.weapon and unit.weapon.is_dry():
 		return 0.0
 	if unit.perception.noticed():
 		return 0.0 if _keeps_his_angle() else SCORE
@@ -114,7 +124,12 @@ func tick(delta: float) -> void:
 			# Still sinking in: bring the gun round.
 			unit.look_at_point(seen.global_position)
 		elif _is_lingering() and unit.perception.contacts.has(_last_target):
-			unit.look_at_point(unit.perception.contacts[_last_target].last_position)
+			var gone: Vector3 = unit.perception.contacts[_last_target].last_position
+			unit.look_at_point(gone)
+			# He ducked while we were on him: keep putting rounds where he went.
+			if unit.time - _lost_at < _press() and unit.time - unit.weapon.last_shot_at < PRESS_AFTER + (unit.time - _lost_at) \
+					and not _last_target.is_down():
+				unit.weapon.fire_blind(gone + Vector3.UP * 1.1)
 		return
 	_last_target = target
 	_lost_at = unit.time
@@ -126,7 +141,12 @@ func tick(delta: float) -> void:
 
 
 func _is_lingering() -> bool:
-	return is_instance_valid(_last_target) and _last_target.is_threat() and unit.time - _lost_at < LINGER
+	return is_instance_valid(_last_target) and _last_target.is_threat() and unit.time - _lost_at < maxf(LINGER, _press())
+
+
+## How long (s) he keeps firing at where a target he was shooting went.
+func _press() -> float:
+	return PRESS if unit.team == Unit.Team.OPERATORS else PRESS_HOSTILE
 
 
 func exit() -> void:
@@ -178,12 +198,11 @@ func _update_sidestep(target: Unit, delta: float) -> void:
 	if side.dot(friend.global_position - unit.global_position) > 0.0:
 		side = -side
 	_blocked_for = 0.0
-	var map := unit.get_world_3d().navigation_map
 	var eye := unit.eye_position() - unit.global_position
 	for step: float in SIDESTEPS:
 		var wanted := unit.global_position + side * step
-		var point := NavigationServer3D.map_get_closest_point(map, wanted)
-		if Vector2(point.x - wanted.x, point.z - wanted.z).length() > 0.4 or unit.weapon.friend_in_line(target.global_position, point) \
+		var point := Nav.floor_at(unit, wanted)
+		if point == Vector3.INF or unit.weapon.friend_in_line(target.global_position, point) \
 				or not unit.perception.has_line_of_sight(point + eye, target.eye_position()):
 			continue
 		_sidestepping = true
@@ -220,7 +239,7 @@ func _update_closing(target: Unit) -> void:
 
 ## Where to go to get out of the doorway he's standing in, or INF if he's in none.
 func _out_of_funnel() -> Vector3:
-	var clearance := unit.get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	var clearance := ClearanceMap.of(unit)
 	if clearance == null:
 		return Vector3.INF
 	for door: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):
@@ -236,5 +255,5 @@ func _out_of_funnel() -> Vector3:
 			threat = unit.perception.noticed()
 		var toward := Flat.of(threat.global_position - door.global_position) if threat else to
 		var side := normal if toward.dot(normal) >= 0.0 else -normal
-		return NavigationServer3D.map_get_closest_point(unit.get_world_3d().navigation_map, door.global_position + side * FUNNEL_BACK)
+		return Nav.closest(unit, door.global_position + side * FUNNEL_BACK)
 	return Vector3.INF

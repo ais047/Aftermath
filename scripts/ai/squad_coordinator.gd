@@ -14,7 +14,8 @@ signal route_completed
 var members: Array[Unit] = []
 var route: Array[Vector3] = []
 var teams: Array[FireTeam] = []
-## Where each position goes in a team's file, front first.
+## Where each position goes in a team's file by default, front first
+## (GameState.by_file_order); the squad's own order is what counts.
 const FILE_ORDER := {
 	OperatorData.Position.POINT: 0, OperatorData.Position.BREACHER: 1, OperatorData.Position.RIFLEMAN: 2,
 	OperatorData.Position.MEDIC: 3, OperatorData.Position.MARKSMAN: 4,
@@ -52,17 +53,54 @@ func make_team(units: Array[Unit]) -> FireTeam:
 	while index < FireTeam.NAMES.size() - 1 and teams.any(func(t: FireTeam) -> bool: return t.name == FireTeam.NAMES[index]):
 		index += 1
 	var team := FireTeam.new(FireTeam.NAMES[index], FireTeam.COLORS[index])
-	# The point man leads and the marksman brings up the rear; the breacher is
-	# right behind the point man, to be at the door first.
+	# The file goes in squad order, which the player sets in the hub (by default
+	# the point man leads, the breacher right behind him, the marksman last:
+	# GameState.by_file_order).
 	var ordered := units.duplicate()
-	ordered.sort_custom(func(a: Unit, b: Unit) -> bool:
-		var ka: int = FILE_ORDER[a.data.position]
-		var kb: int = FILE_ORDER[b.data.position]
-		return ka < kb if ka != kb else members.find(a) < members.find(b))
+	ordered.sort_custom(func(a: Unit, b: Unit) -> bool: return members.find(a) < members.find(b))
 	for unit: Unit in ordered:
 		team.add(unit)
 	teams.append(team)
+	_carry_on(team)
 	return team
+
+
+## A team put together while its point man is on an order: the rest fall in
+## behind him on it, not stand where they were (they'd have no order of their
+## own, and an entry only takes teammates who are following).
+func _carry_on(team: FireTeam) -> void:
+	var lead := team.leader()
+	if lead == null or not lead.has_order or team.alive_members().size() < 2:
+		return
+	if lead.cqb_task.is_empty():
+		team.order(lead.order_position, lead.order_facings[0] if not lead.order_facings.is_empty() else Vector3.ZERO, false, lead.order_room, lead.order_area, lead.approach)
+		return
+	# Mid-entry: they catch up once he's through.
+	team.moving = true
+	for member in team.alive_members():
+		if member != lead and member.cqb_task.is_empty():
+			member.follow_team()
+
+
+## Splits these operators into pairs, the way the squad works by default: as
+## many pairs as there are two of them, the odd man making one a three. The men
+## go round the pairs in squad order, so every pair has one from the front of
+## the file (four men: 1 and 3 are Alpha, 2 and 4 Bravo).
+func pair_up(units: Array[Unit]) -> void:
+	var ordered: Array[Unit] = units.filter(func(unit: Unit) -> bool: return not unit.is_dead)
+	ordered.sort_custom(func(a: Unit, b: Unit) -> bool: return members.find(a) < members.find(b))
+	if ordered.is_empty():
+		return
+	# Out of the old teams first, so the new ones are named Alpha, Bravo... in turn.
+	ungroup(ordered)
+	var count := maxi(1, ordered.size() / 2)
+	var groups: Array = []
+	for i in count:
+		groups.append([] as Array[Unit])
+	for i in ordered.size():
+		groups[i % count].append(ordered[i])
+	for group: Array[Unit] in groups:
+		make_team(group)
 
 
 ## These operators join someone's team, in file right behind them. Returns the

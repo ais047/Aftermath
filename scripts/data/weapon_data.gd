@@ -1,8 +1,8 @@
 class_name WeaponData
 extends ItemData
 
-## What it fires, for how a hit on armor lands (Wounds.knock_chance): a pistol
-## round doesn't knock anyone over through a vest, buckshot and rifle rounds can.
+## What it fires: what armor stops (Wounds.stops) and how likely a chest hit is
+## to knock someone over (Wounds.knock_chance).
 enum Cartridge { PISTOL, BUCKSHOT, RIFLE }
 
 @export var damage := 25.0
@@ -17,3 +17,5 @@ enum Cartridge { PISTOL, BUCKSHOT, RIFLE }
 @export var reload_time := 2.5
 ## Seconds to bring the weapon onto a new target. Short guns are faster.
 @export var ready_time := 0.25
+## How far (radians) each shot kicks the muzzle up, before Aim (WeaponHandler).
+@export var recoil := 0.025

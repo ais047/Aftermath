@@ -19,7 +19,7 @@ func _init(p_unit: Unit) -> void:
 
 
 func score() -> float:
-	return 0.3
+	return Scores.RAMPAGE
 
 
 func enter() -> void:
@@ -62,6 +62,6 @@ func _pick_destination() -> void:
 	var box := room.get_aabb()
 	var point := Vector3(randf_range(box.position.x + 1.0, box.end.x - 1.0), 0.0,
 		randf_range(box.position.z + 1.0, box.end.z - 1.0))
-	point = NavigationServer3D.map_get_closest_point(unit.get_world_3d().navigation_map, point)
+	point = Nav.closest(unit, point)
 	unit.go_to(point)
 	_has_target = true

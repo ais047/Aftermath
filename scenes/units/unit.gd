@@ -9,6 +9,10 @@ signal died(unit: Unit, killer: Unit)
 signal custody_changed(unit: Unit)
 ## A fugitive slipped a tackle.
 signal broke_free
+## Set off for somewhere new (go_to), more than DESTINATION_STEP from where he
+## was heading. For tools/move_audit.gd.
+signal destination_changed(point: Vector3)
+const DESTINATION_STEP := 0.75
 
 enum Team { OPERATORS, HOSTILES }
 ## How a hostile behaves when it can't see anyone. GUARD holds its post;
@@ -43,6 +47,18 @@ const CROUCH_EYE_HEIGHT := 0.95
 const DOWN_EYE_HEIGHT := 0.45
 ## Tactics from which they work as a team: bounds, held doors, split angles.
 const TRAINED := 50
+## Going in quiet (a picked lock, a door eased open, no flashbang, nobody
+## inside the wiser) takes footwork and nerve a green team doesn't have: this
+## much Tactics and this level (missions behind them), for everyone on the
+## team. Below it they go in loud and announce themselves (CqbCoordinator).
+const QUIET_TACTICS := 60
+## Moving together into unchecked space: a trained man ahead of fire-team mates
+## who are coming slows to LEASH_PACE once the nearest is this far back, from
+## LEASH_LOOSE (just trained) to LEASH_TIGHT (Tactics 100), and stops at twice it.
+const LEASH_LOOSE := 6.0
+const LEASH_TIGHT := 3.5
+const LEASH_PACE := 0.35
+const QUIET_LEVEL := 3
 const UNDER_FIRE_WINDOW := 1.5
 ## Rounds coming in fade from the count over this long (s); this many still
 ## counted is heavy fire, the kind that pins a stack down (incoming_fire).
@@ -64,6 +80,8 @@ const TOOL_REACH := 3.5
 const PICK_REACH := 9.0
 ## Seconds someone stays turned away after "Flash out!".
 const BRACE_TIME := 1.6
+## Seconds with no unchecked space in sight before he picks up to open pace.
+const PACE_SETTLE := 1.0
 ## The fatal funnel: this close (m) to an open doorway into a room that isn't
 ## clear, checked this often (s), crossed at this pace (Tactics 50 to 100).
 const FUNNEL_NEAR := 1.1
@@ -76,8 +94,21 @@ const FOOTSTEP_EVERY := 0.5
 const WARN_RANGE := 12.0
 ## What they yell. Hostiles with this much Tactics keep quiet about it this often,
 ## passing it on with a look to those who can see them.
-const WARNINGS: Array[String] = ["They're here!", "Cops!", "They're coming in!", "Get ready!"]
+const WARNINGS: Array[String] = [
+	"They're here!", "Cops!", "They're coming in!", "Get ready!",
+	"Everybody up!", "We got company!", "Get down!", "Grab your stuff! Move!",
+]
 const SILENT_TACTICS := 85
+## A noise he can't place (a door going in, a bang, shots further off): "What was
+## that?", and he goes to look. He works out it's a raid this long after, from
+## the slowest (mentality 0: Composure and Tactics) to the quickest; gunfire is
+## plainer (GUNFIRE_PLAINER of the time), and each new noise while he wonders
+## takes NOISE_AGAIN off what's left.
+const REALISE_SLOW := 6.0
+const REALISE_FAST := 0.7
+const GUNFIRE_PLAINER := 0.5
+const NOISE_AGAIN := 0.5
+const WONDERING: Array[String] = ["What was that?", "The hell was that?", "You hear that?", "Yo... what was that?", "Who's there?"]
 const SILENT_CHANCE := 0.5
 const TEAM_COLORS := {
 	Team.OPERATORS: Color(0.25, 0.5, 0.85),
@@ -219,6 +250,10 @@ var _lane_wait := 0.0
 var stunned_until := -1000.0
 ## Turned away for a flashbang about to go off, until this time.
 var braced_until := -1000.0
+## A flashbang he saw coming and knew for one (react_to_flash): where it is,
+## and when it goes off. FlashReactAction runs until then.
+var flash_at := Vector3.ZERO
+var flash_due := -1000.0
 ## Hostiles: they know a raid is on (gunfire, a breach, a flashbang, they've seen
 ## one of them), not just that somebody is about.
 var raided := false
@@ -231,6 +266,15 @@ var held_by: Unit
 ## A handgun tucked in his waistband: nobody sees it, and he has no gun in his
 ## hands, until he pulls it (draw_hidden_gun). Found when he's cuffed.
 var hidden_gun: WeaponData
+## A fugitive who runs the moment he sees the squad, wherever they are
+## (FugitiveAction; the practice run's chase job).
+var runner := false
+## How he died, in a sentence ("" while alive): where he was hit, by whom and
+## with what, or what he bled out from. The diagnosis panel and the after-action
+## report show it.
+var cause_of_death := ""
+## When he'll have worked out the noise was a raid (hear_alarm); -1: not wondering.
+var _realise_at := -1.0
 ## Held down on the floor, disarmed, and since when.
 var pinned := false
 ## When he last went back for his gun after giving up (RearmAction).
@@ -303,7 +347,7 @@ func _ready() -> void:
 	if team == Team.HOSTILES and hostile_role == HostileRole.GUARD:
 		# Guards only react to fighting close by; they don't leave posts for distant shots.
 		perception.hearing_range = 12.0
-	weapon.setup(loadout.primary, loadout.secondary)
+	weapon.setup(loadout.primary, loadout.secondary, loadout.primary_mags, loadout.secondary_mags)
 	weapon.weapon_changed.connect(model.show_weapon)
 	weapon.fired.connect(model.recoil)
 	weapon.fired.connect(func(_weapon: WeaponData) -> void: last_fired = time)
@@ -319,6 +363,9 @@ func _physics_process(delta: float) -> void:
 	if custody == Custody.IN_CUSTODY:
 		_bleed(delta)
 		return
+	if _realise_at >= 0.0 and time >= _realise_at:
+		_realise_at = -1.0
+		notice_raid()
 	nerve.update(self, delta)
 	status.recover(delta, nerve.supported)
 	_update_status_label()
@@ -524,9 +571,44 @@ func tempo() -> float:
 	if posture == Posture.Kind.ACTIVE_THREAT:
 		return rush_pace()
 	var settings := Posture.settings(posture)
-	if not perception.has_threat:
+	var together := _leash()
+	if together < 1.0:
+		return settings.cautious_speed * together
+	# Open ground only once it has stayed open a moment: a gap that comes and
+	# goes as he walks shouldn't have him speed up and slow down.
+	if not perception.has_threat and perception.clear_for() > PACE_SETTLE:
 		return settings.open_speed
 	return lerpf(settings.cautious_speed, settings.open_speed, 0.5) if rehearsed else settings.cautious_speed
+
+
+## How much of his pace a trained man keeps so his fire team stays with him in
+## unchecked space: 1 with a mate close enough (or nobody coming), LEASH_PACE
+## once the nearest mate who's moving is a leash length behind, 0 at twice it.
+## Mates holding still (posted, holding a door) aren't waited for.
+func _leash() -> float:
+	if not is_trained() or fire_team == null or not _moving:
+		return 1.0
+	# Open ground: no need to keep tight.
+	if not perception.has_threat and perception.clear_for() > PACE_SETTLE:
+		return 1.0
+	var goal := nav_agent.target_position
+	var mine := Flat.distance(global_position, goal)
+	var nearest := INF
+	var coming := false
+	for mate in fire_team.members:
+		if mate == self or mate.is_dead or mate.is_unavailable():
+			continue
+		var gap := Flat.distance(mate.global_position, global_position)
+		nearest = minf(nearest, gap)
+		# Coming along behind him: moving, and further from where he's going.
+		if mate._moving and Flat.distance(mate.global_position, goal) > mine:
+			coming = true
+	if not coming:
+		return 1.0
+	var leash := lerpf(LEASH_LOOSE, LEASH_TIGHT, clampf((data.tactics - TRAINED) / float(100 - TRAINED), 0.0, 1.0))
+	if nearest <= leash:
+		return 1.0
+	return lerpf(LEASH_PACE, 0.0, clampf((nearest - leash) / leash, 0.0, 1.0))
 
 
 ## In a doorway into a room nobody has cleared yet, going through it: the fatal
@@ -543,7 +625,7 @@ func funnel_pace() -> float:
 func _find_funnel() -> bool:
 	if team != Team.OPERATORS or not _moving:
 		return false
-	var clearance := get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	var clearance := ClearanceMap.of(self)
 	for node in get_tree().get_nodes_in_group(&"doorways"):
 		var doorway := node as Doorway
 		if Flat.distance(global_position, doorway.global_position) > FUNNEL_NEAR or doorway.has_closed_door():
@@ -600,6 +682,8 @@ func go_to(point: Vector3) -> void:
 	# Somewhere else now: the door in the old path may not be in the new one.
 	if not door_job.is_empty() and nav_agent.target_position.distance_to(point) > 0.5:
 		door_job = {}
+	if not _moving or nav_agent.target_position.distance_to(point) > DESTINATION_STEP:
+		destination_changed.emit(point)
 	nav_agent.target_position = point
 	_moving = true
 
@@ -610,7 +694,7 @@ func go_to(point: Vector3) -> void:
 func floor_beside() -> Vector3:
 	var map := nav_agent.get_navigation_map()
 	var closest := NavigationServer3D.map_get_closest_point(map, global_position)
-	if Vector2(closest.x - global_position.x, closest.z - global_position.z).length() <= 0.3:
+	if Flat.distance(closest, global_position) <= 0.3:
 		return closest
 	var best := closest
 	var best_distance := INF
@@ -619,7 +703,7 @@ func floor_beside() -> Vector3:
 		for i in 16:
 			var offset := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / 16.0) * float(ring)
 			var point := NavigationServer3D.map_get_closest_point(map, global_position + offset)
-			var distance := Vector2(point.x - global_position.x, point.z - global_position.z).length()
+			var distance := Flat.distance(point, global_position)
 			if distance < best_distance and perception.has_line_of_sight(
 					global_position + knee, Vector3(point.x, global_position.y, point.z) + knee):
 				best = point
@@ -888,7 +972,7 @@ func _team_on_door(door: Door) -> bool:
 	# stack that may be standing here for the same reason.
 	if brain.current is ApprehendAction or brain.current is InvestigateAction:
 		return false
-	var cqb := get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	var cqb := CqbCoordinator.of(self)
 	return cqb != null and cqb.is_handling(door.doorway)
 
 
@@ -947,10 +1031,17 @@ func _tool_beside(kind: UtilityData.Kind, reach := TOOL_REACH) -> bool:
 		return other.global_position.distance_to(global_position) < reach and Breach.has_utility(other, kind))
 
 
+## Trained and seasoned enough to go in quiet (QUIET_TACTICS, QUIET_LEVEL).
+func can_go_quiet() -> bool:
+	return data.tactics >= QUIET_TACTICS and data.level >= QUIET_LEVEL
+
+
 func _keeping_quiet() -> bool:
+	if not can_go_quiet():
+		return false
 	if approach != Posture.Approach.AUTO:
 		return Posture.is_quiet(approach)
-	var cqb := get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	var cqb := CqbCoordinator.of(self)
 	return cqb != null and cqb.is_quiet()
 
 
@@ -982,19 +1073,58 @@ func is_braced() -> bool:
 	return time < braced_until
 
 
+## Saw a flashbang coming and knew it (Flashbang._spot): yells it, turns his
+## back on it and gets down (FlashReactAction) until it goes off at `due`.
+func react_to_flash(at: Vector3, due: float) -> void:
+	if is_dead or is_stunned():
+		return
+	flash_at = at
+	flash_due = due
+	braced_until = maxf(braced_until, due + 0.2)
+	shout("Flash!", SpeechLayer.Priority.DANGER, 1.2)
+	notice_raid()
+	brain.think_now()
+
+
 ## A hostile learns a raid is on. He shouts it to those near him, who learn it too.
+## Heard something he can't place: wonders aloud and goes to look (the contact
+## Hearing gave him), and works out it's a raid after a while (REALISE_SLOW to
+## REALISE_FAST by mentality, quicker for gunfire and for every noise after).
+func hear_alarm(gunfire := false) -> void:
+	if raided or team != Team.HOSTILES or not is_threat():
+		return
+	if _realise_at >= 0.0:
+		_realise_at = time + (_realise_at - time) * NOISE_AGAIN
+		return
+	var mind := (data.composure + data.tactics) / 200.0
+	_realise_at = time + lerpf(REALISE_SLOW, REALISE_FAST, clampf(mind, 0.0, 1.0)) * (GUNFIRE_PLAINER if gunfire else 1.0)
+	if not dormant:
+		shout(WONDERING[randi() % WONDERING.size()], SpeechLayer.Priority.SUSPECT, 1.5)
+	brain.think_now()
+
+
+## Heard something and still working out what (hear_alarm).
+func is_wondering() -> bool:
+	return _realise_at >= 0.0 and not raided
+
+
 func notice_raid() -> void:
 	if raided or team != Team.HOSTILES or not is_threat():
 		return
 	raided = true
+	_realise_at = -1.0
+	# Knowing it's a raid winds him up: shakier hands, jumpier (Nerve.on_edge).
+	nerve.on_edge()
 	brain.think_now()
 	if hostile_role != HostileRole.GUARD or training:
 		return
 	# The very best keep quiet and set up; the rest yell it, and the squad may hear.
 	var silent := data.tactics >= SILENT_TACTICS and randf() < SILENT_CHANCE
 	if not silent:
-		shout(WARNINGS[randi() % WARNINGS.size()], SpeechLayer.Priority.SUSPECT, 1.5)
-		Hearing.yell(self, Hearing.VOICE)
+		var warning := WARNINGS[randi() % WARNINGS.size()]
+		shout(warning, SpeechLayer.Priority.SUSPECT, 1.5)
+		if Hearing.yell(self, Hearing.VOICE):
+			GameAudio.hostile_shout(self, warning)
 	for mate in teammates():
 		if mate.global_position.distance_to(global_position) < WARN_RANGE \
 				and (not silent or perception.has_line_of_sight(eye_position(), mate.eye_position())):
@@ -1087,7 +1217,7 @@ func set_custody(value: Custody) -> void:
 			stop()
 			# Patted down: whatever he had tucked away is found.
 			hidden_gun = null
-			model.pose = UnitModel.Pose.HURT if wounds.is_down() else UnitModel.Pose.SURRENDER
+			model.pose = UnitModel.Pose.HURT if wounds.is_down() else UnitModel.Pose.CUFFED
 			# Out of the fight: nobody targets, hears or chases him now.
 			remove_from_group(&"units")
 			collision_layer = 0
@@ -1105,13 +1235,16 @@ func set_custody(value: Custody) -> void:
 ## Yells a line, shown over the unit for a few seconds. SpeechLayer keeps the
 ## bubbles apart and the important ones in front.
 func shout(text: String, priority := SpeechLayer.Priority.COMMAND, seconds := 2.5, voice := SpeechLayer.Voice.SHOUT) -> void:
+	# Raid warnings use Hearing.yell instead, including through fog.
+	if team == Team.HOSTILES and text not in WARNINGS and is_visible_in_tree():
+		GameAudio.hostile_shout(self, text)
 	get_tree().call_group(&"speech", &"say", self, text, TEAM_COLORS[team].lightened(0.55), priority, seconds, voice)
 
 
 ## Tells the team something (Callouts decides if and how it's said). Several
 ## calls go in one breath. `detail` fills in a name, a room or a direction.
 func call_out(calls: Array, detail := "") -> void:
-	var cqb := get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	var cqb := CqbCoordinator.of(self)
 	if cqb and team == Team.OPERATORS:
 		cqb.callouts.say(self, calls, detail, _keeping_quiet() and cqb.can_whisper())
 
@@ -1193,16 +1326,18 @@ func take_hit(amount: float, zone: Wounds.Zone, source: Unit) -> void:
 			where += Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) * randf() * lerpf(UNSEEN_SHOT_ERROR, UNSEEN_SHOT_ERROR * 0.25, data.tactics / 100.0)
 		perception.report_contact(source, where)
 	if health <= 0.0:
+		cause_of_death = _shot_dead(zone, source, struck.stopped)
 		die(source)
 	elif not story_safe and not dormant and custody != Custody.SURRENDERED:
 		status.add(Status.Kind.HIT, data)
 		var was_down := is_down()
 		var was_sitting := wounds.is_sitting()
-		if wounds.add(zone, taken, data, nerve.supported, Wounds.knock_chance(struck.stopped, cartridge, data), struck.stopped or training):
+		if wounds.add(zone, taken, data, nerve.supported, Wounds.knock_chance(cartridge, data), struck.stopped or training, struck.force):
 			if is_down():
 				_go_down()
 			elif wounds.is_sitting() and not was_sitting:
 				_sit_down(source)
+				return  # The knockdown already has its own cry.
 			else:
 				door_job = {}
 				brain.think_now()
@@ -1220,7 +1355,32 @@ func _bleed(delta: float) -> void:
 		add_to_group(&"casualties")
 	health -= wounds.bleed * delta
 	if health <= 0.0:
-		die(_shot_by if is_instance_valid(_shot_by) else null)
+		var where := wounds.summary().replace(", bleeding", "").replace("bleeding", "")
+		var by := _shot_by if is_instance_valid(_shot_by) else null
+		cause_of_death = "Bled out%s%s at %s" % [" from a %s wound" % where.replace(", ", " and ") if where else "",
+			" (hit by %s %.0f s before)" % [by.data.callsign, time - last_damaged_time] if by else "", _clock_text()]
+		die(by)
+
+
+## "Head shot by Gunman (Compact SMG) at 1:24", and so on: where the killing
+## round went, whether armor was there and didn't stop it, and whose it was.
+func _shot_dead(zone: Wounds.Zone, source: Unit, stopped: bool) -> String:
+	var what: String = ["Head shot", "Shot in the chest", "Shot in the arm", "Shot in the leg", "Shot in the hip"][zone]
+	if zone == Wounds.Zone.HEAD and loadout.helmet:
+		what += ", through the helmet"
+	elif zone == Wounds.Zone.CHEST and loadout.armor:
+		what += " past the armor" if not stopped else " (the armor took it, not enough)"
+	var by := ""
+	if source:
+		var gun: WeaponData = source.weapon.weapon if source.weapon else null
+		by = (" by his own side, %s" if not is_enemy(source) else " by %s") % source.data.callsign
+		if gun:
+			by += " (%s)" % gun.display_name
+	return "%s%s at %s" % [what, by, _clock_text()]
+
+
+func _clock_text() -> String:
+	return "%d:%02d" % [int(time) / 60, int(time) % 60]
 
 
 ## Knocked onto their backside (a chest hit that knocks the wind out, or a hip
@@ -1230,7 +1390,7 @@ func _sit_down(source: Unit) -> void:
 	stop()
 	model.sit_down(source)
 	if not is_down():
-		shout(Wounds.CRIES[Wounds.Zone.HIP] if wounds.hips else "Ugh! I'm good, I'm good...", SpeechLayer.Priority.DANGER, 1.5)
+		shout(Wounds.CRIES[Wounds.Zone.HIP] if wounds.hips else "Can't breathe!", SpeechLayer.Priority.DANGER, 1.5)
 	brain.think_now()
 
 
@@ -1261,6 +1421,16 @@ func earn(position: OperatorData.Position, amount: int) -> void:
 ## First in his team's file: the point man, whatever his position on paper.
 func on_point() -> bool:
 	return fire_team != null and fire_team.leader() == self and fire_team.alive_members().size() > 1
+
+
+## Held, stunned or down: can't do anything but that (AIAction.Needs.ACT).
+func is_incapacitated() -> bool:
+	return is_held() or is_stunned() or is_down()
+
+
+## Gave up or in cuffs: taken, whether or not he's still in play.
+func is_captive() -> bool:
+	return custody == Custody.SURRENDERED or custody == Custody.IN_CUSTODY
 
 
 ## Tied up by an enemy who has hold of him.
@@ -1392,6 +1562,8 @@ func feel(event: Nerve.Event, source: Unit = null) -> void:
 
 
 func die(killer: Unit) -> void:
+	if cause_of_death == "":
+		cause_of_death = "Killed%s at %s" % [" by " + killer.data.callsign if killer else "", _clock_text()]
 	_shake_mates(Nerve.Event.LOSS, killer)
 	is_dead = true
 	health = 0.0

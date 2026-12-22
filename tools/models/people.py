@@ -138,7 +138,8 @@ class Body:
             if k==self.skull or k>self.neck: y=s[:,:,1]; top=CHIN+TALL*.6; s[:,:,1]=np.where(y>top,top+(y-top)*.87,y); s[:,:,:3]=(s[:,:,:3]-[0,CHIN,0])*HEAD_SIZE+[0,CHIN_AT,0]      # low crowns
             else: s[:,:,1]=np.where(s[:,:,1]>1.43,1.43+(s[:,:,1]-1.43)*.62,s[:,:,1])
         s=np.concatenate(self.parts); q=np.linalg.norm(np.cross(s[:,1,:3]-s[:,0,:3],s[:,2,:3]-s[:,0,:3]),axis=1); s=s[q>1e-11]; n=s[:,:,3:6]; n=n/np.linalg.norm(n,axis=2,keepdims=True)
-        t=np.concatenate([s[:,:,:3],n,cell(s[:,:,6],len(COLOURS)),s[:,:,-4:],s[:,:,W0:-4]],2); write_glb(OUT/'characters'/(name+'.glb'),{'Body':t},palette(COLOURS,TINTED),.85,rest_bones(self.side,hand),tint=True); return len(t)
+        hair=np.concatenate([np.full(len(p),k>=self.hair) for k,p in enumerate(self.parts)])[q>1e-11]
+        t=np.concatenate([s[:,:,:3],n,cell(s[:,:,6],len(COLOURS)),s[:,:,-4:],s[:,:,W0:-4]],2); t[:,:,7]=np.where(hair[:,None]&under_helmet(s[:,:,:3]),.25,t[:,:,7]); write_glb(OUT/'characters'/(name+'.glb'),{'Body':t},palette(COLOURS,TINTED),.85,rest_bones(self.side,hand),tint=True); return len(t)
 
 GLOSS=dict(boot=.42,brown_boot=.5,belt=.45,leather=.42,hair=.62,eye=.3,white=.4,ink=.5,lips=.45,skin=.62)
 def airbrush(b):
@@ -275,6 +276,13 @@ def shoe(b,s,colour,shade,sole,shaft=.29,lace=None,big=1.):
 # --- Heads ---------------------------------------------------------------------
 
 HEAD_SIZE,CHIN_AT=1.06,1.515      # heads are built at CHIN and end up here
+# The ballistic helmet (gear.py), where the head ends up: centre, radii (x, y, z), and the
+# height of its rim by angle from the front (radians, either way round).
+HELMET=((0,1.652,.012),(.116,.13,.136),([0,.8,1.3,1.6,1.95,2.4,np.pi],[1.676,1.671,1.656,1.65,1.635,1.614,1.608]))
+def under_helmet(P):
+    """Points a helmet hides: above its rim. Hair there is marked (uv v 0.25) and not drawn
+    while one is on (tinted.gdshader hide_marked)."""
+    (_,_,cz),_,(at,rim)=HELMET; a=np.abs(np.arctan2(P[...,0],-(P[...,2]-cz))); return P[...,1]>np.interp(a,at,rim)-.004
 CHIN,TALL=1.584,.232
 # From the chin (0) to the crown (1): half width, depth in front, depth behind.
 SKULL={False:[(0,.015,.0865,-.058),(.02,.025,.0885,-.046),(.06,.0355,.0895,-.040),(.12,.0455,.0895,-.018),(.2,.0535,.0905,.01),(.3,.0595,.0915,.046),(.4,.0637,.092,.075),(.5,.0665,.0925,.091),(.6,.069,.0955,.096),(.72,.0695,.096,.096),(.82,.0625,.085,.083),(.9,.0495,.067,.064),(.96,.032,.044,.042),(1,.012,.016,.016)],

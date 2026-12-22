@@ -11,6 +11,7 @@ slot = 0
 cost = 2000
 weight = 3.6
 damage = 46.0
+recoil = 0.024
 fire_rate = 6.0
 accuracy = 0.85
 effective_range = 25.0

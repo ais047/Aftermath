@@ -7,6 +7,8 @@ extends SceneTree
 ## Store can't be cleared all the way, so the commander has to give up on it).
 ## takeover: the MOUT house; the player gives an order at once, so the AI stands
 ## down and nobody clears anything for 40 s; then Y hands it back.
+## house SIZE JOB SEED: a generated MOUT house (HouseBlueprints.Size, the
+## PracticeRun.Job index), four operators, as many people as the job brings.
 
 const LIMIT := 300.0
 
@@ -30,6 +32,15 @@ func _run() -> void:
 		var practice = load("res://scenes/mission/practice_run.gd")
 		practice.squad_size = int(args[1]) if args.size() > 1 else 4
 		practice.hostile_count = int(args[2]) if args.size() > 2 else 3
+	elif where == "house":
+		var practice = load("res://scenes/mission/practice_run.gd")
+		practice.squad_size = 4
+		practice.hostile_count = 0
+		practice.map_kind = 1
+		practice.map_size = int(args[1]) if args.size() > 1 else 1
+		practice.job = int(args[2]) if args.size() > 2 else 0
+		practice.map_seed = int(args[3]) if args.size() > 3 else 1
+		practice.seed_override = practice.map_seed
 	elif where == "solo":
 		# One operator alone on the chop shop (a squad that has lost everyone else).
 		gs.sign_contract(load("res://resources/contracts/gang_suppression.tres"))
@@ -41,14 +52,14 @@ func _run() -> void:
 	elif where == "map":
 		# A full squad on one of gang_suppression's maps (args: its index).
 		gs.sign_contract(load("res://resources/contracts/gang_suppression.tres"))
-		while gs.mission_squad().size() < gs.MAX_SQUAD_SIZE:
+		while gs.mission_squad().size() < gs.DEFAULT_SQUAD_SIZE:
 			gs.funds = 100000
 			gs.recruit()
 		var contract = load("res://resources/contracts/gang_suppression.tres")
 		scene = contract.maps[(int(args[1]) if args.size() > 1 else 0) % contract.maps.size()]
 	else:
 		gs.sign_contract(load("res://resources/contracts/county_narcotics.tres"))
-		while gs.mission_squad().size() < gs.MAX_SQUAD_SIZE:
+		while gs.mission_squad().size() < gs.DEFAULT_SQUAD_SIZE:
 			gs.funds = 100000
 			gs.recruit()
 		scene = gs.current_map()
@@ -74,6 +85,8 @@ func _run() -> void:
 				mission.coordinator.teams.size(), roundi(mission.clearance.progress() * 100.0), mission.hostiles.map(func(h): return "%s%s" % [h.global_position.snapped(Vector3.ONE), " z" if h.dormant else ""])])
 		if where == "mout" and args.size() > 3 and int(clock * 60) % 300 == 0:
 			print("  t%.0f %s teams %s" % [clock, mission.cqb.describe(), mission.coordinator.teams.map(func(t): return "%s:%s" % [t.name, t.leader().activity() if t.leader() else "-"])])
+	if where == "house":
+		print("  %s, %d people, %s" % [mission.location_name, mission.hostiles.size(), mission.hostiles.map(func(h): return "%s %s" % [h.data.callsign, "cuffed" if h.custody == 4 else "dead" if h.is_dead else str(h.custody)])])
 	var left: int = mission.alive_hostiles()
 	if not mission._finished:
 		var c = mission.commander

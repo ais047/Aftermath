@@ -24,7 +24,13 @@ enum Preset { OPERATOR, PLAIN_CLOTHES, HOSTILE, OFFICER }
 ## swaying with a hand over the eyes; REEL is doubled over a wound, on one knee if
 ## it's the leg.
 ## CLINCH: has hold of someone (GrappleAction); HELD: being held, struggling.
-enum Pose { STAND, COWER, CROUCH, SURRENDER, DOWN, HURT, DAZED, REEL, CLINCH, HELD }
+## CUFFED: in custody, kneeling with the wrists cuffed behind the back, head down.
+## Where the cuffs hold the wrists (chest space: behind the small of the back),
+## and how far each wrist is from the middle.
+const CUFFS := Vector3(0.0, 0.06, 0.16)
+const CUFF_GAP := 0.02
+
+enum Pose { STAND, COWER, CROUCH, SURRENDER, DOWN, HURT, DAZED, REEL, CLINCH, HELD, CUFFED }
 
 ## How far a foot tips as it lands and as it pushes off, and how far the toes point out (radians).
 const HEEL_STRIKE := 0.32
@@ -85,6 +91,14 @@ const OPERATOR_LOOKS: Array[String] = ["op_a", "op_b"]
 
 ## Driven by the owning unit, if any.
 var unit: Unit
+## The skin tone it was built with (a replay puppet is built with the same:
+## skin_override, used when its alpha isn't 0).
+var skin := Color.WHITE
+var skin_override := Color(0, 0, 0, 0)
+## For a figure with no unit (a replay puppet): trainer-blue guns, and where the
+## muzzle points off the aim (WeaponHandler.aim_offset, radians).
+var blue_guns := false
+var shown_aim_offset := Vector2.ZERO
 ## When >= 0, animates as if moving at this speed (scripted moves while paused).
 var forced_speed := -1.0
 ## Which way forced_speed goes, in the model's space.
@@ -114,6 +128,9 @@ var _long_gun := false
 var _slung: Node3D
 var _holstered: Node3D
 var _kit: Loadout
+## Which baked character the body is (characters/<this>), for the armor that fits it.
+var _body := ""
+var _body_material: ShaderMaterial
 ## Where in the walk cycle, 0–1, and the smoothed velocity it's walking at, in
 ## the model's space (people back up and sidestep while they aim).
 var _phase := 0.0
@@ -231,6 +248,7 @@ func build(p_preset: Preset, kit: Loadout, body_look := "") -> void:
 	_rig = FigureRig.new(self)
 	_build_body(body_look)
 	_kit = kit
+	_put_on_armor(kit)
 	var weapon: WeaponData = kit.main_weapon() if kit else null
 	if weapon:
 		_gun = _pivot(_rig.torso, Vector3(0.06, 0.4, -0.32))
@@ -257,7 +275,7 @@ func _build_body(body_look: String) -> void:
 		id = unit.data.callsign.hash()
 	elif unit == null and appearance_id >= 0:
 		id = appearance_id
-	var skin := SKIN_TONES[id % SKIN_TONES.size()]
+	var tone := SKIN_TONES[id % SKIN_TONES.size()]
 	var staged := unit == null and appearance_id >= 0
 	var look: String
 	var cast := unit != null and unit.data != null and preset == Preset.OPERATOR and not unit.data.look.is_empty()
@@ -266,7 +284,7 @@ func _build_body(body_look: String) -> void:
 	elif cast:
 		look = unit.data.look
 		if unit.data.skin >= 0:
-			skin = SKIN_TONES[unit.data.skin % SKIN_TONES.size()]
+			tone = SKIN_TONES[unit.data.skin % SKIN_TONES.size()]
 	elif preset == Preset.OPERATOR or slot >= 0:
 		look = operator_look(id, slot, staged)
 	else:
@@ -275,7 +293,10 @@ func _build_body(body_look: String) -> void:
 		if woman and look in WOMEN:
 			look += "_f"
 	if look in FAIR and not cast:
-		skin = SKIN_TONES[id % 2]
+		tone = SKIN_TONES[id % 2]
+	if skin_override.a > 0.0:
+		tone = skin_override
+	skin = tone
 	look = "characters/" + look
 	_dice.seed = id
 	_own = Vector3(_dice.randf_range(-1.0, 1.0), _dice.randf_range(-1.0, 1.0), _dice.randf_range(-1.0, 1.0))
@@ -284,7 +305,34 @@ func _build_body(body_look: String) -> void:
 		_rig.hand_size = HANDS_WOMAN
 	else:
 		_rig.shoulder_at = SHOULDER_MAN
-	_rig.dress(self, BakedModel.parts(look)["Body"], BakedModel.material(look, skin, BAKED_SKIN))
+	_body = look.trim_prefix("characters/")
+	_body_material = BakedModel.material(look, tone, BAKED_SKIN)
+	_rig.dress(self, BakedModel.parts(look)["Body"], _body_material)
+
+
+## Body armor and helmet over the clothes (tools/models/gear.py): a vest made to
+## fit this look, a helmet for a man's or a woman's head. Skinned to the same
+## bones, so they move with the body. Training kit is armor too.
+func _put_on_armor(kit: Loadout) -> void:
+	if kit == null:
+		return
+	var woman := _body.ends_with("_f")
+	if kit.armor:
+		_wear("characters/gear/%s_%s" % [_body, kit.armor.id])
+	if kit.helmet:
+		# The hair it covers isn't drawn (tools/models/people.py under_helmet).
+		_body_material.set_shader_parameter(&"hide_marked", true)
+		_wear("characters/gear/%s%s" % [kit.helmet.id, "_f" if woman else ""])
+
+
+func _wear(path: String) -> void:
+	if not ResourceLoader.exists("res://assets/models/%s.glb" % path):
+		return
+	_rig.wear(BakedModel.parts(path)["Gear"], BakedModel.material(path, Color.WHITE, BAKED_SKIN))
+
+
+func uses_female_voice() -> bool:
+	return _body.ends_with("_f")
 
 
 ## Shared by the dressed figure and its dialogue portrait.
@@ -379,6 +427,11 @@ func _spring(delta: float) -> void:
 
 
 ## A shot: the gun comes back and up (WeaponHandler.fired).
+## The aim's real wander and kick (WeaponHandler.aim_offset) shown on the gun, a
+## little larger so it reads from the camera's height.
+const AIM_SHOWN := 1.5
+
+
 func recoil(weapon: WeaponData) -> void:
 	_kick_speed += 26.0 if weapon.id == &"shotgun" else 13.0 if weapon.slot == ItemData.Slot.SECONDARY else 10.0
 
@@ -436,7 +489,7 @@ func _move_joints(delta: float) -> void:
 	var sitting := _sitting()
 	if sitting:
 		kneeling = false
-	var showing: int = pose if kneeling or pose in [Pose.COWER, Pose.SURRENDER, Pose.DAZED, Pose.REEL, Pose.CLINCH, Pose.HELD] else Pose.STAND
+	var showing: int = pose if kneeling or pose in [Pose.COWER, Pose.SURRENDER, Pose.CUFFED, Pose.DAZED, Pose.REEL, Pose.CLINCH, Pose.HELD] else Pose.STAND
 	if sitting:
 		showing += SITTING_SHOWN
 	if showing != _shown:
@@ -483,7 +536,7 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 		_pose_cower()
 		return
 	if _gun:
-		_gun.visible = pose != Pose.SURRENDER and (pose != Pose.HURT or _fall < 0.5)
+		_gun.visible = pose != Pose.SURRENDER and pose != Pose.CUFFED and (pose != Pose.HURT or _fall < 0.5)
 	var breath := sin(_time * (1.7 + _own.x * 0.2) + _own.y * 9.0)
 	if pose == Pose.SURRENDER:
 		if _sitting():
@@ -498,6 +551,9 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 			var side := FigureRig.side_of(i)
 			_rig.hold(i, Vector3(side * 0.06, 0.83, 0.03), FigureRig.hand_way(i, Vector3(-side, 0.35, 0.25), Vector3(0, -0.75, -0.5)), 0.0, Vector3(side, 0.1, -0.25))
 			_rig.close_hand(i, FigureRig.Grip.FLAT, 0.3)
+		return
+	if pose == Pose.CUFFED:
+		_pose_cuffed(breath)
 		return
 	var speed := _gait.length()
 	var stride := clampf(speed / 3.0, 0.0, 1.0)
@@ -912,7 +968,7 @@ func _pose_rising() -> void:
 	var upright := _joints_now()
 	var along := 1.0 - _fall
 	if _gun:
-		_gun.visible = pose != Pose.SURRENDER and along > 0.5
+		_gun.visible = pose != Pose.SURRENDER and pose != Pose.CUFFED and along > 0.5
 	if along >= ON_A_KNEE:
 		_pose_on_a_knee(upright)
 		var knee := _joints_now()
@@ -1017,6 +1073,24 @@ func sit_down(source: Unit) -> void:
 		_jolt_speed += Vector3.UP.cross(push.normalized()) * 3.0
 
 
+## Kneeling, wrists together at the small of the back (the cuffs), shoulders
+## pulled back, head down.
+func _pose_cuffed(breath: float) -> void:
+	if _sitting():
+		_pose_seated()
+	else:
+		_pose_kneel()
+	_rig.torso.rotation = Vector3(0.12 + breath * 0.015, 0.0, 0.0)
+	_rig.settle_spine()
+	_rig.head.rotation = Vector3(0.32, 0, 0)
+	for i in 2:
+		var side := FigureRig.side_of(i)
+		# Fingers down and across, palms out the back; elbows out behind.
+		_rig.hold(i, CUFFS + Vector3(side * CUFF_GAP, 0.0, 0.0),
+			FigureRig.hand_way(i, Vector3(-side * 0.4, -0.9, 0.1), Vector3(side * 0.2, 0.0, 1.0)), 0.0, Vector3(side, 0.0, 0.8))
+		_rig.close_hand(i, FigureRig.Grip.RELAXED, 0.6)
+
+
 func _pose_kneel() -> void:
 	_feet_placed = false
 	_height = 0.0
@@ -1078,8 +1152,10 @@ func _hold_gun(breath: float) -> void:
 	# Swings a little with the steps when it isn't up, and never sits dead still.
 	var slack := lerpf(0.25, 1.0, lower) * stride
 	var sway := Vector3(sin(_phase * TAU) * 0.018 * slack, -absf(cos(_phase * TAU)) * 0.014 * slack + breath * 0.002, 0.0)
-	var turned := Basis.from_euler(Vector3(-lower * LOW_READY * (1.0 - _tuck) + HIGH_READY * _tuck + _kick * (0.1 if _long_gun else 0.3) + breath * 0.004,
-			sin(_phase * TAU) * 0.07 * slack, sin(_phase * TAU) * 0.05 * slack))
+	# Up on a target, the muzzle wanders and kicks as it really does (WeaponHandler.aim_offset).
+	var off := (unit.weapon.aim_offset() if unit else shown_aim_offset) * AIM_SHOWN * _raise * (1.0 - _tuck)
+	var turned := Basis.from_euler(Vector3(-lower * LOW_READY * (1.0 - _tuck) + HIGH_READY * _tuck + _kick * (0.1 if _long_gun else 0.3) + breath * 0.004 + off.y,
+			sin(_phase * TAU) * 0.07 * slack - off.x, sin(_phase * TAU) * 0.05 * slack))
 	var run := clampf((_gait.length() - 2.3) / 1.5, 0.0, 1.0) * lower * (1.0 - _tuck)
 	if _long_gun:
 		# Muzzle down it lies across the body; running, it comes up flatter.
@@ -1191,9 +1267,9 @@ func drop_guns() -> void:
 ## id). Returns true for a long gun (support hand forward on the handguard).
 func _build_gun(parent: Node3D, weapon: WeaponData) -> bool:
 	var parts := BakedModel.parts("weapons/" + weapon.id)
-	BakedModel.add(parent, parts["Gun"], _blue_gun() if unit and unit.training else null)
+	BakedModel.add(parent, parts["Gun"], _blue_gun() if blue_guns or unit and unit.training else null)
 	if _kit and _kit.is_suppressed(weapon.slot) and parts.has("Suppressor"):
-		BakedModel.add(parent, parts["Suppressor"], _blue_gun() if unit and unit.training else null)
+		BakedModel.add(parent, parts["Suppressor"], _blue_gun() if blue_guns or unit and unit.training else null)
 	return weapon.slot == ItemData.Slot.PRIMARY
 
 

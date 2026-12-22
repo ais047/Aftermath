@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Aftermath from the project root.
+# Run Private Security from the project root.
 #
 #   ./run.sh                 play the game (starts at the title page)
 #   ./run.sh mission         jump straight into the test mission

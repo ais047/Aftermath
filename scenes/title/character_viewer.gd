@@ -3,15 +3,15 @@ extends ColorRect
 
 const CAST := [
 	[StoryText.PLAYER_FULL_NAME, "Company founder", "plain",
-		"Six months after leaving the NIA, John was back in Ashford raising his family. Now he brings in contracts and commands the company from the other end of the radio."],
+		"John left the NIA for school runs and family dinners in Ashford. Six months later he was calling old contacts to find work for a team of his own."],
 	[StoryText.ADVISOR, "Company advisor", "ray",
-		"Ray was John’s team sergeant. His knees have taken him out of the field, but he still knows who to hire, what to pack and when a team needs another week of training."],
+		"Ray was John's team sergeant until his knees gave out. He can still tell which recruit will quit by watching who helps put the kit away."],
 	[StoryText.OFFICER, "Ashford school resource officer", "officer",
-		"Kemp is the officer on duty at Ashford Elementary. When shots break out, he calls for county backup from behind his cruiser."],
-	[StoryText.SHERIFF, "County sheriff", "haskins",
-		"A career cop, Haskins inherits a department shaken by the Ashford response. He brings in outside help while he works to put the county back on its feet."],
-	["Lena Park", "Planned recruit", "lena_f",
-		"Lena took over as team sergeant after Ray stepped aside. John remembers her steady hands and dry wit. She has a knack for staying composed with a camera in her face, too."],
+		"Kemp knows every classroom at Ashford Elementary. When the shooting starts, he stays behind his cruiser, asking dispatch how far out the deputies are."],
+	[StoryText.SHERIFF, "Harlow County sheriff", "haskins",
+		"After twenty-two years on patrol, Haskins picked a hard week to become sheriff. His deputies are stretched thin and he needs John to take the calls they can't."],
+	["Lena Park", "Former team sergeant", "lena_f",
+		"Lena took over the team from Ray. John remembers her talking a nervous rookie through his first briefing, then taking the heat from the cameras herself."],
 ]
 const SQUAD_BIOS := [
 	["Point", "First through the MOUT course. The point operator sets the pace for the teammates following through the house."],
@@ -47,10 +47,16 @@ func _ready() -> void:
 		_selector.add_separator("Company roster")
 		for op in GameState.roster:
 			var id := op.callsign.hash()
-			var look := UnitModel.operator_look(id)
-			var bio := "%s serves as a %s. Missions completed: %d. Current status: %s." % [
-				op.callsign, OperatorData.Position.keys()[op.position].to_lower(), op.missions, op.status_name()]
-			_add_profile(op.callsign, GameState.company_name, bio, look, DialogBox.OPERATOR_PORTRAITS[look], id, op.loadout)
+			var look := op.look if DialogBox.OPERATOR_PORTRAITS.has(op.look) else UnitModel.operator_look(id)
+			var person := RecruitPool.character(op.character_id)
+			var bio: String = person.get("bio", op.bio)
+			var role: String = OperatorData.Position.keys()[op.position].capitalize()
+			if not bio.is_empty():
+				bio += "\n"
+			bio += "%s · %d missions · %s" % [role, op.missions, op.status_name()]
+			var title := op.full_name if not op.full_name.is_empty() else GameState.company_name
+			_add_profile(op.callsign, title, bio, look, DialogBox.OPERATOR_PORTRAITS[look],
+				op.skin if op.skin >= 0 else id, op.loadout)
 	_selector.select(1)
 	_select(1)
 	_selector.grab_focus()

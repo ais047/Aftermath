@@ -6,11 +6,12 @@ extends AIAction
 
 func _init(p_unit: Unit) -> void:
 	super(p_unit)
+	needs = Needs.NOTHING
 	label = "Hold"
 
 
 func score() -> float:
-	return 0.1
+	return Scores.HOLD
 
 
 func enter() -> void:

@@ -1,6 +1,7 @@
 extends SceneTree
 ## Positions do something you can see, and the player picks whole teams:
-## - the point man leads the file and the marksman brings up the rear
+## - the point man leads the file and the marksman brings up the rear (squad order,
+##   seated by job; the player can move them)
 ## - the breacher gets the door, and practice makes him quicker
 ## - the medic gets a downed teammate back up, and earns medic XP for it
 ## - a practised marksman hits more often far off; a practised point man reacts sooner
@@ -26,14 +27,21 @@ func _run() -> void:
 	gs.sign_contract(load("res://resources/contracts/gang_suppression.tres"))
 	while gs.roster.size() < 4:
 		gs.roster.append(gs._generate_unique(Progression.recruit_quality(gs.rng, gs.tier)))
-	# Jobs in an order the file has to fix: marksman first on the roster, point man last.
+	# Picked in an order the file has to fix: marksman first, point man last.
+	# Joining the squad seats each by his job; the player can then move them.
 	var jobs := [P.MARKSMAN, P.MEDIC, P.BREACHER, P.POINT]
 	gs.squad.clear()
 	for i in 4:
 		var op = gs.roster[i]
 		op.position = jobs[i]
 		op.position_xp = {}
-		gs.squad.append(op)
+		gs.toggle_squad(op)
+	_expect(gs.squad.map(func(o): return o.position) == [P.POINT, P.BREACHER, P.MEDIC, P.MARKSMAN], "joining seats them by job")
+	var last = gs.squad[3]
+	gs.move_in_squad(last, -1)
+	_expect(gs.squad[2] == last, "moved up a place")
+	gs.move_in_squad(last, 1)
+	_expect(gs.squad[3] == last, "and back")
 	var mission = load("res://scenes/mission/maps/gang_bar.tscn").instantiate()
 	root.add_child(mission)
 	await mission.started

@@ -6,11 +6,12 @@ extends AIAction
 
 func _init(p_unit: Unit) -> void:
 	super(p_unit)
+	needs = Needs.NOTHING
 	label = "Freaking out"
 
 
 func score() -> float:
-	return 2.2 if unit.is_down() and unit.custody != Unit.Custody.SURRENDERED else 0.0
+	return Scores.DOWNED if unit.is_down() and unit.custody != Unit.Custody.SURRENDERED else 0.0
 
 
 func enter() -> void:
@@ -30,7 +31,7 @@ func tick(_delta: float) -> void:
 
 
 func exit() -> void:
-	if unit.is_dead or unit.custody == Unit.Custody.SURRENDERED or unit.custody == Unit.Custody.IN_CUSTODY:
+	if unit.is_dead or unit.is_captive():
 		return
 	_stand()
 

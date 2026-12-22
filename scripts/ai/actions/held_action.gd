@@ -6,11 +6,12 @@ extends AIAction
 
 func _init(p_unit: Unit) -> void:
 	super(p_unit)
+	needs = Needs.NOTHING
 	label = "Held"
 
 
 func score() -> float:
-	return 2.5 if unit.is_held() else 0.0
+	return Scores.HELD if unit.is_held() else 0.0
 
 
 func enter() -> void:
@@ -28,7 +29,7 @@ func tick(_delta: float) -> void:
 
 func exit() -> void:
 	unit.clear_look()
-	if unit.custody == Unit.Custody.SURRENDERED or unit.custody == Unit.Custody.IN_CUSTODY:
-		unit.model.pose = UnitModel.Pose.SURRENDER
+	if unit.is_captive():
+		unit.model.pose = UnitModel.Pose.CUFFED if unit.custody == Unit.Custody.IN_CUSTODY else UnitModel.Pose.SURRENDER
 	else:
 		unit.model.pose = UnitModel.Pose.CROUCH if unit.crouching else UnitModel.Pose.STAND

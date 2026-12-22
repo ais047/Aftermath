@@ -7,6 +7,8 @@ const HUB_SCENE := "res://scenes/hub/hub.tscn"
 const MOUT_SCENE := "res://scenes/mission/maps/mout_house.tscn"
 const MENU_WIDTH := 620.0
 const QUIET := Color(0.68, 0.72, 0.78)
+## Replays listed on the Replays page, newest first.
+const REPLAYS_SHOWN := 8
 
 ## The one page on show: the main menu, a slot list, settings or a question.
 var _page: VBoxContainer
@@ -35,7 +37,7 @@ func _ready() -> void:
 	column.offset_left = 110.0
 	column.offset_right = 110.0 + MENU_WIDTH
 	column.alignment = BoxContainer.ALIGNMENT_CENTER
-	var title := _label("AFTERMATH", 92)
+	var title := _label(str(ProjectSettings.get_setting("application/config/name")).to_upper(), 64)
 	title.add_theme_constant_override(&"line_spacing", 0)
 	column.add_child(title)
 	_page = VBoxContainer.new()
@@ -72,7 +74,8 @@ func _show_main(note := "") -> void:
 	_button("Settings", _show_settings)
 	_button("Character viewer", func() -> void: get_tree().change_scene_to_file("res://scenes/title/character_viewer.tscn"))
 	_button("MOUT diagnosis test", func() -> void: get_tree().change_scene_to_file(MOUT_SCENE))
-	_button("Quit", func() -> void: get_tree().quit())
+	_button("Replays", _show_replays)
+	_button("Quit", GameAudio.quit_game)
 	_text(note)
 	(start if resume.disabled else resume).grab_focus()
 
@@ -94,6 +97,30 @@ func _show_save(note := "") -> void:
 	_text(note if not note.is_empty() else "The game also saves itself at the base.")
 
 
+## The newest saved replays (Replay.list); one opens in its level.
+func _show_replays() -> void:
+	_open("Replays", _show_main)
+	var all := Replay.list()
+	for entry: Dictionary in all.slice(0, REPLAYS_SHOWN):
+		var meta: Dictionary = entry.meta
+		var notes := FileAccess.file_exists(Replay.folder().path_join(String(entry.id) + ".notes.json"))
+		var button := _button("%s  ·  %s  ·  %s%s" % [meta.get("date", "?"), meta.get("title", "Mission"),
+			Replay.clock(float(meta.get("duration", 0.0))), "  ·  notes" if notes else ""], _watch.bind(String(entry.id)))
+		button.add_theme_font_size_override(&"font_size", 18)
+	_button("Back", _show_main).grab_focus()
+	_text("No replays yet: every mission is recorded." if all.is_empty() else "Saved in %s (with a write-up of each, notes and all)." % Replay.folder())
+
+
+func _watch(id: String) -> void:
+	var replay := Replay.load_id(id)
+	if replay == null:
+		_show_replays()
+		return
+	Replay.watching = replay
+	Replay.return_scene = scene_file_path
+	get_tree().change_scene_to_file(String(replay.meta.scene))
+
+
 func _show_settings() -> void:
 	_open("Settings", _show_main)
 	_check("Fullscreen", &"fullscreen")
@@ -112,13 +139,19 @@ func _show_settings() -> void:
 	speed.value = Settings.option(&"pan_speed")
 	speed.value_changed.connect(func(value: float) -> void: Settings.set_option(&"pan_speed", value))
 	_row("Camera speed (WASD)", speed)
+	_volume_row("Volume", &"volume")
+	_volume_row("Music", &"music")
+	_volume_row("Voices", &"voices")
+	_button("Back", _show_main).grab_focus()
+
+
+func _volume_row(label: String, key: StringName) -> void:
 	var volume := HSlider.new()
 	volume.max_value = 1.0
 	volume.step = 0.05
-	volume.value = Settings.option(&"volume")
-	volume.value_changed.connect(func(value: float) -> void: Settings.set_option(&"volume", value))
-	_row("Volume", volume)
-	_button("Back", _show_main).grab_focus()
+	volume.value = Settings.option(key)
+	volume.value_changed.connect(func(value: float) -> void: Settings.set_option(key, value))
+	_row(label, volume)
 
 
 ## Asks before something that can't be undone. `back` is where No leads.

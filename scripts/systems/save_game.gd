@@ -117,6 +117,8 @@ static func capture() -> Dictionary:
 		"roster": gs.roster.map(_capture_operator),
 		"armory": gs.armory,
 		"squad": _indices(gs.squad),
+		# Older saves kept the squad in the order it was picked; it's the file now.
+		"squad_ordered": true,
 		"last_result_summary": gs.last_result_summary,
 		# As text: JSON numbers can't hold 64 bits.
 		"rng_seed": str(gs.rng.seed),
@@ -163,6 +165,8 @@ static func apply(data: Dictionary) -> void:
 			if id not in gs.armory:
 				gs.armory.append(id)
 	gs.squad.assign(_operators_at(_array(data, "squad")))
+	if not data.get("squad_ordered", false):
+		gs.squad.assign(GameState.by_file_order(gs.squad))
 	gs.last_result_summary = _string(data, "last_result_summary")
 	gs.rng.seed = _string(data, "rng_seed", str(gs.rng.seed)).to_int()
 	gs.rng.state = _string(data, "rng_state", str(gs.rng.state)).to_int()
@@ -211,6 +215,7 @@ static func _capture_operator(op: OperatorData) -> Dictionary:
 		"helmet": kit.helmet.id if kit.helmet else &"",
 		"utility": kit.utility.map(func(item: UtilityData) -> StringName: return item.id),
 		"attachments": kit.attachments.keys().map(func(slot: int) -> Array: return [slot, kit.attachments[slot]]),
+		"mags": [kit.primary_mags, kit.secondary_mags],
 	}
 
 
@@ -257,6 +262,10 @@ static func _restore_operator(saved: Dictionary) -> OperatorData:
 				if id is String and ItemCatalog.get_item(StringName(id)) is AttachmentData:
 					ids.append(StringName(id))
 			op.loadout.attachments[int(pair[0])] = ids
+	var mags := _array(saved, "mags")
+	if mags.size() == 2:
+		op.loadout.primary_mags = clampi(int(mags[0]), 0, Loadout.MAX_MAGS)
+		op.loadout.secondary_mags = clampi(int(mags[1]), 0, Loadout.MAX_MAGS)
 	return op
 
 

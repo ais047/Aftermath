@@ -11,8 +11,10 @@ extends Node
 ## 3. Everything cleared and someone's still out there: the squad is told where
 ##    they are (as the old autoplay hunt did) and goes after them.
 ##
-## A squad of five or more is split into two teams at the start, so two rooms
-## go at once. The player can take over at any time: any order they give puts
+## The squad works in pairs (SquadCoordinator.pair_up), so several rooms go at
+## once and nobody moves alone. A man left on his own (his partner down, or left
+## behind wounded) links up with the nearest other loner, or falls in with the
+## nearest team: hasty pairs, made on the fly. The player can take over at any time: any order they give puts
 ## the commander on hold ("You have command"), and Y hands command back (or
 ## takes it). [ and ] change the game speed for watching.
 
@@ -26,8 +28,9 @@ const IDLE_FOR := 0.6
 const FRESH := 20.0
 ## Everything cleared: everyone still out there is shared this often (s).
 const HUNT_EVERY := 5.0
-## Squads this big are split into two teams.
-const SPLIT_AT := 5
+## A loner would rather pair with another loner than join a team this much (m)
+## nearer by path.
+const PAIR_FIRST := 8.0
 ## Searching with every room clear: an unchecked point this close (m) to one
 ## already gone to doesn't count again.
 const SEARCH_TRIED := 3.0
@@ -66,13 +69,7 @@ func setup(mission: Node3D) -> void:
 	_clearance = mission.clearance
 	_rooms = get_tree().get_nodes_in_group(&"rooms")
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	if _coordinator.teams.size() == 1 and _coordinator.teams[0].alive_members().size() >= SPLIT_AT:
-		var team: FireTeam = _coordinator.teams[0]
-		var second: Array[Unit] = []
-		for i in team.members.size():
-			if i % 2 == 1:
-				second.append(team.members[i])
-		_coordinator.make_team(second)
+	_coordinator.pair_up(_coordinator.members)
 
 
 func _exit_tree() -> void:
@@ -119,6 +116,9 @@ func _set_speed(index: int) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Staging (or any pause): no orders till the squad is out and the teams set.
+	if get_tree().paused:
+		return
 	_clock += delta
 	if not active or _mission._finished or _clock < _next_think:
 		return
@@ -139,6 +139,7 @@ func _physics_process(delta: float) -> void:
 			_coordinator.ungroup(stuck)
 			for member in stuck:
 				member.clear_orders()
+	_link_up()
 	for team: FireTeam in _coordinator.teams:
 		var lead := team.leader()
 		if lead == null:
@@ -156,12 +157,94 @@ func _physics_process(delta: float) -> void:
 		_next_job(team, job)
 
 
-## Nobody moving on an order, nobody in a room entry, nobody in a fight.
+## Nobody works alone. A man on his own (no team, or the only one left standing
+## in his) who isn't in a fight or already through a door drops what he's on (an
+## order his partner was leading, a stack he'd go in on alone) and links up with
+## the nearest other man on his own, and
+## the two make a hasty pair; with nobody like that nearer (PAIR_FIRST), he falls
+## in at the back of the nearest team (in the middle of an entry, they take him
+## along on their next move).
+func _link_up() -> void:
+	var loners: Array[Unit] = []
+	for unit: Unit in _mission.operators:
+		if unit.is_dead or unit.wounds.hips > 0 or not _free(unit):
+			continue
+		if unit.fire_team == null or unit.fire_team.alive_members().size() == 1:
+			loners.append(unit)
+	while not loners.is_empty():
+		var unit: Unit = loners.pop_front()
+		var map := unit.get_world_3d().navigation_map
+		var partner: Unit = null
+		var best := INF
+		for other: Unit in loners:
+			var distance := _path_length(map, unit.global_position, other.global_position) - PAIR_FIRST
+			if distance < best:
+				best = distance
+				partner = other
+		var join: FireTeam = null
+		for team: FireTeam in _coordinator.teams:
+			var mates := team.alive_members()
+			if mates.size() < 2 or unit in mates:
+				continue
+			var distance := _path_length(map, unit.global_position, mates.back().global_position)
+			if distance < best:
+				best = distance
+				partner = null
+				join = team
+		if partner:
+			loners.erase(partner)
+			_stand_by(unit)
+			_stand_by(partner)
+			_forget(unit.fire_team)
+			_forget(partner.fire_team)
+			_coordinator.make_team([unit, partner] as Array[Unit])
+			# The one further back in the squad's order says he's with the other.
+			var follower := partner if _coordinator.members.find(partner) > _coordinator.members.find(unit) else unit
+			follower.call_out([Callouts.Call.LINKING_UP])
+			ReplayRecorder.note("%s on his own: paired up with %s" % [unit.data.callsign, partner.data.callsign], unit)
+		elif join:
+			_stand_by(unit)
+			_forget(unit.fire_team)
+			_coordinator.ungroup([unit] as Array[Unit])
+			join.add(unit)
+			if join.moving:
+				unit.follow_team()
+			unit.call_out([Callouts.Call.LINKING_UP])
+			ReplayRecorder.note("%s on his own: joined %s" % [unit.data.callsign, join.name], unit)
+
+
+## Free to link up: no fight, no arrest on hand, and not through a door (only
+## stacked on one, or not at one at all).
+func _free(unit: Unit) -> bool:
+	return (unit.cqb_task.is_empty() or unit.cqb_task.get("kind") == "stack") and not unit.perception.has_visible_enemy() \
+			and not unit.is_unavailable() and not ApprehendAction.unfinished(unit)
+
+
+## A loner drops the order (and the stack) he'd carry out alone.
+func _stand_by(unit: Unit) -> void:
+	if unit.fire_team:
+		unit.fire_team.halt()
+	if unit.has_order or not unit.cqb_task.is_empty():
+		unit.clear_orders()
+		unit.order_room = null
+		unit.order_area = Vector3.INF
+
+
+## A team broken up to make a hasty pair: its job (and the room it was on) goes.
+func _forget(team: FireTeam) -> void:
+	if team:
+		_jobs.erase(team)
+
+
+## Nobody moving on an order, nobody in a room entry, nobody in a fight, and
+## nobody with a man on his knees still to cuff (sent on, he'd leave him there
+## and walk back for him later).
 func _idle(team: FireTeam) -> bool:
 	if team.moving:
 		return false
 	for member in team.alive_members():
-		if member.has_order or not member.cqb_task.is_empty() or member.perception.has_visible_enemy() or member.is_unavailable():
+		if member.has_order or not member.cqb_task.is_empty() or member.perception.has_visible_enemy() or member.is_unavailable() \
+				or ApprehendAction.unfinished(member):
 			return false
 	return true
 
@@ -190,7 +273,7 @@ func _next_job(team: FireTeam, job: Dictionary) -> void:
 			best = hostile
 			best_distance = distance
 	if best:
-		var spot := NavigationServer3D.map_get_closest_point(map, _freshest(best).last_position)
+		var spot := Nav.closest(lead, _freshest(best).last_position)
 		var room := Room.find_at(_rooms, spot + Vector3.UP * 0.2)
 		_order(team, spot, room if room and not room.hallway else null, job)
 		return
@@ -268,6 +351,8 @@ func _order(team: FireTeam, point: Vector3, room: Room, job: Dictionary) -> void
 	team.nearest_first(point)
 	var area := point if room and room.hallway else Vector3.INF
 	team.order(point, facing, false, room, area, _mission.squad_command.manner)
+	ReplayRecorder.note("AI: %s (%s) %s" % [team.name, ", ".join(team.alive_members().map(func(m: Unit) -> String: return m.data.callsign)),
+		("to clear " + (room.display_name if room.display_name else room.name)) if room else "to %s" % ("the hallway" if area != Vector3.INF else "a spot")], lead)
 	job.room = room
 	job.at = _clock
 	job.idle = -1.0
@@ -280,7 +365,7 @@ func _known_hostiles() -> Array[Unit]:
 	var result: Array[Unit] = []
 	for hostile: Unit in _mission.hostiles:
 		if not is_instance_valid(hostile) or not hostile.in_play() or hostile.is_down() \
-				or hostile.custody == Unit.Custody.SURRENDERED or hostile.custody == Unit.Custody.IN_CUSTODY:
+				or hostile.is_captive():
 			continue
 		if _freshest(hostile) != null:
 			result.append(hostile)

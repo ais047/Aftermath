@@ -5,7 +5,7 @@ extends SceneTree
 
 ## What has to be heard, in this order (parts of lines).
 const WANTED := {
-	"locked": ["Checking the door", "Locked!", "Prying it", "Flash out", "bedroom clear!"],
+	"locked": ["Checking the door", "It's locked.", "Prying it", "Flash out", "bedroom clear!"],
 	"unlocked": ["Checking the door", "Unlocked! Kicking it", "Flash out", "bedroom clear!"],
 	"quiet": ["Checking the door...", "It's locked.", "Picking it", "bedroom clear."],
 	"nopicks": ["Checking the door...", "It's locked. No picks", "pry it", "Flash out", "bedroom clear!"],
@@ -41,6 +41,8 @@ func _run() -> void:
 	var door = mission.get_node("Level/Doorways/Yard")
 	for member in mission.operators:
 		member.data.tactics = 80
+		# Seasoned enough to go in quiet (Unit.QUIET_LEVEL).
+		member.data.level = maxi(member.data.level, 3)
 		member.loadout.primary = load("res://resources/items/smg.tres")
 		member.loadout.utility.clear()
 		member.loadout.utility.append(load("res://resources/items/flashbang.tres"))
@@ -77,9 +79,11 @@ func _run() -> void:
 			print("WRONG: nobody said '%s' in its turn" % want)
 		else:
 			from = at
-	if mode == "alone" and not ear.heard.is_empty():
+	# Announcing themselves at the door is for the people inside, not the team.
+	var team_talk := ear.heard.filter(func(line: Array) -> bool: return not "coming in!" in line[2])
+	if mode == "alone" and not team_talk.is_empty():
 		ok = false
-		print("WRONG: he's talking to himself")
+		print("WRONG: he's talking to himself: %s" % [ear.heard])
 	var busiest := 0
 	for line in ear.heard:
 		busiest = maxi(busiest, ear.heard.filter(func(l): return l[0] >= line[0] and l[0] < line[0] + 120).size())

@@ -54,12 +54,22 @@ func _run() -> void:
 	print("heard a step: plan %s, doing %s, raided %s" % [_mind.NAMES[guard.brain.mind.plan], guard.brain.current_label(), guard.raided])
 	_expect(not guard.raided, "a step isn't a raid")
 	_expect(guard.perception.latest_unseen_contact() != null, "he knows somebody is about")
-	# A door kicked in: now he knows. A clever one sets up on his door.
+	# A door kicked in: "What was that?", and a sharp one works it out in a second
+	# or so. A clever one then sets up on his door.
 	guard.data.tactics = 95
+	guard.data.composure = 95
 	guard.data.level = 9
 	guard.brain.mind.drop()
 	_hearing.noise(op, 200.0)
-	_expect(guard.raided, "a breach tells him it's a raid")
+	_expect(not guard.raided and guard.is_wondering(), "a breach makes him wonder first")
+	var realised := -1
+	for i in 120:
+		await physics_frame
+		if guard.raided:
+			realised = i
+			break
+	print("worked out it's a raid after %.1f s" % (realised / 60.0))
+	_expect(realised >= 0, "a sharp one soon works out it's a raid")
 	var spot := Vector3.INF
 	for i in 240:
 		await physics_frame

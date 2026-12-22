@@ -3,9 +3,18 @@ extends RefCounted
 ## One thing a unit can decide to do. UnitBrain asks every action for a score
 ## (0–1) and runs the highest. Subclass this and override what you need.
 
+## What the unit must be able to do for score() to be asked at all: UnitBrain
+## scores the action 0 otherwise, so no action repeats the check.
+## - NOTHING: asked whatever state he's in (being held, down, stunned, kneeling).
+## - ACT (the default): not held, stunned or down (Unit.is_incapacitated).
+## - WALK: that, and on his feet (not sitting with a hip wound).
+## The scores themselves are in Scores.
+enum Needs { NOTHING, ACT, WALK }
+
 var unit: Unit
 ## Shown in the debug label over the unit.
 var label := "Action"
+var needs := Needs.ACT
 
 
 func _init(p_unit: Unit) -> void:

@@ -128,7 +128,8 @@ func _refresh() -> void:
 		var doing := ("Out" if unit.training else "Killed") if unit.is_dead else unit.activity()
 		var gun := unit.weapon.weapon
 		var ammo := "" if unit.is_dead or gun == null else "Reloading" if unit.weapon.is_reloading() \
-				else "%s  %d/%d" % [gun.display_name, unit.weapon.ammo, gun.magazine_size]
+				else "OUT OF AMMO" if unit.weapon.is_dry() \
+				else "%s  %d +%d" % [gun.display_name, unit.weapon.ammo, unit.weapon.spare_rounds(unit.weapon.slot)]
 		var trouble := PackedStringArray()
 		if not unit.is_dead:
 			if unit.wounds.count() > 0:
@@ -181,7 +182,7 @@ static func _other_gun(unit: Unit) -> String:
 	var gun := handler.secondary if other == WeaponHandler.Slot.SECONDARY else handler.primary
 	if gun == null:
 		return ""
-	return "%s  %d/%d" % [gun.display_name, handler.rounds(other), gun.magazine_size]
+	return "%s  %d +%d" % [gun.display_name, handler.rounds(other), handler.spare_rounds(other)]
 
 
 static func _style(color: Color, border: Color) -> StyleBoxFlat:

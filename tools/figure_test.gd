@@ -40,6 +40,8 @@ func _process(_delta: float) -> bool:
 		_rise(id)
 	for zone in [1, 2, 3]:
 		_hit(zone)
+	for id in 12:
+		_cuffed(id)
 	print("FIGURE ", "OK" if _failed == 0 else "%d FAILED" % _failed)
 	quit(_failed)
 	return true
@@ -164,4 +166,24 @@ func _hit(zone: int) -> void:
 		print("%s hit zone %d pose %d: head moves %.2f m, lowest %.2f m" % ["FAILED" if bad else "ok", zone, pose, moved, lowest])
 		_failed += int(bad)
 		figure.pose = _model.Pose.STAND
+	figure.free()
+
+
+## Cuffed: kneeling, both wrists behind the back, together, at the small of the back.
+func _cuffed(id: int) -> void:
+	var figure := _figure(id, "pistol")
+	var rig: RefCounted = figure._rig
+	figure.pose = _model.Pose.CUFFED
+	for k in 60:
+		figure._process(STEP)
+	var hands: Array[Vector3] = []
+	for i in 2:
+		hands.append(figure.to_local(rig.hand[i].global_position))
+	var back: float = figure.to_local(rig.hips.global_position).z
+	var gap := hands[0].distance_to(hands[1])
+	var behind := minf(hands[0].z, hands[1].z) - back
+	var height := (hands[0].y + hands[1].y) * 0.5
+	var bad: bool = gap > 0.16 or behind < 0.08 or height < 0.35 or height > 0.95 or figure._gun.visible
+	print("%s cuffed %d: wrists %.2f m apart, %.2f m behind the hips, %.2f m up" % ["FAILED" if bad else "ok", id, gap, behind, height])
+	_failed += int(bad)
 	figure.free()

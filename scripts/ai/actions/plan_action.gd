@@ -5,8 +5,8 @@ extends AIAction
 ## before orders and entries. Shooting whoever is in sight still comes first,
 ## except when falling back or getting into cover, which shoot on the move.
 
-const SCORE := 0.75
-const MOVING_SCORE := 0.95
+const SCORE := Scores.PLAN
+const MOVING_SCORE := Scores.PLAN_MOVING
 const COVER_RADIUS := 3.5
 const BACK_RADIUS := 6.0
 const BACK_DISTANCE := 5.0
@@ -151,7 +151,7 @@ func _where_from() -> Vector3:
 
 
 func _on_floor(point: Vector3) -> Vector3:
-	return NavigationServer3D.map_get_closest_point(unit.get_world_3d().navigation_map, point)
+	return Nav.closest(unit, point)
 
 
 func _stand() -> void:

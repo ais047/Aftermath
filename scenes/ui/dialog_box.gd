@@ -103,12 +103,14 @@ func play(lines: Array) -> void:
 		line_started.emit()
 		if line.size() > 3 and line[3] != "":
 			cue.emit(line[3])
+		GameAudio.speak(speaker, text, style)
 		await _show_line(speaker, text, style)
 		if _skip:
 			break
 		_advance_hint.show()
 		await next_pressed
 		_advance_hint.hide()
+	GameAudio.stop_story()
 	_phone.hide()
 	_set_line_visible(false)
 	line_started.emit()

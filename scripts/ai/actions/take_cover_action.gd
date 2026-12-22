@@ -12,7 +12,7 @@ extends AIAction
 ## How far a unit will look for cover comes from Tactics: a poorly trained
 ## one reloads standing in the open.
 
-const SCORE := 1.0
+const SCORE := Scores.TAKE_COVER
 ## Search radius by Tactics (metres of path).
 const RADIUS_LOW_TACTICS := 1.5
 const RADIUS_HIGH_TACTICS := 4.5
@@ -21,23 +21,29 @@ const SEARCH_INTERVAL := 0.5
 ## Hostiles hide this long after being hit (low Tactics to high).
 const DUCK_TIME_LOW_TACTICS := 4.0
 const DUCK_TIME_HIGH_TACTICS := 1.5
-## A contact counts as a threat this long after it was last in sight or fired.
-const THREAT_MEMORY := 2.0
+## A contact counts as a threat this long after it was last in sight or fired,
+## by Tactics: the trained remember where the shooter was, and stay hidden from there.
+const THREAT_MEMORY_LOW := 2.0
+const THREAT_MEMORY_HIGH := 6.0
+## How close to the spot is "there": right on it, not a step short in the open.
+const ON_THE_SPOT := 0.12
 
 var _spot := {}
 var _next_search := 0.0
 var _duck_until := -1000.0
 var _last_hit_seen := -1000.0
 var _crouched_here := false
+var _arrive_at := -1.0
 
 
 func _init(p_unit: Unit) -> void:
 	super(p_unit)
+	needs = Needs.WALK
 	label = "Take cover"
 
 
 func score() -> float:
-	if not unit.is_threat() or unit.is_stunned() or unit.is_down() or unit.wounds.is_grounded() or unit.crouching and not _crouched_here:
+	if not unit.is_threat() or unit.crouching and not _crouched_here:
 		return 0.0
 	if not _wants_cover():
 		_spot = {}
@@ -52,6 +58,9 @@ func enter() -> void:
 	_crouched_here = false
 	label = "Reload in cover" if unit.weapon.is_reloading() else ("Draw" if unit.weapon.is_switching() else "Take cover")
 	unit.tempo_override = 1.1
+	# All the way onto the spot (the agent stops 0.4 m short by default).
+	_arrive_at = unit.nav_agent.target_desired_distance
+	unit.nav_agent.target_desired_distance = ON_THE_SPOT
 	unit.go_to(_spot.point)
 
 
@@ -73,6 +82,9 @@ func tick(_delta: float) -> void:
 
 func exit() -> void:
 	unit.tempo_override = 0.0
+	if _arrive_at > 0.0:
+		unit.nav_agent.target_desired_distance = _arrive_at
+		_arrive_at = -1.0
 	if _crouched_here:
 		unit.crouching = false
 		_crouched_here = false
@@ -86,7 +98,7 @@ func _wants_cover() -> bool:
 	if weapon.weapon == null:
 		return false
 	var threatened := unit.perception.has_visible_enemy() or unit.is_under_fire()
-	if weapon.is_busy() and threatened:
+	if (weapon.is_busy() or weapon.is_dry()) and threatened:
 		return true
 	if unit.team == Unit.Team.HOSTILES and unit.hostile_role == Unit.HostileRole.GUARD:
 		if unit.last_damaged_time > _last_hit_seen:
@@ -108,7 +120,7 @@ func _threats() -> Array[Vector3]:
 			continue
 		if contact.visible:
 			result.append(contact.unit.eye_position())
-		elif unit.time - contact.last_seen < THREAT_MEMORY:
+		elif unit.time - contact.last_seen < lerpf(THREAT_MEMORY_LOW, THREAT_MEMORY_HIGH, unit.data.tactics / 100.0):
 			result.append(contact.last_position + Vector3.UP * Unit.EYE_HEIGHT)
 	return result
 

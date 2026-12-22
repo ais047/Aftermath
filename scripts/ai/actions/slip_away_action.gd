@@ -6,7 +6,7 @@ extends AIAction
 ## Each guard does it a couple of times at most.
 
 ## Just above Investigate.
-const SCORE := 0.65
+const SCORE := Scores.SLIP_AWAY
 const TIMES := 2
 ## Longest walk (m), and how near a known enemy it may pass.
 const MAX_WALK := 30.0
@@ -24,12 +24,13 @@ var _waiting := false
 
 func _init(p_unit: Unit) -> void:
 	super(p_unit)
+	needs = Needs.WALK
 	label = "Slip away"
 
 
 func score() -> float:
 	var mind := unit.brain.mind
-	if mind.plan != Mind.Plan.SLIP_AWAY or not unit.is_threat() or unit.wounds.is_grounded():
+	if mind.plan != Mind.Plan.SLIP_AWAY or not unit.is_threat():
 		_goal = Vector3.INF
 		return 0.0
 	if _goal == Vector3.INF:
@@ -72,7 +73,6 @@ func exit() -> void:
 
 ## Another room he can reach without walking into anyone he knows of.
 func _pick_room() -> Vector3:
-	var map := unit.get_world_3d().navigation_map
 	var threats: Array[Vector3] = []
 	for contact: Perception.Contact in unit.perception.contacts.values():
 		if not contact.unit.is_dead:
@@ -82,8 +82,8 @@ func _pick_room() -> Vector3:
 	for room: Room in rooms:
 		if room.hallway or room.contains_point(unit.global_position):
 			continue
-		var goal := room.floor_point(map)
-		var path := NavigationServer3D.map_get_path(map, unit.global_position, goal, true)
+		var goal := room.floor_point(Nav.map(unit))
+		var path := Nav.path(unit, unit.global_position, goal)
 		if path.size() > 1 and path[-1].distance_to(goal) < 0.5 and _is_safe(path, threats):
 			return goal
 	return Vector3.INF

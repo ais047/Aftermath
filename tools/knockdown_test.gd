@@ -1,8 +1,8 @@
 extends SceneTree
 ## Knocked on their backside (Wounds): a chest hit can knock the wind out of
-## them, by the round and the armor (a pistol round never does through a vest,
-## rifle rounds and buckshot can through plates); a hip hit sits them down for
-## good: winded first, then they fight from the spot but can't leave it.
+## them, by the round and not the armor (armor keeps them alive, not on their
+## feet); a hip hit sits them down for good: winded first, then they fight from
+## the spot but can't leave it.
 ##   godot4 --headless --fixed-fps 60 -s tools/knockdown_test.gd
 
 const TRIALS := 400
@@ -55,10 +55,10 @@ func _run() -> void:
 				knocked += 1
 		rates[case[0]] = float(knocked) / TRIALS
 		print("chest hit, %s: knocked down %d%%" % [case[0], roundi(100.0 * knocked / TRIALS)])
-	_expect(rates["pistol, soft armor"] == 0.0 and rates["pistol, plates"] == 0.0, "a pistol round never knocks anyone down through a vest")
-	_expect(rates["pistol, bare"] > 0.05, "a pistol round in a bare chest sometimes does")
+	_expect(rates["pistol, bare"] > 0.05, "a pistol round in the chest sometimes knocks him down")
 	_expect(rates["rifle, plates"] > 0.2 and rates["buckshot, plates"] > 0.15, "rifle rounds and buckshot still do through plates")
-	_expect(rates["rifle, soft armor"] > rates["rifle, plates"], "soft armor helps less than plates against a rifle")
+	_expect(absf(rates["pistol, plates"] - rates["pistol, bare"]) < 0.08 and absf(rates["rifle, plates"] - rates["rifle, bare"]) < 0.08 \
+			and absf(rates["rifle, soft armor"] - rates["rifle, bare"]) < 0.08, "armor doesn't change the odds of being knocked down")
 
 	# The hip: down at once, winded, then fighting from where he sits.
 	target.wounds = WOUNDS.new()

@@ -35,11 +35,12 @@ const HUNT_INTERVAL := 10.0
 ## Closed doors to the outside are locked, as on almost any building. Turn it
 ## off for places that aren't (a trap house, somewhere wide open).
 @export var exterior_doors_locked := true
-## Share of hostiles with no gun showing, when the map has no hostile_type, and
-## the share of those with a handgun hidden on them.
+## Share of hostiles with no gun showing, when the map has no hostile_type.
 const SUSPECT_UNARMED := 0.1
 const FUGITIVE_UNARMED := 0.5
-const CONCEALED := 0.5
+## Share of all hostiles, armed or not, with a handgun hidden on them, when the
+## map has no hostile_type.
+const CONCEALED := 0.3
 ## The job is bringing fugitives in (an escape fails it).
 var fugitives_job := false
 
@@ -75,6 +76,10 @@ var speech: SpeechLayer
 var _finished := false
 ## Set on the MOUT test house: nothing that happens counts.
 var _practice: PracticeRun
+## The vans the squad came in (null: they start at the spawn markers).
+var _vans: VanDrop
+## Seconds between men climbing out of the same van.
+const DISMOUNT_GAP := 0.45
 ## The contract that sets this mission up (none in the tutorial or practice).
 var _contract: ContractData
 var _rng: RandomNumberGenerator
@@ -85,6 +90,14 @@ var _title := ""
 var _nav_region: NavigationRegion3D
 var _alert_label: Label
 var _alert_time := 0.0
+## The operation clock (s): runs from the start while the game isn't paused
+## (staging doesn't count), stops at the end. On top of the screen, and the
+## replay's timestamps.
+var op_time := 0.0
+var _clock_label: Label
+## Records the mission for a replay (not the tutorial; headless only if asked).
+var recorder: ReplayRecorder
+var _house := {}
 
 @onready var level: Node3D = $Level
 @onready var operator_spawns: Node3D = $OperatorSpawns
@@ -110,9 +123,14 @@ var _roster_entry := {}
 
 
 func _ready() -> void:
+	if Replay.watching:
+		_watch()
+		return
 	if practice_hostiles.y > 0:
 		_practice = PracticeRun.new(self)
 		add_child(_practice)
+		# The house and the job, before anything reads the level.
+		_practice.prepare()
 	else:
 		GameState.ensure_campaign()
 	_rng = _practice.rng if _practice else GameState.rng
@@ -122,7 +140,7 @@ func _ready() -> void:
 		# Testing convenience when this scene is run directly (F6): sign the
 		# first contract and hire a squad (a new company has nobody).
 		GameState.sign_contract(ContractCatalog.all()[0])
-		while GameState.mission_squad().size() < GameState.MAX_SQUAD_SIZE and GameState.active_roster_size() < GameState.roster_cap():
+		while GameState.mission_squad().size() < GameState.DEFAULT_SQUAD_SIZE and GameState.active_roster_size() < GameState.roster_cap():
 			GameState.roster.append(GameState._generate_unique(Progression.recruit_quality(GameState.rng, GameState.tier)))
 	_contract = null if tutorial or _practice else GameState.active_contract
 	rehearsal = GameState.rehearsing and not tutorial and _practice == null
@@ -133,6 +151,7 @@ func _ready() -> void:
 	# Kept for the whole mission: the contract moves on as soon as it ends.
 	_title = GameState.current_mission_name() if _contract else location_name
 	_make_alert_label()
+	_make_clock_label()
 	var pause_overlay := PauseOverlay.new()
 	$UI.add_child(pause_overlay)
 	$UI.move_child(pause_overlay, 0)
@@ -165,7 +184,10 @@ func _ready() -> void:
 	_lock_outside_doors()
 	for doorway in get_tree().get_nodes_in_group(&"doorways"):
 		(doorway as Doorway).build_door()
+	_lighten_rendering()
 	clearance.build(get_world_3d().navigation_map)
+	if _practice:
+		_practice.drop_unreachable_spots()
 	if _practice and not _practice.ready_to_go:
 		await _practice.setup_done
 	if tutorial:
@@ -216,7 +238,7 @@ func _ready() -> void:
 		bar.setup(squad_command)
 		speech.avoid.append(bar)
 		bar.look_at_requested.connect(func(unit: Unit) -> void: camera_rig.follow([unit]))
-		squad_command.manner = Posture.Approach.QUIET if posture == Posture.Kind.DELIBERATE else Posture.Approach.BREACH
+		squad_command.manner = Posture.Approach.QUIET if posture == Posture.Kind.DELIBERATE and squad_command.can_go_quiet() else Posture.Approach.BREACH
 		squad_command.hurry = posture == Posture.Kind.ACTIVE_THREAT
 		var approach_switch := ApproachSwitch.new()
 		$UI.add_child(approach_switch)
@@ -237,6 +259,16 @@ func _ready() -> void:
 		# Close enough to look the models over.
 		camera_rig.min_zoom = 3.0
 	started.emit()
+	if not tutorial and (DisplayServer.get_name() != "headless" or ReplayRecorder.headless_too):
+		recorder = ReplayRecorder.new()
+		add_child(recorder)
+		recorder.setup(self, _house_settings())
+	_stage()
+
+
+func _physics_process(delta: float) -> void:
+	if not _finished and (operators.size() > 0 or hostiles.size() > 0):
+		op_time += delta
 
 
 func _process(delta: float) -> void:
@@ -258,13 +290,14 @@ func _update_status() -> void:
 	# The prologue doesn't tell you how many shooters there are.
 	var threat := "Gunmen down %d" % (hostiles.size() - _alive(hostiles)) if tutorial \
 		else "Hostiles %d/%d" % [_alive(hostiles), hostiles.size()]
-	if _contract and _contract.fugitive:
+	if fugitives_job:
 		threat = "Fugitive: %s" % _fugitive_status()
 	if rehearsal:
 		title = "REHEARSAL: " + title
 	status_label.text = "%s\n%s tempo   ·   Operators %d/%d   ·   %s   ·   Cleared %d%%%s" % [
 		title, Posture.display_name(posture), _alive(operators), operators.size(), threat, roundi(clearance.progress() * 100.0),
 		"   ·   " + commander.status() if commander else ""]
+	_clock_label.text = "OPERATION TIME  %s" % Replay.clock(op_time)
 
 
 ## Someone got back into a room we'd cleared: it goes dark again, and whoever is
@@ -286,6 +319,71 @@ func _on_abort_requested() -> void:
 		_return_to_base()
 
 
+## Cuts what the renderer draws once the level is built: still geometry merged
+## into a few meshes (StaticBatch) and the sun's shadow in two layers, not four.
+## The look is flat colours anyway; this keeps big houses smooth.
+func _lighten_rendering() -> void:
+	StaticBatch.merge(level)
+	for light: DirectionalLight3D in find_children("*", "DirectionalLight3D", true, false):
+		light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+
+
+## Parks the vans the squad arrives in (VanDrop), before the bake so paths go
+## round them. Not in the tutorial; not headless unless a test asks.
+func _place_vans() -> void:
+	if tutorial or not VanDrop.wanted():
+		return
+	var count := _practice.squad_size if _practice else GameState.mission_squad().size()
+	var vans := VanDrop.new()
+	if vans.place(level, operator_spawns.get_children(), mini(count, GameState.MAX_SQUAD_SIZE)):
+		_vans = vans
+
+
+## Staging: the squad waits in the vans with time frozen while the player sets
+## up the raid (StagingPanel), then climbs out on Execute. With nobody to ask
+## (autoplay) they get straight out.
+func _stage() -> void:
+	if _vans == null:
+		return
+	if autoplay or tutorial:
+		_dismount()
+		return
+	var panel := StagingPanel.new()
+	$UI.add_child(panel)
+	panel.setup(squad_command, commander, _title, Posture.display_name(posture), operators.size(), _vans.vans.size())
+	squad_command.toggle_pause_enabled = false
+	get_tree().paused = true
+	await panel.executed
+	get_tree().paused = false
+	squad_command.toggle_pause_enabled = true
+	_dismount()
+
+
+## Out of the back of each van one after another, every van at once.
+func _dismount() -> void:
+	for i in operators.size():
+		var unit := operators[i]
+		if not unit.dormant:
+			continue
+		var delay := DISMOUNT_GAP * (i % VanDrop.SEATS)
+		if delay <= 0.0:
+			unit.set_dormant(false)
+			continue
+		# A child of the mission, so it goes with it if the mission is left.
+		var timer := Timer.new()
+		timer.one_shot = true
+		timer.wait_time = delay
+		add_child(timer)
+		timer.timeout.connect(_get_out.bind(unit, timer))
+		timer.start()
+
+
+func _get_out(unit: Unit, timer: Timer) -> void:
+	timer.queue_free()
+	if unit.dormant and not unit.is_dead:
+		unit.set_dormant(false)
+
+
 ## Bakes the level's navmesh from its collision at runtime.
 ##
 ## Two Godot 4.7 quirks shape this:
@@ -296,6 +394,7 @@ func _on_abort_requested() -> void:
 func _bake_navigation() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
+	_place_vans()
 	var mesh: NavigationMesh = navigation_settings.duplicate()
 	var source := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(mesh, source, level)
@@ -320,9 +419,18 @@ func _bake_navigation() -> void:
 
 
 func _spawn_operators() -> void:
-	var squad := _practice.squad() if _practice else GameState.mission_squad()
+	# Spawned, numbered and filed in squad order (a practice squad by job).
+	var squad := GameState.by_file_order(_practice.squad()) if _practice else GameState.mission_squad()
 	var spawns := operator_spawns.get_children()
-	for i in (squad.size() if _practice else mini(squad.size(), spawns.size())):
+	if _vans:
+		# Each in his seat, waiting to get out (_dismount).
+		spawns = []
+		for i in mini(squad.size(), _vans.seats()):
+			var seat := Marker3D.new()
+			add_child(seat)
+			seat.global_transform = _vans.exit(i)
+			spawns.append(seat)
+	for i in (squad.size() if _practice else mini(squad.size(), GameState.MAX_SQUAD_SIZE)):
 		var op := squad[i]
 		var rehearsed := not rehearsal and op in GameState.rehearsed
 		var unit := _spawn_unit(Training.rehearsed(op) if rehearsed else op,
@@ -330,6 +438,8 @@ func _spawn_operators() -> void:
 		unit.rehearsed = rehearsed
 		_roster_entry[unit] = op
 		operators.append(unit)
+		if _vans:
+			unit.set_dormant(true)
 
 
 ## A spot for operator `index` past the map's spawn spots (a big practice squad):
@@ -345,6 +455,53 @@ func _extra_spawn(spawns: Array, index: int) -> Marker3D:
 	var wanted := base.global_position + step * 2.0 * floorf(index / float(spawns.size()))
 	marker.global_position = NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, wanted)
 	return marker
+
+
+func _make_clock_label() -> void:
+	_clock_label = Label.new()
+	_clock_label.add_theme_font_size_override(&"font_size", 22)
+	_clock_label.add_theme_constant_override(&"outline_size", 8)
+	_clock_label.add_theme_color_override(&"font_outline_color", Color.BLACK)
+	_clock_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_clock_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_clock_label.position.y += 10.0
+	_clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	$UI.add_child(_clock_label)
+
+
+## The generated house's recipe, so a replay can build it again ({} for a
+## hand-built map).
+func _house_settings() -> Dictionary:
+	if _practice == null or PracticeRun.map_kind != PracticeRun.MapKind.GENERATED:
+		return {}
+	return {seed = PracticeRun.map_seed, size = PracticeRun.map_size, stash = PracticeRun.JOBS[PracticeRun.job].stash}
+
+
+## Watching a replay (Replay.watching): the level and its doors, no units, no
+## AI; ReplayViewer does the rest.
+func _watch() -> void:
+	var replay := Replay.watching
+	result_panel.hide()
+	status_label.hide()
+	for node: Node in [squad_command, coordinator, cqb, clearance]:
+		node.process_mode = Node.PROCESS_MODE_DISABLED
+	var house: Dictionary = replay.meta.get("house", {})
+	if not house.is_empty():
+		var built := HouseGenerator.generate(int(house.seed), int(house.size), bool(house.stash))
+		if not built.is_empty():
+			HouseGenerator.build_into(built, level, operator_spawns, hostile_spawns)
+	# CSG makes its collision a frame late; doors look for walls to swing past.
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	for doorway in get_tree().get_nodes_in_group(&"doorways"):
+		(doorway as Doorway).build_door()
+	_lighten_rendering()
+	speech = SpeechLayer.new()
+	$UI.add_child(speech)
+	$UI.move_child(speech, 0)
+	var viewer := ReplayViewer.new()
+	add_child(viewer)
+	viewer.setup(self, replay)
 
 
 func _make_alert_label() -> void:
@@ -402,14 +559,15 @@ func _spawn_hostiles() -> void:
 	if _practice:
 		quality = PracticeRun.HOSTILE_QUALITY
 		count = mini(_practice.hostiles_wanted(practice_hostiles), spawns.size())
-	var fugitives := contract != null and contract.fugitive
+	var fugitives := (contract != null and contract.fugitive) or (_practice != null and _practice.fugitive_job())
+	var runners := _practice != null and _practice.runner_job()
 	fugitives_job = fugitives
-	if fugitives:
+	if fugitives and not runners:
 		# Fugitives hide: hide spots first.
 		spawns.sort_custom(func(a: Node, b: Node) -> bool:
 			return a.get_meta(&"hide", false) and not b.get_meta(&"hide", false))
 	elif _practice:
-		# At least one who isn't tucked away, so the house never looks empty.
+		# At least one who isn't tucked away (a runner is up and about), so the house never looks empty.
 		for i in spawns.size():
 			if not spawns[i].get_meta(&"hide", false):
 				spawns.push_front(spawns.pop_at(i))
@@ -418,24 +576,28 @@ func _spawn_hostiles() -> void:
 		if _practice:
 			gear = _rng.randf_range(0.0, PracticeRun.MAX_GEAR)
 		var data := Recruitment.generate_hostile(_rng, quality)
-		data.callsign = "Role player" if rehearsal else "Gunman" if tutorial else "Fugitive" if fugitives else hostile_type.label if hostile_type else "Suspect"
+		data.callsign = "Role player" if rehearsal else "Gunman" if tutorial else "Fugitive" if fugitives and not _practice else hostile_type.label if hostile_type else "Suspect"
 		if hostile_type:
 			data.set_stat(&"composure", data.composure + hostile_type.nerve)
 		if _practice:
 			_practice.toughen(data)
 		data.loadout = _practice.matched_kit(i) if _practice and PracticeRun.matched_gear else Recruitment.hostile_loadout(_rng, gear, hostile_type)
-		# Some show no gun: a few of those have a handgun tucked away.
+		# They keep a magazine or two about them, not a full load.
+		if not (_practice and PracticeRun.matched_gear):
+			data.loadout.primary_mags = _rng.randi_range(1, 3)
+			data.loadout.secondary_mags = _rng.randi_range(0, 2)
+		# Some show no gun, and anyone, armed or not, may have a handgun tucked away.
 		var hidden: WeaponData = null
-		var bare: float = hostile_type.unarmed if hostile_type else (FUGITIVE_UNARMED if fugitives else SUSPECT_UNARMED)
-		if _practice and PracticeRun.unarmed_gunmen:
-			bare = maxf(bare, PracticeRun.UNARMED_SHARE)
-		if not tutorial and not rehearsal and not (_practice and PracticeRun.matched_gear) and _rng.randf() < bare:
-			data.loadout.primary = null
-			data.loadout.secondary = null
+		if not tutorial and not rehearsal:
+			var bare: float = hostile_type.unarmed if hostile_type else (FUGITIVE_UNARMED if fugitives else SUSPECT_UNARMED)
+			if not (_practice and PracticeRun.matched_gear) and _rng.randf() < bare:
+				data.loadout.primary = null
+				data.loadout.secondary = null
 			if _rng.randf() < (hostile_type.concealed if hostile_type else CONCEALED):
 				hidden = ItemCatalog.get_item(&"pistol") as WeaponData
 		var unit := _spawn_unit(data, data.loadout, Unit.Team.HOSTILES, spawns[i], fugitives)
 		unit.hidden_gun = hidden
+		unit.runner = runners
 		hostiles.append(unit)
 		unit.custody_changed.connect(_on_custody_changed)
 
@@ -581,6 +743,7 @@ func _finish(success: bool, reason := "") -> void:
 			health_fraction = unit.health / unit.max_health,
 			kills = unit.kills,
 			wounds = unit.wounds.summary(),
+			cause = unit.cause_of_death,
 		})
 	var result := {success = success, operators = entries}
 	GameState.apply_mission_result(result)
@@ -596,6 +759,13 @@ func _finish(success: bool, reason := "") -> void:
 ## Brings up the result card. It owns the pause, so the "orders still work"
 ## banner stays out of the way, and it's solid so labels don't show through.
 func _show_result() -> void:
+	if recorder:
+		recorder.finish(result_label.text)
+		if FileAccess.file_exists(recorder.replay.path(".replay")):
+			var watch := Button.new()
+			watch.text = "Watch replay"
+			watch.pressed.connect(_watch_replay)
+			return_button.add_sibling(watch)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.07, 0.09, 0.11, 0.97)
 	style.set_corner_radius_all(6)
@@ -626,6 +796,9 @@ func _finish_rehearsal(success: bool, reason: String) -> void:
 
 func _finish_practice(success: bool) -> void:
 	result_label.text = _practice.summary(success, hostiles.size(), _alive(hostiles), operators.size() - _alive(operators))
+	for unit in operators:
+		if unit.is_dead:
+			result_label.text += "\n%s: %s." % [unit.data.callsign, unit.cause_of_death]
 	print(result_label.text.replace("\n", "  "))
 	return_button.text = "Main menu"
 	var again := Button.new()
@@ -636,6 +809,17 @@ func _finish_practice(success: bool) -> void:
 	_show_result()
 	again.grab_focus()
 	get_tree().paused = true
+
+
+## The replay of what just happened, in this level; back here (the hub, or a new
+## run of the test house) afterwards.
+func _watch_replay() -> void:
+	Replay.watching = Replay.load_id(recorder.replay.id)
+	if Replay.watching == null:
+		return
+	Replay.return_scene = scene_file_path if _practice else HUB_SCENE
+	get_tree().paused = false
+	get_tree().change_scene_to_file(scene_file_path)
 
 
 func _return_to_base() -> void:

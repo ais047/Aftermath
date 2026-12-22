@@ -5,7 +5,9 @@ extends PanelContainer
 ## it), his nerve, wounds, lethargy and status effects, reaction time and
 ## cohesion pace, the stats that steer him, who he can see, who he's holding fire
 ## on while he waits to see what they do (rules of engagement), and what he's
-## covering. One line per gunman for the other side, and a tag over every head.
+## covering. The teams on top: who is paired with whom right now (pairs are
+## remade on the fly: AiCommander._link_up). One line per gunman for the other
+## side, and a tag over every head.
 ## I shows and hides it.
 
 ## Refreshed this often (s).
@@ -56,6 +58,7 @@ func _process(delta: float) -> void:
 		return
 	_clock = 0.0
 	var out := PackedStringArray()
+	out.append(teams_lines(_mission.coordinator))
 	for unit: Unit in _mission.operators:
 		out.append(operator_lines(unit))
 		_tag(unit)
@@ -66,16 +69,51 @@ func _process(delta: float) -> void:
 	_text.text = "\n".join(out)
 
 
+## Who is with whom: each team, in file order, in its colour, and anyone on
+## his own.
+static func teams_lines(coordinator: SquadCoordinator) -> String:
+	if coordinator == null:
+		return ""
+	var lines := PackedStringArray(["[b]TEAMS[/b]"])
+	for team in coordinator.teams:
+		var alive := team.alive_members()
+		if alive.is_empty():
+			continue
+		var names := PackedStringArray()
+		for member in alive:
+			names.append("%d %s" % [member.squad_number, member.data.callsign])
+		var kind: String = ["alone", "alone", "pair", "three"][mini(alive.size(), 3)] if alive.size() < 4 else "%d men" % alive.size()
+		lines.append("   [color=#%s]%s[/color] (%s): %s%s" % [team.color.to_html(false), team.name, kind, ", ".join(names),
+			"  · moving" if team.moving else ""])
+	for unit in coordinator.alive_members():
+		if unit.fire_team == null:
+			lines.append("   no team: %d %s%s" % [unit.squad_number, unit.data.callsign, "  (can't walk)" if unit.wounds.hips > 0 else ""])
+	return "\n".join(lines)
+
+
+## The team he's in and who with, for his line: "Alpha with 3 Hawk".
+static func _with(unit: Unit) -> String:
+	var team := unit.fire_team
+	if team == null:
+		return "  [color=#aaa]no team[/color]"
+	var others := PackedStringArray()
+	for member in team.alive_members():
+		if member != unit:
+			others.append("%d %s" % [member.squad_number, member.data.callsign])
+	return "  [color=#%s]%s[/color] %s" % [team.color.to_html(false), team.name,
+		("with " + ", ".join(others)) if not others.is_empty() else "alone"]
+
+
 ## Three or four lines on one operator.
 static func operator_lines(unit: Unit) -> String:
 	if not is_instance_valid(unit):
 		return ""
 	var name := "[b]%d %s[/b]" % [unit.squad_number, unit.data.callsign]
 	if unit.is_dead:
-		return name + "  [color=#a55]dead[/color]"
+		return name + "  [color=#a55]dead: %s[/color]" % unit.cause_of_death
 	var lines := PackedStringArray()
 	var task: String = unit.cqb_task.get("kind", "")
-	lines.append("%s  %s%s" % [name, unit.activity(), ("  [task %s]" % task) if task else ""])
+	lines.append("%s%s  %s%s" % [name, _with(unit), unit.activity(), ("  [task %s]" % task) if task else ""])
 	lines.append("   plan: %s  (%s)" % [Mind.NAMES.get(unit.brain.mind.plan, "?") if unit.brain.mind else "-", unit.brain.mind.reason if unit.brain.mind else ""])
 	lines.append("   " + _body(unit))
 	lines.append("   react %.2f s  cohesion x%.2f  tac %d comp %d aim %d refl %d grap %d" % [unit.data.reaction_time() * unit.status.slowness(),
@@ -138,12 +176,12 @@ static func hostile_line(unit: Unit) -> String:
 	if not is_instance_valid(unit):
 		return ""
 	if unit.is_dead:
-		return "%s  [color=#a55]dead[/color]" % unit.data.callsign
+		return "%s  [color=#a55]dead: %s[/color]" % [unit.data.callsign, unit.cause_of_death]
 	var custody: String = ["free", "gave up", "fleeing", "fighting", "cuffed", "escaped"][clampi(unit.custody, 0, 5)]
 	var still := unit.get_real_velocity().length() < Perception.SET_SPEED
 	return "%s  %s  [%s]  plan %s (%s)  %s  %s  tac %d comp %d aim %d%s" % [unit.data.callsign, unit.activity(), custody,
 		Mind.NAMES.get(unit.brain.mind.plan, "?") if unit.brain.mind else "-", unit.brain.mind.reason if unit.brain.mind else "",
-		_body(unit), "knows it's a raid" if unit.raided else "unaware", unit.data.tactics, unit.data.composure, unit.data.aim,
+		_body(unit), ("knows it's a raid, on edge (stress floor %.0f)" % unit.nerve.dread) if unit.raided else "wondering what that was" if unit.is_wondering() else "unaware", unit.data.tactics, unit.data.composure, unit.data.aim,
 		"  still (set)" if still else ""]
 
 
@@ -167,4 +205,5 @@ func _tag(unit: Unit) -> void:
 		tag.text = ""
 		return
 	tag.modulate = Color(0.7, 0.9, 1.0) if unit.team == Unit.Team.OPERATORS else Color(1.0, 0.75, 0.7)
-	tag.text = "%s %.0f · %s" % [Nerve.LABELS[unit.nerve.stage], unit.nerve.stress, Mind.NAMES.get(unit.brain.mind.plan, "?") if unit.brain.mind else unit.activity()]
+	var team := (unit.fire_team.name + " · ") if unit.fire_team else ""
+	tag.text = team + "%s %.0f · %s" % [Nerve.LABELS[unit.nerve.stage], unit.nerve.stress, Mind.NAMES.get(unit.brain.mind.plan, "?") if unit.brain.mind else unit.activity()]

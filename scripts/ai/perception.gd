@@ -102,6 +102,9 @@ var contacts := {}  # Unit -> Contact
 ## Nearest unchecked space in sight (operators only, from ClearanceMap).
 var has_threat := false
 var threat_point := Vector3.ZERO
+## When has_threat last changed (unit.time): a gap that opens and shuts as he
+## walks shouldn't flip what he's doing (threat_for, clear_for).
+var _threat_changed_at := -1000.0
 ## The angle this operator is covering (AngleWatch), or INF.
 var angle_point := Vector3.INF
 ## The door the squad left to this operator (AngleWatch.share_doors), or INF.
@@ -142,15 +145,27 @@ func _physics_process(delta: float) -> void:
 
 func _scan_clearance() -> void:
 	if _clearance == null:
-		_clearance = get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+		_clearance = ClearanceMap.of(self)
 		if _clearance == null:
 			return
 	var point := _clearance.scan(unit)
+	if (point != Vector3.INF) != has_threat:
+		_threat_changed_at = unit.time
 	has_threat = point != Vector3.INF
 	if has_threat:
 		threat_point = point
 	angle_point = _clearance.angles.pick(unit, point)
 	duty_point = _clearance.angles.duty(unit)
+
+
+## Seconds unchecked space has been in sight without a break (0: none now).
+func threat_for() -> float:
+	return unit.time - _threat_changed_at if has_threat else 0.0
+
+
+## Seconds since unchecked space was last in sight (0: some is now).
+func clear_for() -> float:
+	return 0.0 if has_threat else unit.time - _threat_changed_at
 
 
 func _scan() -> void:

@@ -12,6 +12,14 @@ extends Resource
 ## What's fitted to each gun: slot (PRIMARY or SECONDARY) -> item ids. For now
 ## only the suppressor.
 @export var attachments := {}
+## Spare magazines carried for each gun, past the one in it (WeaponHandler draws
+## its reloads from them; once they're gone there are no more). Each weighs
+## MAG_WEIGHT, so more ammo is a slower man.
+@export var primary_mags := 3
+@export var secondary_mags := 2
+
+const MAG_WEIGHT := 0.4
+const MAX_MAGS := 8
 
 
 func main_weapon() -> WeaponData:
@@ -22,7 +30,7 @@ func total_weight() -> float:
 	var weight := 0.0
 	for item in items():
 		weight += item.weight
-	return weight
+	return weight + MAG_WEIGHT * ((primary_mags if primary else 0) + (secondary_mags if secondary else 0))
 
 
 func items() -> Array[ItemData]:
@@ -103,4 +111,6 @@ func copy() -> Loadout:
 	result.helmet = helmet
 	result.utility = utility.duplicate()
 	result.attachments = attachments.duplicate(true)
+	result.primary_mags = primary_mags
+	result.secondary_mags = secondary_mags
 	return result

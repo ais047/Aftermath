@@ -46,7 +46,7 @@ func _init(p_unit: Unit) -> void:
 
 
 func score() -> float:
-	return 0.5 if unit.has_order else 0.0
+	return Scores.ORDER if unit.has_order else 0.0
 
 
 func enter() -> void:
@@ -187,10 +187,9 @@ func _hold_spot(door: Doorway) -> Vector3:
 	var aside := back.cross(Vector3.UP)
 	if to.dot(aside) < 0.0:
 		aside = -aside
-	var map := unit.get_world_3d().navigation_map
 	for offset: Vector3 in [back * HOLD_BACK + aside * HOLD_ASIDE, back * HOLD_BACK - aside * HOLD_ASIDE, back * HOLD_BACK]:
 		var wanted := door.global_position + offset
-		var spot := NavigationServer3D.map_get_closest_point(map, wanted)
-		if Flat.distance(spot, wanted) < 0.3:
+		var spot := Nav.floor_at(unit, wanted, 0.3)
+		if spot != Vector3.INF:
 			return spot
 	return Vector3.INF

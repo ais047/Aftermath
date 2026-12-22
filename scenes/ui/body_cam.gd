@@ -25,6 +25,7 @@ var _operators: Array[Unit] = []
 var _unit: Unit
 var _size := 0
 var _viewport: SubViewport
+var _frame := 0
 var _camera: Camera3D
 var _caption: Label
 var _doing: Label
@@ -129,7 +130,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _apply_size() -> void:
 	var showing := _size < SIZES.size()
 	visible = showing
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if showing else SubViewport.UPDATE_DISABLED
+	# Drawn on every other frame (_process), never with the feed hidden.
+	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if not showing:
 		return
 	var view: Vector2i = SIZES[_size]
@@ -223,6 +225,11 @@ func _process(delta: float) -> void:
 	var ahead := _look.rotated(_look.cross(Vector3.UP).normalized(), deg_to_rad(PITCH))
 	_camera.global_position = eye
 	_camera.look_at(eye + ahead, Vector3.UP)
+	# Half the frame rate is plenty for a small feed, and halves its cost: it draws
+	# the whole scene again.
+	_frame += 1
+	if _frame % 2 == 0:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var stamp := Time.get_time_string_from_system()
 	var dot := "●" if int(_clock * 2.0) % 2 == 0 else "  "
 	_caption.text = "%s REC   BODY CAM %02d · %s   %s%s" % [dot, _unit.squad_number, _unit.data.callsign.to_upper(), stamp, "   AUTO" if auto else ""]

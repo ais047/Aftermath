@@ -29,7 +29,6 @@ static func spot(unit: Unit, threat: Vector3) -> Dictionary:
 	if doorway == null:
 		return {}
 	var into := doorway.normal() * signf((room.center() - doorway.global_position).dot(doorway.normal()))
-	var map := unit.get_world_3d().navigation_map
 	var space := unit.get_world_3d().direct_space_state
 	# Just inside the doorway: a shut door mustn't hide itself from every spot.
 	var door := doorway.global_position + into * DOOR_INSIDE + Vector3.UP * 1.2
@@ -42,8 +41,8 @@ static func spot(unit: Unit, threat: Vector3) -> Dictionary:
 			var angle := PI * (float(i) + 0.5) / DIRECTIONS - PI * 0.5
 			var way := into.rotated(Vector3.UP, angle)
 			var wanted := doorway.global_position + way * r
-			var point := NavigationServer3D.map_get_closest_point(map, wanted)
-			if Flat.distance(point, wanted) > 0.35 or not room.contains_point(point + Vector3.UP * 0.2):
+			var point := Nav.floor_at(unit, wanted, 0.35)
+			if point == Vector3.INF or not room.contains_point(point + Vector3.UP * 0.2):
 				continue
 			var eye := point + Vector3.UP * Unit.EYE_HEIGHT
 			if not space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, door, Unit.LAYER_WORLD)).is_empty():

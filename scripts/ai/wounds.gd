@@ -3,7 +3,8 @@ extends RefCounted
 ## Where a unit has been hit and what that does to it.
 ##
 ## - **Head:** dead, unless a helmet takes it and stops that round (strike):
-##   then rocked, reeling, but alive.
+##   then rocked, reeling, but alive. A rifle round glances off it HELMET_GLANCE
+##   of the time.
 ## - **Chest:** the most damage. Body armor covers most of it (ArmorData.coverage);
 ##   a round it stops does a share of the damage and doesn't bleed. One that
 ##   gets through (round the plates, or a rifle round through soft armor)
@@ -18,9 +19,14 @@ extends RefCounted
 ##
 ## A round in the chest can knock them back on their backside, winded (can't
 ## act for a few seconds), then they get up. How likely depends on the round
-## (WeaponData.cartridge) and the armor: a pistol round against any vest does
-## nothing of the kind, a rifle round or buckshot against plates still may;
-## soft armor does little against a rifle (ArmorData.rifle_rated).
+## (WeaponData.cartridge), not the armor: a round the plates stop still hits
+## like a hammer.
+##
+## **Armor keeps them alive more than it keeps them in the fight.** What it
+## stops costs less health and doesn't bleed, but how they take the hit
+## (reeling, freaking out) goes mostly by the round's full force (strike: force,
+## ARMOR_BLOW), and knock-downs don't care about armor at all.
+## Soft armor does little against a rifle (ArmorData.rifle_rated).
 ##
 ## Toughness (Composure and experience) decides how they take it: flinch and fight
 ## on, reel for a moment without going down, or freak out and drop to the floor. A suspect who freaks out is
@@ -47,10 +53,9 @@ const DAMAGE := {Zone.HEAD: 10.0, Zone.CHEST: 1.0, Zone.ARM: 0.5, Zone.LEG: 0.6,
 const SHOCK := {Zone.CHEST: 1.2, Zone.ARM: 1.2, Zone.LEG: 1.3, Zone.HIP: 1.4}
 const TOPPLE := {Zone.CHEST: 1.0, Zone.ARM: 0.35, Zone.LEG: 1.7, Zone.HIP: 0.0}
 ## Chance a chest hit knocks them on their backside, by WeaponData.Cartridge
-## (pistol, buckshot, rifle), bare and against armor that stops it; scaled by
-## KNOCK_TOUGH (least tough to toughest).
-const KNOCK_BARE := [0.2, 0.5, 0.55]
-const KNOCK_ARMORED := [0.0, 0.35, 0.45]
+## (pistol, buckshot, rifle), armor or not; scaled by KNOCK_TOUGH (least tough
+## to toughest).
+const KNOCK := [0.2, 0.5, 0.55]
 const KNOCK_TOUGH_MAX := 1.2
 const KNOCK_TOUGH_MIN := 0.6
 ## Soft armor (not ArmorData.rifle_rated) keeps this share of its protection
@@ -65,9 +70,14 @@ const HIP_BLEED := 0.5
 ## Field aid (MedicAction without a kit: a chest seal, packing): what's left
 ## of the bleeding. Only a medic stops it.
 const FIELD_AID := 0.35
-## A helmet that stops a round to the head: share of the damage that still
-## lands, and seconds reeling from it.
+## Share of a round's full blow a stopped one still delivers, for how they take
+## it: armor gives a small edge in the fight, not a big one.
+const ARMOR_BLOW := 0.75
+## Seconds reeling from a round a helmet stops.
 const HELMET_REEL := 1.4
+## Share of rifle rounds that hit a helmet and glance off it instead of going
+## through: it isn't rated for them, but the shell is round.
+const HELMET_GLANCE := 0.5
 ## Seconds winded on their backside, least tough to toughest: a chest knock,
 ## and a hip wound (which they never get up from).
 const WIND_TIME_MAX := 3.5
@@ -148,8 +158,9 @@ static func stops(armor: ArmorData, cartridge: int) -> bool:
 
 
 ## A round of `amount` to `zone` against what he's wearing: { taken (damage),
-## covered (it hit the armor), stopped (and the armor stopped it) }. Body armor
-## covers the chest, a helmet the head, each only ArmorData.coverage of it.
+## force (what it would have done bare, for how he takes it), covered (it hit
+## the armor), stopped (and the armor stopped it) }. Body armor covers the
+## chest, a helmet the head, each only ArmorData.coverage of it.
 static func strike(amount: float, zone: Zone, loadout: Loadout, cartridge: int) -> Dictionary:
 	var armor: ArmorData = null
 	if loadout and zone == Zone.CHEST:
@@ -157,7 +168,7 @@ static func strike(amount: float, zone: Zone, loadout: Loadout, cartridge: int) 
 	elif loadout and zone == Zone.HEAD:
 		armor = loadout.helmet
 	var covered := armor != null and randf() < armor.coverage
-	var stopped := covered and stops(armor, cartridge)
+	var stopped := covered and (stops(armor, cartridge) or zone == Zone.HEAD and randf() < HELMET_GLANCE)
 	var kept := 0.0
 	if stopped:
 		kept = armor.protection
@@ -165,14 +176,12 @@ static func strike(amount: float, zone: Zone, loadout: Loadout, cartridge: int) 
 		# Soft armor slows a rifle round a little.
 		kept = armor.protection * SOFT_VS_RIFLE
 	var base: float = 1.0 if stopped and zone == Zone.HEAD else DAMAGE[zone]
-	return {taken = amount * base * (1.0 - kept), covered = covered, stopped = stopped}
+	return {taken = amount * base * (1.0 - kept), force = amount * base, covered = covered, stopped = stopped}
 
 
-## Chance a chest hit from this round puts them on their backside: `stopped`
-## by the armor or not.
-static func knock_chance(stopped: bool, cartridge: int, data: OperatorData) -> float:
-	var base: float = (KNOCK_ARMORED if stopped else KNOCK_BARE)[clampi(cartridge, 0, 2)]
-	return base * lerpf(KNOCK_TOUGH_MAX, KNOCK_TOUGH_MIN, toughness(data))
+## Chance a chest hit from this round puts them on their backside.
+static func knock_chance(cartridge: int, data: OperatorData) -> float:
+	return KNOCK[clampi(cartridge, 0, 2)] * lerpf(KNOCK_TOUGH_MAX, KNOCK_TOUGH_MIN, toughness(data))
 
 
 ## 0–1, from Composure and what they've been through.
@@ -184,7 +193,10 @@ static func toughness(data: OperatorData) -> float:
 ## Marks a hit they survived and decides how they take it. Returns true if it
 ## takes them out of the fight for a moment: down (is_down), winded or reeling.
 ## `knock`: the chance a chest hit puts them on their backside (knock_chance).
-func add(zone: Zone, taken: float, data: OperatorData, supported: bool, knock := 0.0, stopped := false) -> bool:
+## `force`: what the round would have done bare (strike); how they take it goes
+## by ARMOR_BLOW of the way from `taken` to that. `taken` decides the bleeding.
+## Negative: just `taken`.
+func add(zone: Zone, taken: float, data: OperatorData, supported: bool, knock := 0.0, stopped := false, force := -1.0) -> bool:
 	var earlier := count()
 	var tough := toughness(data)
 	if not stopped and zone in [Zone.CHEST, Zone.HIP]:
@@ -211,7 +223,8 @@ func add(zone: Zone, taken: float, data: OperatorData, supported: bool, knock :=
 				reel = 0.0
 				winded = maxf(winded, lerpf(WIND_TIME_MAX, WIND_TIME_MIN, tough))
 				return true
-	var shock: float = taken / 100.0 * SHOCK[zone] + earlier * PILE_UP
+	var blow := taken if force < 0.0 else lerpf(taken, force, ARMOR_BLOW)
+	var shock: float = blow / 100.0 * SHOCK[zone] + earlier * PILE_UP
 	if randf() < shock * lerpf(FREAK_MAX, FREAK_MIN, tough) * (0.7 if supported else 1.0):
 		freaked = true
 		reel = 0.0

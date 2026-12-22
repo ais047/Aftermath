@@ -40,6 +40,8 @@ func _run() -> void:
 	op.loadout.primary = load("res://resources/items/carbine.tres")
 	op.loadout.armor = null
 	op.loadout.utility.append(load("res://resources/items/flashbang.tres"))
+	op.loadout.primary_mags = 6
+	op.loadout.secondary_mags = 1
 	op.status = 1
 	op.recovery_missions = 2
 	op.kills = 9
@@ -65,6 +67,7 @@ func _run() -> void:
 	_expect(gs.rng.randi() == next_roll, "the dice carry on")
 	_expect(gs.squad[0] == gs.roster[3] and gs.rehearsed[0] == gs.roster[2], "squad members are the roster's own")
 	_expect(gs.roster[1].loadout.primary == load("res://resources/items/carbine.tres"), "items are shared")
+	_expect(gs.roster[1].loadout.primary_mags == 6 and gs.roster[1].loadout.secondary_mags == 1, "spare magazines come back")
 	_expect(gs.roster.all(func(o): return o.character_id != &"" and o.look != "" and o.bio != ""), "recruits keep who they are")
 	_expect(gs.active_contract == load("res://resources/contracts/county_narcotics.tres"), "contracts are shared")
 

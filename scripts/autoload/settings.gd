@@ -13,6 +13,8 @@ const DEFAULTS := {
 	&"pan_speed": 1.0,
 	## 0-1, all sound.
 	&"volume": 0.8,
+	&"music": 0.8,
+	&"voices": 1.0,
 }
 
 var _options := DEFAULTS.duplicate()
@@ -78,6 +80,10 @@ func _apply(key: StringName) -> void:
 			get_tree().root.msaa_3d = clampi(_options.antialiasing, 0, 3) as Viewport.MSAA
 		&"volume":
 			AudioServer.set_bus_volume_db(0, linear_to_db(maxf(float(_options.volume), 0.0001)))
+		&"music", &"voices":
+			var bus := AudioServer.get_bus_index(String(key).capitalize())
+			AudioServer.set_bus_mute(bus, _options[key] <= 0.0)
+			AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(0.0001, _options[key])))
 		&"show_fps":
 			_fps.visible = _options.show_fps
 			set_process(_options.show_fps)

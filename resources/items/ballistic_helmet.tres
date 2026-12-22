@@ -4,11 +4,11 @@
 
 [resource]
 script = ExtResource("1_script")
-coverage = 0.6
+coverage = 0.7
 id = &"ballistic_helmet"
 display_name = "Ballistic Helmet"
 slot = 5
 cost = 900
 weight = 1.4
 protection = 0.85
-description = "Stops pistol rounds and buckshot, not rifle rounds. Covers most of the head, not the face."
+description = "Stops pistol rounds and buckshot; a rifle round glances off half the time. Covers most of the head, not the face."

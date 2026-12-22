@@ -15,20 +15,21 @@ var _plan := Mind.Plan.DUCK
 
 func _init(p_unit: Unit) -> void:
 	super(p_unit)
+	needs = Needs.NOTHING
 	label = "Pinned"
 
 
 func score() -> float:
 	if unit.custody == Unit.Custody.SURRENDERED and unit.hostile_role == Unit.HostileRole.GUARD:
-		return 1.5
+		return Scores.KNEEL
 	if not unit.is_threat() or unit.wounds.is_grounded():
 		return 0.0
 	if unit.brain.mind.plan == Mind.Plan.GIVE_UP:
-		return 1.25
+		return Scores.PANIC
 	# Pinned, but fighting back.
 	if unit.nerve.stage == Nerve.Stage.PINNED and unit.brain.mind.plan == Mind.Plan.FIGHT:
 		return 0.0
-	return 1.25 if unit.nerve.stage >= Nerve.Stage.PINNED else 0.0
+	return Scores.PANIC if unit.nerve.stage >= Nerve.Stage.PINNED else 0.0
 
 
 func enter() -> void:
@@ -110,7 +111,7 @@ func _flee() -> void:
 				best = distance
 				point = friend.global_position
 	unit.tempo_override = 1.1
-	unit.go_to(NavigationServer3D.map_get_closest_point(unit.get_world_3d().navigation_map, point))
+	unit.go_to(Nav.closest(unit, point))
 
 
 func tick(delta: float) -> void:

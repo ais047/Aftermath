@@ -13,3 +13,6 @@ Thumbs.db
 __pycache__/
 
 .env
+
+# Mission replays and their notes (Replay.folder)
+replays/

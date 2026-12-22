@@ -8,7 +8,7 @@ extends AIAction
 ## And a guard with nothing in his hands who has decided to run (Mind.Plan.RUN)
 ## bolts (Unit.bolt): from then on he's a runner, chased like a fugitive.
 
-const SCORE := 1.3
+const SCORE := Scores.DRAW
 
 
 func _init(p_unit: Unit) -> void:
@@ -19,8 +19,7 @@ func _init(p_unit: Unit) -> void:
 func score() -> float:
 	if _bolts():
 		return SCORE
-	if unit.hidden_gun == null or unit.is_down() or unit.is_held() or unit.is_stunned() or unit.training \
-			or unit.custody == Unit.Custody.SURRENDERED or unit.custody == Unit.Custody.IN_CUSTODY:
+	if unit.hidden_gun == null or unit.is_armed() or unit.training or unit.is_captive():
 		return 0.0
 	if not unit.perception.has_visible_enemy():
 		return 0.0

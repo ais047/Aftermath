@@ -7,8 +7,11 @@ extends Node3D
 ## bang dazes the rest for DAZED of that (CONCUSSED right beside it): behind the
 ## couch or turned away, nobody in there gets off free but the braced. That includes the thrower's own side:
 ## whoever heard "Flash out!" turns away (Unit.brace_for_flash), more surely with
-## Tactics, and a hostile who knows there's a raid on and sees it land may too.
-## Right on top of it, nobody is safe. Heard through the building.
+## Tactics. Anyone else who sees it come through the doorway (or hears it land
+## right by him) may know it for what it is and do the same, if he's quick
+## enough (_spot): Tactics to know it, Reflexes and Tactics to be in time,
+## nerve to keep his head. A braced man in the room, or close to it, still
+## gets the bang. Right on top of it, nobody is safe. Heard through the building.
 ##
 ##   var bang := Flashbang.throw(thrower, door_point, target, item)
 ##   await bang.exploded
@@ -30,9 +33,23 @@ const CLOSE := 1.5
 ## worst Tactics to the best.
 const BRACE_MIN := 0.55
 const BRACE_MAX := 1.0
-## A hostile who knows there's a raid on, sees it land and has the Tactics turns
-## away this often at best.
-const DODGE_MAX := 0.6
+## Who sees it coming knows it for a flashbang this often, from Tactics 0 to 100
+## (_spot). A hostile who doesn't know there's a raid on is slower on the uptake.
+const KNOW_MIN := 0.3
+const KNOW_MAX := 0.95
+const UNAWARE := 0.6
+## Knowing it, after his reaction time (OperatorData.reaction_time), takes this
+## long, from Tactics 0 to 100 (s).
+const THINK_MIN := 0.35
+const THINK_MAX := 0.05
+## Not looking that way, he can still hear it land this close (m), and then
+## knows it this much less often.
+const CLATTER := 3.0
+const HEARD_ONLY := 0.7
+## Within this of his facing (degrees), he sees it come in.
+const SPOT_DEGREES := 110.0
+## Shaken, he's slower to put it together, by Nerve.Stage (broken: not at all).
+const NERVE_KNOW := [1.0, 0.8, 0.5, 0.0]
 ## Behind cover in the same room (no line to it): not blinded, only the bang,
 ## this share of the stun; more (CONCUSSED) right next to it.
 const DAZED := 0.3
@@ -60,6 +77,7 @@ static func throw(p_thrower: Unit, via: Vector3, target: Vector3, item: UtilityD
 
 ## A bright flash of light at a point (flashbangs, breaching charges).
 static func burst(at: Vector3, color: Color, energy: float) -> void:
+	ReplayRecorder.burst(at, color, energy)
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null or tree.current_scene == null:
 		return
@@ -105,6 +123,7 @@ func _ready() -> void:
 func _fly(via: Vector3, target: Vector3) -> void:
 	var tween := create_tween()
 	tween.tween_property(self, ^"global_position", via, 0.25)
+	tween.tween_callback(_spot.bind(target, 0.3 + FUSE))
 	tween.tween_property(self, ^"global_position", target, 0.3).set_ease(Tween.EASE_IN)
 	tween.parallel().tween_property(self, ^"rotation:y", TAU * 2.0, 0.55)
 	tween.tween_interval(FUSE)
@@ -132,25 +151,61 @@ func _explode() -> void:
 				break
 		var away := seen and unit.global_position.distance_to(global_position) > CLOSE and _looks_away(unit)
 		var braced := unit == thrower or unit.is_braced()
+		# Right beside it the bang gets him whatever's in between: round the
+		# door frame, in the doorway, just outside the room.
+		var near := unit.global_position.distance_to(global_position) < CONCUSS_RANGE
 		if seen and not away:
 			unit.stun(STUN)
-		elif seen and not braced:
+		elif braced:
+			# Back turned and ready for it: spared the flash, not the noise.
+			if in_room or near:
+				unit.stun(STUN * DAZED)
+		elif seen:
 			# Turned away, or just quick enough: the flash off the walls and the
 			# bang still get him, though not like taking it in the eyes.
-			var near := unit.global_position.distance_to(global_position) < CONCUSS_RANGE
 			unit.stun(STUN * maxf(LOOKED_AWAY, CONCUSSED if near else 0.0))
-		elif in_room and not braced:
-			var near := not seen and unit.global_position.distance_to(global_position) < CONCUSS_RANGE
+		elif in_room or near:
 			unit.stun(STUN * (CONCUSSED if near else DAZED))
 	exploded.emit()
 	queue_free()
 
 
-## Facing away anyway, warned in time, or quick enough to see it coming.
+## Facing away anyway, or warned in time.
 func _looks_away(unit: Unit) -> bool:
 	if not unit.is_facing(global_position, LOOK_AWAY_DEGREES):
 		return true
 	var skill := unit.data.tactics / 100.0
-	if unit == thrower or unit.is_braced() and randf() < lerpf(BRACE_MIN, BRACE_MAX, skill):
-		return true
-	return unit.raided and randf() < DODGE_MAX * skill
+	return unit == thrower or unit.is_braced() and randf() < lerpf(BRACE_MIN, BRACE_MAX, skill)
+
+
+## As it comes through the doorway: who sees it (or hears it land close by),
+## knows it for a flashbang, and is quick enough to turn away before it goes
+## off in `left` seconds. Those who were told it's coming are braced already.
+func _spot(target: Vector3, left: float) -> void:
+	var space := get_world_3d().direct_space_state
+	var due_in := left
+	for node in get_tree().get_nodes_in_group(&"units"):
+		var unit := node as Unit
+		if unit == null or unit.is_dead or unit == thrower or unit.is_braced() or unit.dormant or unit.is_stunned() \
+				or unit.is_captive():
+			continue
+		var distance := unit.global_position.distance_to(target)
+		if distance > radius:
+			continue
+		var looking := unit.is_facing(global_position, SPOT_DEGREES) \
+				and space.intersect_ray(PhysicsRayQueryParameters3D.create(global_position, unit.eye_position(), SIGHT_MASK)).is_empty()
+		if not looking and distance > CLATTER:
+			continue
+		var skill := unit.data.tactics / 100.0
+		var know := lerpf(KNOW_MIN, KNOW_MAX, skill) * (1.0 if looking else HEARD_ONLY) * (NERVE_KNOW[unit.nerve.stage] as float)
+		if unit.team == Unit.Team.HOSTILES and not unit.raided:
+			know *= UNAWARE
+		if randf() >= know:
+			continue
+		var delay := unit.data.reaction_time() + lerpf(THINK_MIN, THINK_MAX, skill)
+		if delay >= due_in:
+			continue
+		var due := unit.time + due_in
+		get_tree().create_timer(delay, false, true).timeout.connect(func() -> void:
+			if is_instance_valid(unit):
+				unit.react_to_flash(target, due))

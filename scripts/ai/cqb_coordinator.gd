@@ -35,6 +35,11 @@ extends Node
 ## **Quiet or loud.** On a Deliberate mission where nothing has gone loud yet
 ## (is_quiet), an entry is quiet: locks are picked and no flashbang goes in.
 ## Any gunfire, breach or known enemy makes it loud, even halfway through.
+## Only a team that can (Unit.can_go_quiet: Tactics and level, everyone on it)
+## goes quiet at all, whatever the tempo or the player asks; a green team goes
+## in loud. A loud entry at an outside door starts with the point man
+## announcing them (knock and announce, `_announce`): every hostile in earshot
+## knows a raid is on. Once a mission.
 ## The player can pick the door (Unit.order_door): the team stacks on that one
 ## and goes in there, rather than wherever its path happens to cross. They can
 ## also pick how (Unit.approach), at any tempo. QUIET ignores noise elsewhere
@@ -106,10 +111,10 @@ const PIE_FIGHT := 5.0
 ## Professionals don't trade shots from in front of the door for long: once shot at
 ## there, this long (s) and they go in (or put a flashbang in first).
 const PRO_PIE_FIGHT := 1.2
-## Professionals stand this far back (m) from an open door, and come right
-## across it, so the pie takes in more of the room.
+## Trained men stand this far back (m) from an open door to slice the pie;
+## the better they are, the further back (WIDE_PIE_BACK), so it takes in more of
+## the room.
 const PIE_BACK := 1.2
-const PRO_PIE_BACK := 1.7
 ## The widest pie (m back from the door), for the best: the further back,
 ## the wider the angle and the more of the room seen from cover. Between
 ## PIE_BACK at Unit.TRAINED and this at 100 Tactics.
@@ -154,6 +159,9 @@ const FLASH_TIMEOUT := 3.0
 const FLASH_CLEAR := 3.0
 ## A professional team's second man is through the door this soon (s) after the first.
 const PRO_GAP := 0.4
+## How many times the tempo's stack wait a trained team will give a teammate
+## still on his way, rather than send one man in alone (_enough_stacked).
+const STRAGGLER_WAIT := 3.0
 
 var posture := Posture.Kind.DYNAMIC
 var operators: Array[Unit] = []
@@ -165,12 +173,21 @@ var callouts := Callouts.new()
 
 var _time := 0.0
 var _last_noise := -1000.0
+## The squad has announced itself at the door (once a mission).
+var announced := false
+## Doorways with a room on one side only (the way in from outside), by doorway.
+var _outside := {}
 var _clearance: ClearanceMap
 var _doorways: Array[Doorway] = []
 var _rooms: Array = []
 var _clearing: RoomClear
 ## Rooms somebody has called clear, until they're reopened.
 var _called := {}
+
+
+## The one in `node`'s scene, or null (no mission running).
+static func of(node: Node) -> CqbCoordinator:
+	return node.get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
 
 
 func _ready() -> void:
@@ -225,6 +242,8 @@ func can_whisper() -> bool:
 func is_quiet() -> bool:
 	if posture != Posture.Kind.DELIBERATE or _time - _last_noise < QUIET_AFTER:
 		return false
+	if not can_go_quiet(operators):
+		return false
 	for unit in operators:
 		if unit.is_dead:
 			continue
@@ -234,9 +253,16 @@ func is_quiet() -> bool:
 	return true
 
 
+## Everyone still on their feet is trained and seasoned enough to go in quiet.
+static func can_go_quiet(units: Array[Unit]) -> bool:
+	return units.all(func(unit: Unit) -> bool: return unit.is_dead or unit.can_go_quiet())
+
+
 ## A quiet entry stays quiet. One the player asked for isn't given away by
 ## shooting elsewhere, only by someone seeing or shooting at the team.
 func _still_quiet(entry: RoomEntry) -> bool:
+	if not can_go_quiet(entry.members):
+		return false
 	if not Posture.is_quiet(entry.approach):
 		return is_quiet()
 	for unit in entry.members:
@@ -257,7 +283,7 @@ func change_approach(unit: Unit, approach: Posture.Approach) -> void:
 	if entry == null or entry.approach == approach:
 		return
 	entry.approach = approach
-	entry.quiet = Posture.is_quiet(approach)
+	entry.quiet = Posture.is_quiet(approach) and can_go_quiet(entry.members)
 	entry.hasty = Posture.is_rush(approach)
 	if entry.phase >= RoomEntry.Phase.HOLD:
 		entry.thoroughness = _clearing.thoroughness(entry.members, entry.area, entry.hasty)
@@ -460,7 +486,7 @@ func _start_entry(doorway: Doorway, room: Room, into: Vector3, first: Unit) -> R
 	entry.side = 1.0 if lateral >= 0.0 else -1.0
 	entry.thoroughness = lerpf(RoomEntry.THOROUGHNESS_MIN, RoomEntry.THOROUGHNESS_MAX, first.data.tactics / 100.0)
 	entry.approach = first.approach
-	entry.quiet = Posture.is_quiet(entry.approach) or (entry.approach == Posture.Approach.AUTO and is_quiet())
+	entry.quiet = first.can_go_quiet() and (Posture.is_quiet(entry.approach) or (entry.approach == Posture.Approach.AUTO and is_quiet()))
 	entries.append(entry)
 	return entry
 
@@ -560,7 +586,7 @@ func _update(entry: RoomEntry, delta: float) -> void:
 					all_stacked = false
 			if all_stacked:
 				entry.settled += delta
-			if entry.settled >= settings.stack_pause or entry.phase_time >= settings.stack_wait:
+			if entry.settled >= settings.stack_pause or entry.phase_time >= settings.stack_wait and _enough_stacked(entry, settings):
 				entry.set_phase(RoomEntry.Phase.BREACH)
 				# The last man's word is what they wait for.
 				if all_stacked and entry.members.size() > 1:
@@ -761,6 +787,23 @@ func _untangle(entry: RoomEntry) -> void:
 
 
 ## In its slot, or settled close by (a teammate or the frame took the exact spot).
+## Done waiting for stragglers: a trained team doesn't send one man in alone
+## while a teammate who can still come is on his way, up to STRAGGLER_WAIT times
+## the tempo's wait. Green teams go with whoever's there.
+func _enough_stacked(entry: RoomEntry, settings: Dictionary) -> bool:
+	if entry.average_tactics() < Unit.TRAINED / 100.0 or entry.phase_time >= settings.stack_wait * STRAGGLER_WAIT:
+		return true
+	var stacked := 0
+	var able := 0
+	for unit in entry.members:
+		if unit.is_dead or unit.is_unavailable():
+			continue
+		able += 1
+		if _is_stacked(unit):
+			stacked += 1
+	return stacked >= mini(2, able)
+
+
 func _is_stacked(unit: Unit) -> bool:
 	var distance := Flat.distance(unit.global_position, unit.cqb_task.point)
 	return distance < RoomEntry.SLOT_ARRIVED or (distance < 1.5 and unit.get_real_velocity().length() < 0.2)
@@ -813,6 +856,33 @@ func _complete_clear_order(unit: Unit, room: Room) -> void:
 
 # --- Breach ---------------------------------------------------------------------
 
+## Loud, at the way in from outside, and nobody has said who they are yet.
+func _maybe_announce(entry: RoomEntry, unit: Unit) -> void:
+	if not entry.quiet and not announced and not entry.hasty and unit and _is_outside(entry.doorway):
+		_announce(unit)
+
+
+## Knock and announce: who they are, loud enough for the whole house. Every
+## hostile within Hearing.VOICE knows a raid is on (Unit.notice_raid) and
+## roughly where the door is.
+func _announce(unit: Unit) -> void:
+	announced = true
+	var bail := hostiles.any(func(h: Unit) -> bool: return h.hostile_role == Unit.HostileRole.FUGITIVE)
+	unit.shout("Bail enforcement! We're coming in!" if bail else "Security! Search warrant! We're coming in!",
+		SpeechLayer.Priority.COMMAND, 2.5)
+	Hearing.noise(unit, Hearing.VOICE, true)
+
+
+## A doorway with a room on only one side: a way in from outside.
+func _is_outside(doorway: Doorway) -> bool:
+	if not _outside.has(doorway):
+		var rooms := get_tree().get_nodes_in_group(&"rooms")
+		var one := Room.find_at(rooms, doorway.global_position + doorway.normal() * 0.8)
+		var other := Room.find_at(rooms, doorway.global_position - doorway.normal() * 0.8)
+		_outside[doorway] = (one == null) != (other == null)
+	return _outside[doorway]
+
+
 ## Gets the door open and the flashbang in. Returns true when it's time to go.
 func _update_breach(entry: RoomEntry, delta: float) -> bool:
 	var door := entry.doorway.door_node
@@ -835,6 +905,7 @@ func _update_breach(entry: RoomEntry, delta: float) -> bool:
 			_send_to_breach(entry, Breach.LABELS[entry.method])
 		if not _at_breach_point(entry):
 			return false
+		_maybe_announce(entry, entry.breacher)
 		entry.work_left -= delta
 		if entry.stage == "breach" and entry.method == Breach.Method.PICK:
 			Sfx.now_and_then(entry.breacher, &"pick", 0.5)
@@ -856,6 +927,7 @@ func _update_breach(entry: RoomEntry, delta: float) -> bool:
 		if not Breach.perform(entry.breacher, door, entry.method):
 			entry.work_left = Breach.WORK_TIME[entry.method]
 			return false
+	_maybe_announce(entry, entry.members[0])
 	# The door is open (or there never was one): flashbang, then go: the good
 	# on the bang, a green team only once they've got their wits back.
 	if entry.flash_done:
@@ -962,7 +1034,6 @@ func _flashbangs_left() -> int:
 ## thrower may hit the frame so it drops in the doorway.
 func _flash_aim(entry: RoomEntry, thrower: Unit) -> Vector3:
 	var skill := thrower.data.tactics / 100.0
-	var map := thrower.get_world_3d().navigation_map
 	var aim := entry.flash_target()
 	if thrower.is_trained():
 		var known := _known_in(entry.room)
@@ -977,9 +1048,9 @@ func _flash_aim(entry: RoomEntry, thrower: Unit) -> Vector3:
 				aim = entry.snap(aim + along * signf(one - other) * 1.2)
 	if thrower.data.tactics < FRAME_FREE and randf() < FRAME_CHANCE * pow(1.0 - thrower.data.tactics / FRAME_FREE, 2.0):
 		# Off the frame: it drops in the doorway.
-		return NavigationServer3D.map_get_closest_point(map, entry.doorway.global_position - entry.into * 0.3)
+		return Nav.closest(thrower, entry.doorway.global_position - entry.into * 0.3)
 	var off := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) * randf() * lerpf(THROW_ERROR_LOW, THROW_ERROR_HIGH, skill)
-	var landed := NavigationServer3D.map_get_closest_point(map, aim + off)
+	var landed := Nav.closest(thrower, aim + off)
 	return landed if entry.room.contains_point(landed + Vector3.UP * 0.2) else aim
 
 

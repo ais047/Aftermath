@@ -17,6 +17,9 @@ extends AIAction
 ## 3. Then **he gives up and is cuffed** on the spot, or keeps fighting and is shot:
 ##    by the grappler point blank, or by a teammate (WeaponHandler: a quicker shot
 ##    than into a standing clinch; trained teammates give him a moment to give up).
+## Another armed man in the fight ends it: with a gun on him (or about to be), a
+## man on his knees over a prisoner is a target, so he lets go (shoves him off)
+## and fights or gets to cover (`_another_gun`).
 ## Every second he may break free (the better grappler wins more often; much less
 ## from the floor). The grab: his takedown() against the enemy's, easier on someone
 ## reeling or flashed; a miss leaves him off balance for a moment.
@@ -78,7 +81,7 @@ const CUFF_LOW := 4.0
 const CUFF_HIGH := 1.5
 ## Further apart than this (m) and the hold is broken.
 const BROKEN_AT := 1.7
-const SCORE := 1.05
+const SCORE := Scores.GRAPPLE
 
 var step := Step.NONE
 var _next_try := -INF
@@ -96,7 +99,7 @@ func _init(p_unit: Unit) -> void:
 
 func score() -> float:
 	if _holding():
-		return SCORE + 0.05
+		return 0.0 if _another_gun() else SCORE + Scores.GRAPPLE_HOLDING
 	if unit.wounds.is_grounded():
 		return 0.0
 	return SCORE if target() != null else 0.0
@@ -126,6 +129,18 @@ func can_shoot(enemy: Unit) -> bool:
 	if long_gun:
 		return distance >= TOO_CLOSE_LONG and weapon.readiness >= LONG_READY and unit.is_facing(enemy.global_position, OFF_LONG)
 	return distance >= TOO_CLOSE_PISTOL and unit.is_facing(enemy.global_position, OFF_PISTOL)
+
+
+## Someone else armed and still fighting in sight (not the man he holds, not
+## held, down or giving up).
+func _another_gun() -> bool:
+	for contact: Perception.Contact in unit.perception.contacts.values():
+		var other := contact.unit
+		if not contact.visible or other == unit.holding or not is_instance_valid(other) or other.is_dead:
+			continue
+		if other.is_threat() and other.weapon.weapon != null and not other.is_held() and not other.is_down() and not other.is_captive():
+			return true
+	return false
 
 
 func _holding() -> bool:
@@ -179,6 +194,10 @@ func tick(delta: float) -> void:
 			_try_grab()
 		return
 	var enemy := unit.holding
+	if Flat.distance(unit.global_position, enemy.global_position) > BROKEN_AT:
+		# Pulled apart (shoved, knocked back): the hold is gone.
+		unit.release_hold()
+		return
 	_time += delta
 	_roll += delta
 	Sfx.now_and_then(unit, &"scuffle", 1.2 if step == Step.CLINCH else 2.0)
@@ -286,15 +305,14 @@ func _breaks_free(enemy: Unit, share: float) -> bool:
 ## unchecked rooms, out of teammates' lines of fire and of other enemies' sight.
 ## INF: here is as good as anywhere.
 func _safer_spot(enemy: Unit) -> Vector3:
-	var map := unit.get_world_3d().navigation_map
 	var here := _danger(unit.global_position, enemy)
 	var best := Vector3.INF
 	var best_score := here - 0.5
 	for r in DRAG_RINGS:
 		for i in DRAG_DIRECTIONS:
 			var way := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / DRAG_DIRECTIONS)
-			var point := NavigationServer3D.map_get_closest_point(map, unit.global_position + way * r)
-			if Flat.distance(point, unit.global_position + way * r) > 0.4:
+			var point := Nav.floor_at(unit, unit.global_position + way * r)
+			if point == Vector3.INF:
 				continue
 			# Somewhere he can walk to backwards with the man in tow.
 			if not unit.perception.has_line_of_sight(unit.global_position + Vector3.UP * 0.5, point + Vector3.UP * 0.5):
@@ -308,7 +326,7 @@ func _safer_spot(enemy: Unit) -> Vector3:
 
 ## How safe a spot is to fight on the floor (higher is safer).
 func _danger(point: Vector3, enemy: Unit) -> float:
-	var clearance := unit.get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+	var clearance := ClearanceMap.of(unit)
 	var value := 0.0
 	var room := unit.room_at(point)
 	if room and clearance and clearance.is_clear(room):

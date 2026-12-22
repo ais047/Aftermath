@@ -9,7 +9,7 @@ extends AIAction
 ## Composure decides it: below MIN_COMPOSURE they don't, and the steadier keep
 ## it up for longer. Seeing someone (Engage) comes first.
 
-const SCORE := 0.88
+const SCORE := Scores.SUPPRESS
 ## Seconds since a man was last in sight for his spot to be worth shooting at.
 const MEMORY := 8.0
 const MIN_COMPOSURE := 35
@@ -34,8 +34,7 @@ func _init(p_unit: Unit) -> void:
 
 
 func score() -> float:
-	if unit.team != Unit.Team.HOSTILES or not unit.is_threat() or not unit.raided or unit.weapon.weapon == null \
-			or unit.is_down() or unit.is_stunned() or unit.is_held() or unit.holding \
+	if not unit.is_threat() or not unit.raided or unit.weapon.weapon == null or unit.holding \
 			or unit.data.composure < MIN_COMPOSURE or unit.perception.has_visible_enemy() or unit.time < _rest_until:
 		return 0.0
 	if unit.brain.current == self and unit.time < _until and _spot != Vector3.INF:

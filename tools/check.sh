@@ -23,7 +23,7 @@ list() {
 	for m in "mout 4 3" "mout 6 5" raid "map 1" "takeover 4 3"; do echo "commander_${m// /_} commander_test -- $m"; done
 	echo "cohesion_high cohesion_test -- 3 2 22"; echo "cohesion_elite cohesion_test -- 4 2 22"
 	echo "arrest arrest_test -- 2 5 3 1"; echo "unarmed_bare unarmed_test -- bare 1 3 1"; echo "unarmed_hidden unarmed_test -- hidden 1 3 1"
-	for m in figure turn bullet controls contact mind save fog nerve wound wound_mission phone team hearing voice grapple finish flash_budget recruit angle knockdown bleed rearm close_quarters drop director sound position; do echo "$m ${m}_test"; done
+	for m in figure gear flash_react practice_kit turn bullet controls contact mind save fog nerve wound wound_mission phone team hearing voice grapple finish flash_budget recruit angle knockdown bleed rearm close_quarters drop director sound position house cover van replay; do echo "$m ${m}_test"; done
 	for m in locked unlocked quiet nopicks alone; do echo "callout_$m callout_test -- $m"; done
 	for m in play carry_on; do echo "officer_$m officer_test -- $m"; done
 }

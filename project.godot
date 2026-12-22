@@ -10,7 +10,10 @@ config_version=5
 
 [application]
 
-config/name="Aftermath"
+config/name="Private Security"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="Godot/app_userdata/Aftermath"
+config/custom_user_dir_name.linux="godot/app_userdata/Aftermath"
 run/main_scene="res://scenes/title/title.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
@@ -18,6 +21,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 
 Events="*res://scripts/autoload/events.gd"
 GameState="*res://scripts/autoload/game_state.gd"
+GameAudio="*res://scripts/autoload/game_audio.gd"
 Settings="*res://scripts/autoload/settings.gd"
 
 [display]

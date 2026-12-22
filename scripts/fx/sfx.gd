@@ -16,15 +16,16 @@ const VARIANTS := {
 }
 ## Loudness (dB) of each sound against the others.
 const VOLUME := {
-	&"pistol": -3.0, &"smg": -4.0, &"carbine": 0.0, &"shotgun": 0.0, &"paint": -8.0,
-	&"pistol_sup": -12.0, &"smg_sup": -12.0, &"carbine_sup": -8.0, &"shotgun_sup": -6.0,
-	&"flashbang": 2.0, &"breach": 2.0, &"kick": -3.0, &"door_open": -9.0,
-	&"pick": -14.0, &"unlock": -10.0, &"pry": -5.0, &"step": -20.0,
+	&"pistol": 1.0, &"smg": 0.0, &"carbine": 4.0, &"shotgun": 4.0, &"paint": -8.0,
+	&"pistol_sup": -10.0, &"smg_sup": -10.0, &"carbine_sup": -6.0, &"shotgun_sup": -4.0,
+	&"flashbang": 7.0, &"breach": 7.0, &"kick": -3.0, &"door_open": -9.0,
+	&"pick": -14.0, &"unlock": -10.0, &"pry": -5.0, &"step": -28.0,
 	&"mag_out": -12.0, &"mag_in": -11.0, &"hit_body": -8.0, &"hit_wall": -10.0,
 	&"body_fall": -7.0, &"cuffs": -10.0, &"radio": -12.0, &"scuffle": -7.0,
 	&"ui_click": -10.0, &"ui_back": -10.0,
 }
-## Full volume within this far (m) of the listener; nothing beyond MAX_DISTANCE.
+const BLASTS := [&"pistol", &"smg", &"carbine", &"shotgun", &"flashbang", &"breach"]
+## Reference distance for attenuation (m). Nothing beyond MAX_DISTANCE.
 const UNIT_SIZE := 9.0
 const MAX_DISTANCE := 70.0
 ## How far up or down each play is pitched.
@@ -39,7 +40,10 @@ static var _playing := 0
 
 ## Plays `name` where `source` is (or at `at`), `louder` dB above its usual level.
 static func play(source: Node3D, name: StringName, at := Vector3.INF, louder := 0.0) -> void:
-	if not enabled or source == null or not source.is_inside_tree() or _playing >= MAX_PLAYING:
+	if source == null or not source.is_inside_tree():
+		return
+	ReplayRecorder.sound(name, source.global_position if at == Vector3.INF else at, louder)
+	if not enabled or _playing >= MAX_PLAYING:
 		return
 	var stream := _stream(name)
 	if stream == null:
@@ -50,12 +54,22 @@ static func play(source: Node3D, name: StringName, at := Vector3.INF, louder := 
 	player.pitch_scale = 1.0 + randf_range(-PITCH_SPREAD, PITCH_SPREAD)
 	player.unit_size = UNIT_SIZE
 	player.max_distance = MAX_DISTANCE
-	player.attenuation_filter_cutoff_hz = 20500.0
+	player.attenuation_filter_cutoff_hz = 4200.0
+	player.attenuation_filter_db = -15.0
 	var tree := source.get_tree()
+	var origin := source.global_position if at == Vector3.INF else at
+	var indoors := Room.find_at(tree.get_nodes_in_group(&"rooms"), origin) != null
+	if indoors:
+		player.bus = &"Interior"
+	# Inverse distance otherwise pushes even a bootstep up to the default +3 dB.
+	if indoors and name in BLASTS:
+		player.volume_db += 2.0
+	if name == &"step" or name in BLASTS or name.ends_with("_sup"):
+		player.max_db = player.volume_db + 3.0
 	(tree.current_scene if tree.current_scene else tree.root).add_child(player)
-	player.global_position = source.global_position if at == Vector3.INF else at
+	player.global_position = origin
 	player.play()
-	_done_after(player, stream.get_length() / player.pitch_scale)
+	free_after_playback(player, stream.get_length() / player.pitch_scale)
 
 
 ## A sound that isn't anywhere: menus.
@@ -71,7 +85,7 @@ static func ui(tree: SceneTree, name: StringName) -> void:
 	player.process_mode = Node.PROCESS_MODE_ALWAYS
 	tree.root.add_child(player)
 	player.play()
-	_done_after(player, stream.get_length())
+	free_after_playback(player, stream.get_length())
 
 
 ## Plays `name` from `source` at most every `gap` seconds: for something that goes
@@ -104,7 +118,7 @@ static func _stream(name: StringName) -> AudioStream:
 ## The timer belongs to the tree and outlives the player if the unit it's on is
 ## freed first (or the scene reloads), so it holds the player only weakly: a
 ## lambda holding a freed node errors ("Lambda capture ... was freed").
-static func _done_after(player: Node, seconds: float) -> void:
+static func free_after_playback(player: Node, seconds: float) -> void:
 	_playing += 1
 	var held: WeakRef = weakref(player)
 	player.get_tree().create_timer(seconds + 0.1, true, false, true).timeout.connect(func() -> void:

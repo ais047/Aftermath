@@ -32,17 +32,20 @@ const FIELD_TIME_HIGH := 8.0
 const SELF_SLOWER := 1.25
 ## From this Tactics, no aid in view of unchecked space unless he's bleeding badly.
 const EXPOSED_TACTICS := 50
+## Already at it, he only stops for unchecked space that stays in sight this
+## long (s): a gap that opens and shuts as he walks over isn't a reason.
+const EXPOSED_FOR := 0.8
 ## Nobody is seen to twice within this long (s).
 const AGAIN := 25.0
 ## Seconds since the last live enemy was seen or heard of before he gets to work.
 const CALM_FOR := 4.0
-const DOWN_SCORE := 0.95
+const DOWN_SCORE := Scores.MEDIC_DOWN
 ## Bleeding this fast (health/s) is as urgent as a man on the floor.
 const BLEEDING_BADLY := 0.3
-const HURT_SCORE := 0.6
+const HURT_SCORE := Scores.MEDIC_HURT
 ## Field aid on someone else (a teammate first, a suspect less so) and on himself.
-const FIELD_SCORE := 0.62
-const SUSPECT_SCORE := 0.45
+const FIELD_SCORE := Scores.FIELD_AID
+const SUSPECT_SCORE := Scores.SUSPECT_AID
 
 var _patient: Unit
 var _work := 0.0
@@ -59,8 +62,7 @@ func is_medic() -> bool:
 
 
 func score() -> float:
-	if not unit.is_threat() or unit.is_down() or unit.is_stunned() or unit.is_held() or unit.holding \
-			or unit.perception.has_visible_enemy() or unit.is_under_fire():
+	if not unit.is_threat() or unit.holding or unit.perception.has_visible_enemy() or unit.is_under_fire():
 		return 0.0
 	if _fight_on():
 		return 0.0
@@ -69,7 +71,8 @@ func score() -> float:
 		return 0.0
 	# The trained don't kneel down to a dressing with unchecked space looking at
 	# them unless someone's bleeding out: they clear it or get off it first.
-	if unit.data.tactics >= EXPOSED_TACTICS and unit.perception.has_threat and patient.wounds.bleed < BLEEDING_BADLY:
+	var exposed := unit.perception.has_threat and (unit.brain.current != self or unit.perception.threat_for() > EXPOSED_FOR)
+	if unit.data.tactics >= EXPOSED_TACTICS and exposed and patient.wounds.bleed < BLEEDING_BADLY:
 		return 0.0
 	if patient.team != unit.team:
 		return SUSPECT_SCORE

@@ -17,7 +17,7 @@ extends RefCounted
 enum Call {
 	STACKED, CHECKING, LOCKED, UNLOCKED, NO_PICKS, OPENING, KICKING, PICKING, PRYING, SHOTGUN, CHARGE,
 	FLASH, BACK_OFF, CORNER, COVERING, WATCHING_DOOR, HOLDING_DOOR, ROOM_CLEAR,
-	CONTACT, ENEMY_DOWN, MAN_DOWN, RELOADING, PISTOL, CUFFED, COMPROMISED, GRAPPLE, PINNED,
+	CONTACT, ENEMY_DOWN, MAN_DOWN, RELOADING, PISTOL, CUFFED, COMPROMISED, GRAPPLE, PINNED, LINKING_UP,
 }
 
 ## %s is the detail: a room, a direction or a name.
@@ -49,6 +49,7 @@ const LINES := {
 	Call.GRAPPLE: {loud = ["I've got him! Take the shot!"], quiet = ["I've got him! Take the shot!"], gap = 2.0, priority = SpeechLayer.Priority.DANGER},
 	Call.COMPROMISED: {loud = ["They know we're here!"], quiet = ["They know we're here."], gap = 6.0, priority = SpeechLayer.Priority.DANGER},
 	Call.PINNED: {loud = ["Heavy fire! Get off the door!"], quiet = ["Heavy fire! Get off the door!"], gap = 3.0, priority = SpeechLayer.Priority.DANGER},
+	Call.LINKING_UP: {loud = ["On you!", "With you, moving."], quiet = ["On you."], gap = 4.0},
 }
 ## How far hostiles hear each voice (m).
 const LOUDNESS := {
@@ -64,6 +65,9 @@ const METHODS := {
 	Breach.Method.SHOTGUN: Call.SHOTGUN,
 	Breach.Method.CHARGE: Call.CHARGE,
 }
+## Said under the breath (or on the radio) even on a loud entry: trying a door
+## gives nothing away (say). Said along with a loud call, they go loud with it.
+const HUSHED: Array[Call] = [Call.CHECKING, Call.LOCKED, Call.UNLOCKED, Call.NO_PICKS]
 ## How far a teammate can be and still be worth telling (m).
 const EARSHOT := 15.0
 ## A whisper reaches this far (m).
@@ -84,7 +88,9 @@ func _init() -> void:
 func say(unit: Unit, calls: Array, detail: String, quiet: bool) -> void:
 	if unit.team != Unit.Team.OPERATORS or unit.is_dead or unit.is_down():
 		return
+	quiet = quiet or not calls.is_empty() and calls.all(func(call: Call) -> bool: return call in HUSHED)
 	var parts: PackedStringArray = []
+	var spoken := ""
 	var priority := SpeechLayer.Priority.CHATTER
 	for call: Call in calls:
 		var line: Dictionary = LINES[call]
@@ -97,7 +103,14 @@ func say(unit: Unit, calls: Array, detail: String, quiet: bool) -> void:
 		_said[call] = unit.time
 		_times[call] = int(_times.get(call, 0)) + 1
 		parts.append(text % detail if "%s" in text else text)
-		priority = maxi(priority, line.get("priority", SpeechLayer.Priority.CHATTER)) as SpeechLayer.Priority
+		var rank: SpeechLayer.Priority = line.get("priority", SpeechLayer.Priority.CHATTER)
+		if spoken.is_empty() or rank > priority:
+			priority = rank
+			spoken = parts[-1]
+			if call == Call.ROOM_CLEAR:
+				spoken = "Clear!"
+			elif call == Call.MAN_DOWN:
+				spoken = "Man down!"
 	if parts.is_empty():
 		return
 	var voice := voice_of(unit, quiet, priority)
@@ -105,8 +118,7 @@ func say(unit: Unit, calls: Array, detail: String, quiet: bool) -> void:
 	if hearers.is_empty():
 		return
 	unit.shout(" ".join(parts), priority, SECONDS, voice)
-	if voice == SpeechLayer.Voice.RADIO:
-		Sfx.play(unit, &"radio")
+	GameAudio.callout(unit, spoken, priority, voice, calls.has(Call.COMPROMISED))
 	Hearing.sound(unit, LOUDNESS[voice])
 	if calls.has(Call.FLASH):
 		# Everyone who hears it turns away from the door.

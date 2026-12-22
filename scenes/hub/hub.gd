@@ -68,11 +68,23 @@ func _ready() -> void:
 		can.pressed.connect(func() -> void: GameState.toggle_suppressor(_selected, slot))
 		can.set_meta(&"suppressor_slot", slot)
 		equip_buttons.add_child(can)
+	var mags := Button.new()
+	mags.text = "Magazines"
+	mags.tooltip_text = "Spare magazines for the long gun (or the pistol, without one): one more each click, back to one after %d. Every one is more to carry and slows him; run out in a fight and there are no more reloads." % Loadout.MAX_MAGS
+	mags.pressed.connect(func() -> void: GameState.cycle_mags(_selected))
+	equip_buttons.add_child(mags)
 	var position := Button.new()
 	position.text = "Change Position"
 	position.tooltip_text = "Point man, breacher, medic, marksman or rifleman. Whoever has the job does it in the mission, and gets better at it by doing it."
 	position.pressed.connect(func() -> void: GameState.cycle_position(_selected))
 	equip_buttons.add_child(position)
+	for step in [-1, 1]:
+		var move := Button.new()
+		move.text = "Move up in squad" if step < 0 else "Move down in squad"
+		move.tooltip_text = "Where he goes in the squad: the team walks and stacks in this order (first is first through the door), and it's his number in the mission (1, 2, 3...)."
+		move.pressed.connect(func() -> void: GameState.move_in_squad(_selected, step))
+		move.set_meta(&"squad_step", step)
+		equip_buttons.add_child(move)
 	roster_list.item_selected.connect(_on_roster_selected)
 	contract_list.item_selected.connect(_on_contract_selected)
 	sign_button.pressed.connect(_on_sign_pressed)
@@ -241,7 +253,7 @@ func _refresh() -> void:
 		GameState.funds, GameState.payroll(), "    IN DEBT" if GameState.funds < 0 else ""]
 	roster_list.clear()
 	for op in GameState.roster:
-		var tag := "[SQUAD] " if op in GameState.squad else ""
+		var tag := "[SQUAD %d] " % (GameState.squad.find(op) + 1) if op in GameState.squad else ""
 		var state := op.status_name() if op.status != OperatorData.Status.INJURED \
 			else "Injured (%d mission%s)" % [op.recovery_missions, "" if op.recovery_missions == 1 else "s"]
 		roster_list.add_item("%s%s   %s   Lv %d   %s" % [tag, op.callsign, op.rarity_name(), op.level, state])
@@ -363,6 +375,11 @@ func _refresh_detail() -> void:
 		detail_label.text = "No operators yet. Hire your first on the [b]Recruit[/b] tab." if GameState.roster.is_empty() else "Select an operator."
 		return
 	squad_button.text = "Remove from squad" if op in GameState.squad else "Add to squad"
+	var place := GameState.squad.find(op)
+	for button in equip_buttons.get_children():
+		if button.has_meta(&"squad_step"):
+			var step: int = button.get_meta(&"squad_step")
+			button.disabled = place < 0 or place + step < 0 or place + step >= GameState.squad.size()
 	var lines := PackedStringArray([
 		"[font_size=26][b]%s[/b][/font_size]%s" % [op.callsign, "   %s" % op.full_name if op.full_name else ""],
 	])
@@ -382,8 +399,10 @@ func _refresh_detail() -> void:
 	lines.append_array([
 		"",
 		"[b]Loadout[/b]  (%.1f kg)" % loadout.total_weight(),
-		"Primary: %s%s" % [_item_name(loadout.primary), " + suppressor" if loadout.is_suppressed(ItemData.Slot.PRIMARY) else ""],
-		"Secondary: %s%s" % [_item_name(loadout.secondary), " + suppressor" if loadout.is_suppressed(ItemData.Slot.SECONDARY) else ""],
+		"Primary: %s%s%s" % [_item_name(loadout.primary), " + suppressor" if loadout.is_suppressed(ItemData.Slot.PRIMARY) else "",
+			", %d spare mags" % loadout.primary_mags if loadout.primary else ""],
+		"Secondary: %s%s%s" % [_item_name(loadout.secondary), " + suppressor" if loadout.is_suppressed(ItemData.Slot.SECONDARY) else "",
+			", %d spare mags" % loadout.secondary_mags if loadout.secondary else ""],
 		"Armor: %s" % _item_name(loadout.armor),
 		"Helmet: %s" % _item_name(loadout.helmet),
 		"Utility: %s" % ", ".join(loadout.utility.map(func(u: UtilityData) -> String: return u.display_name)),
@@ -410,10 +429,12 @@ func _cohesion_line(op: OperatorData) -> String:
 func _who(op: OperatorData) -> PackedStringArray:
 	if op.character_id == &"":
 		return PackedStringArray()
+	# Older saves keep a copy of the bio from the day the operator signed on.
+	var person := RecruitPool.character(op.character_id)
 	var color := RecruitPool.RARITY_COLORS[clampi(op.rarity, 0, 4)].to_html(false)
 	return PackedStringArray([
-		"[color=#%s][b]%s[/b][/color]    %s" % [color, op.rarity_name().to_upper(), op.background],
-		"[i]%s[/i]" % op.bio,
+		"[color=#%s][b]%s[/b][/color]    %s" % [color, op.rarity_name().to_upper(), person.get("background", op.background)],
+		"[i]%s[/i]" % person.get("bio", op.bio),
 	])
 
 

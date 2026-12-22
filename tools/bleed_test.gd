@@ -1,7 +1,8 @@
 extends SceneTree
 ## Vital hits (Wounds.strike, bleed): armor that stops the round means no
 ## bleeding; one that gets through bleeds, and it kills if nobody packs it. A
-## helmet saves a man from a pistol round to the head, not a rifle round.
+## helmet saves a man from a pistol round to the head, and from a rifle round
+## only when it glances off (Wounds.HELMET_GLANCE).
 ## Anyone can slow the bleeding (field aid, on himself too); only the medic
 ## stops it, for suspects in custody as well.
 ##   godot4 --headless --fixed-fps 60 -s tools/bleed_test.gd
@@ -59,7 +60,7 @@ func _run() -> void:
 	_expect(bled["pistol, bare"] > 0.0 and bled["rifle, soft armor"] > 0.0, "a round that gets through bleeds")
 	_expect(bled["rifle, bare"] > bled["pistol, bare"], "worse the harder it hit")
 	# The head: each on a different man (the dead stay dead).
-	var heads := [["pistol, helmet", pistol, helmet, target], ["rifle, helmet", carbine, helmet, mission.operators[2]], ["pistol, no helmet", pistol, null, mission.operators[3]]]
+	var heads := [["pistol, helmet", pistol, helmet, target], ["pistol, no helmet", pistol, null, mission.operators[3]]]
 	var lived := {}
 	for case in heads:
 		var who = case[3]
@@ -73,7 +74,13 @@ func _run() -> void:
 		lived[case[0]] = not who.is_dead
 		print("head, %s: %s" % [case[0], "alive, reeling %s" % who.wounds.is_reeling() if not who.is_dead else "dead"])
 	_expect(lived["pistol, helmet"], "a helmet stops a pistol round to the head")
-	_expect(not lived["rifle, helmet"], "not a rifle round")
+	var capped = load("res://scripts/data/loadout.gd").new()
+	capped.helmet = helmet
+	var glanced := 0
+	for i in 400:
+		glanced += int(WOUNDS.strike(carbine.damage, 0, capped, carbine.cartridge).stopped)
+	print("head, rifle, helmet: glanced off %d%%" % roundi(glanced / 4.0))
+	_expect(absf(glanced / 400.0 - WOUNDS.HELMET_GLANCE) < 0.08, "a rifle round glances off it only some of the time")
 	_expect(not lived["pistol, no helmet"], "and without one, a head shot kills")
 	# Keep the mission running whoever is cuffed or dead.
 	mission._finished = true

@@ -22,6 +22,10 @@ func _run() -> void:
 	await mission.started
 	mission.hostiles[0].set_dormant(true)
 	var squad = mission.squad_command
+	# Seasoned enough to go in quiet (Unit.QUIET_TACTICS, QUIET_LEVEL).
+	for member in mission.operators:
+		member.data.tactics = maxi(member.data.tactics, 80)
+		member.data.level = maxi(member.data.level, 3)
 	if _mode == "menu":
 		await _check_menu(mission)
 		return

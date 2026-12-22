@@ -129,16 +129,15 @@ func form_up() -> void:
 	_leader = lead
 	# Straight back from the way the leader faces if there's room. Otherwise
 	# along the way the first of them comes from, which is never through a wall.
-	var map := lead.get_world_3d().navigation_map
 	var here := Flat.of(lead.global_position)
 	var length := file.size() * TRAINED_GAP + 0.5
 	var back := here - Flat.of(lead.facing()).normalized() * length
-	var path := NavigationServer3D.map_get_path(map, back, here, true)
+	var path := Nav.path(lead, back, here)
 	var walk := 0.0
 	for i in range(1, path.size()):
 		walk += Flat.of(path[i]).distance_to(Flat.of(path[i - 1]))
 	if path.is_empty() or Flat.of(path[0]).distance_to(back) > 0.4 or walk > length * 1.2:
-		path = NavigationServer3D.map_get_path(map, file[0].global_position, here, true)
+		path = Nav.path(lead, file[0].global_position, here)
 	_trail.assign(Array(path))
 	_trail.append(lead.global_position)
 
@@ -150,12 +149,11 @@ func nearest_first(destination: Vector3) -> void:
 	var lead := leader()
 	if lead == null or members.size() < 2:
 		return
-	var map := lead.get_world_3d().navigation_map
 	var away := {}
 	for member in members:
 		var length := INF
 		if not member.is_dead:
-			var path := NavigationServer3D.map_get_path(map, member.global_position, destination, true)
+			var path := Nav.path(lead, member.global_position, destination)
 			length = 0.0 if not path.is_empty() else INF
 			for i in range(1, path.size()):
 				length += path[i].distance_to(path[i - 1])
@@ -270,8 +268,8 @@ func _hold_doors(lead: Unit) -> void:
 		return
 	if not moving or file.size() < HOLD_TEAM or lead.posture == Posture.Kind.ACTIVE_THREAT or not lead.cqb_task.is_empty():
 		return
-	var clearance := lead.get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
-	var cqb := lead.get_tree().get_first_node_in_group(&"cqb_coordinator") as CqbCoordinator
+	var clearance := ClearanceMap.of(lead)
+	var cqb := CqbCoordinator.of(lead)
 	if clearance == null or cqb == null:
 		return
 	for unit: Unit in file.slice(1):

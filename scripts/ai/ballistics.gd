@@ -63,7 +63,8 @@ static func trace(shooter: Unit, from: Vector3, to: Vector3, spared: Unit = null
 ## if nothing does.
 static func exposed(shooter: Unit, target: Unit, wanted: Wounds.Zone) -> int:
 	var from := origin(shooter)
-	for zone: Wounds.Zone in [wanted, Wounds.Zone.CHEST, Wounds.Zone.HEAD]:
+	# Centre of what shows: the head only when nothing else does.
+	for zone: Wounds.Zone in [wanted, Wounds.Zone.CHEST, Wounds.Zone.HIP, Wounds.Zone.HEAD]:
 		if shooter.perception.has_line_of_sight(from, aim_point(target, zone)):
 			return zone
 	return -1

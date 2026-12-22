@@ -26,7 +26,7 @@ func _init(p_unit: Unit) -> void:
 
 
 func score() -> float:
-	return 0.7 if not unit.cqb_task.is_empty() else 0.0
+	return Scores.CQB_TASK if not unit.cqb_task.is_empty() else 0.0
 
 
 func enter() -> void:

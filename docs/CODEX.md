@@ -1,25 +1,26 @@
-# Codex task brief
+# Private Security — Codex guide
 
-Work for Codex, running alongside Claude Code in the same working tree. Read [CLAUDE.md](../CLAUDE.md) first.
+## Current work
 
-Routine testing has a temporary budget of 20 runs per batch across maps and variants. Historical results below use earlier sample sizes.
+Use the user's current request to determine the task and which files to edit. Codex and Claude Code share this working tree. Preserve other contributors' edits. The user handles commits, branches, stashes, resets and checkouts.
 
-There are four tasks. Do them in order, starting with Task 0. If you had already started Task 1 or 2, finish that one first.
+Read [AGENTS.md](../AGENTS.md) and [CLAUDE.md](../CLAUDE.md) for project rules, [ARCHITECTURE.md](ARCHITECTURE.md) for implementation details and [GAME_DESIGN.md](GAME_DESIGN.md) for design decisions.
 
-0. **Prop and building kit**: furniture, obstacles, plants, walls and building layouts
-1. **Raid maps for Chapter 2**, built with the kit
-2. **Movement, clearing and reactions under fire** (AI rework)
-3. **Extended prop set** for the later chapters
+Run Godot headlessly. Ask before opening a game window. Keep routine test batches to **20 runs total or fewer** across all maps and variants. Choose targeted checks from [CLAUDE.md](../CLAUDE.md). A command that plays several missions counts each mission toward the limit.
 
-Write "started" and "finished" under your notes for each task.
+## Completed work
 
-## Task 0: prop and building kit
+Tasks 0–3 are complete. The [original briefs](#archived-task-briefs) preserve their scope, file ownership, test plans and acceptance criteria for historical reference only. Those instructions applied to the original assignments. See the [map reference](#map-reference-how-a-map-is-put-together) and [results](#notes-from-codex) for implementation notes and earlier sample sizes.
+
+## Archived task briefs
+
+### Task 0: prop and building kit
 
 Every object in the game is a plain box today. Build a library of reusable furniture, obstacles, plants, wall pieces and building layouts. The raid maps in Task 1 use it first. A procedural map generator will use it later, so each piece has to describe itself well enough for code to place it.
 
 **Don't write the map generator.** No random layouts and no automatic furnishing yet.
 
-### How a prop works
+#### How a prop works
 
 - One scene per prop, `scenes/props/<category>/<name>.tscn`. The root is a `StaticBody3D` with a new script, `scripts/level/prop.gd` (`class_name Prop`). List every prop in `scripts/level/prop_catalog.gd`, the way `ItemCatalog` lists items.
 - The origin is on the floor at the centre of the footprint. The front faces -Z, and the back (+Z) goes against the wall.
@@ -34,7 +35,7 @@ Every object in the game is a plain box today. Build a library of reusable furni
 
 **Look:** low-poly and built from primitive meshes in flat, muted colours, like the `Car` prop. It's seen from above at an angle, so the top and the outline matter most. No textures and no downloaded models. Share materials from `assets/materials/` instead of making new ones for each prop. Aim for 12 mesh parts or fewer, and don't use CSG.
 
-### Collision rules
+#### Collision rules
 
 The AI sees, takes cover and finds paths using collision on layer 1 ("world"). A wrong collider breaks the AI even when the prop looks fine.
 
@@ -54,7 +55,7 @@ The AI sees, takes cover and finds paths using collision on layer 1 ("world"). A
 - **Plants:** shots follow sight, so a hedge with a collider stops both. Small bushes and grass are visual only. Trees have a collider on the trunk only.
 - The camera looks down from above. Keep indoor props under 2.4 m, make no roofs or ceilings, and keep tree canopies small enough not to hide people.
 
-### Core set (do this first)
+#### Core set (do this first)
 
 | Category | Props |
 |---|---|
@@ -70,7 +71,7 @@ The AI sees, takes cover and finds paths using collision on layer 1 ("world"). A
 | Plants | hedge (straight and corner), small bush, tall bush, grass clump, tree, dead tree, planter |
 | Fences | wood panel, chain-link, low picket, farm rail, plus a post and a gate gap for each |
 
-### Walls and building layouts
+#### Walls and building layouts
 
 - **Wall styles:** painted siding, brick, concrete block, corrugated metal and barn wood outside; drywall, tile and bare studs inside. Walls are 3 m high and 0.24 m thick. Bare studs are drawn as a knocked-through wall, and still block walking.
 - **Wall pieces:** plain, window, boarded window, half wall (1.1 m), wide garage opening, column, and a porch with posts and a step-free floor.
@@ -78,13 +79,13 @@ The AI sees, takes cover and finds paths using collision on layer 1 ("world"). A
 - **`scripts/level/building_builder.gd`** turns a `BuildingData` into walls, floors, `Room` and `Doorway` nodes, using the existing classes. Doors are still a `Doorway.door` setting, never geometry.
 - **Ten layouts:** small house, L-shaped house, farmhouse, barn, single-wide trailer, four-unit motel block, bar, auto garage, corner store, and small office. Each needs at least two ways in, sensible rooms (a bathroom opens off a hall or bedroom, not the kitchen), and doorways at least 1.2 m wide.
 
-### Files you own for this task
+#### Files you own for this task
 
 - New: `scenes/props/`, `assets/materials/`, `resources/buildings/`, `tools/props/`, and in `scripts/level/` only `prop.gd`, `prop_catalog.gd`, `building_data.gd` and `building_builder.gd`.
 - In `docs/ARCHITECTURE.md`, add one section on props and buildings.
 - **Don't edit** existing scripts, maps or contracts. `Car`, `Door`, `Doorway` and `Room` stay as they are. If one needs a change, write it in your notes.
 
-### Checking your work
+#### Checking your work
 
 Run `godot4 --headless --import` after adding classes. Write a headless check, `tools/props/check.gd`, that fails with an error when:
 
@@ -96,14 +97,14 @@ Run `godot4 --headless --import` after adding classes. Write a headless check, `
 
 Also build `tools/props/gallery.tscn`: every prop and layout set out in labelled rows, with one operator model for scale. The user will look at it, so **don't open it yourself without asking**.
 
-### Done when
+#### Done when
 
 - The whole core set and all ten layouts exist, and the check passes.
 - The gallery loads headless with no script errors.
 - The three Chapter 1 maps still pass `tools/maps/check.gd`.
 - "Notes from Codex" lists what was built, anything skipped, and anything that needs a look on screen.
 
-## Task 1: raid maps for Chapter 2
+### Task 1: raid maps for Chapter 2
 
 Chapter 2 is raids with the county sheriff's office, on people who shoot back. The contracts are County Narcotics Task Force and Regional Gang Suppression (4 missions and 3 hostiles each). They still use the old test map. Build four raid maps:
 
@@ -125,12 +126,12 @@ These are **gunfight** maps, not searches:
 - Eight or more `HostileSpawns`, spread over the map: guards at believable posts facing a way in, plus two or three hide spots (`metadata/hide = true`). Spawns are picked at random, so any three must make a fair fight.
 - No hostile should see the operator spawns at the start.
 
-### Files you own
+#### Files you own
 
 - Anything under `scenes/mission/maps/` and `tools/maps/`, plus the Task 0 files for adding props. **Leave `house.tscn`, `trailer.tscn` and `motel.tscn` as they are**: contracts use them now. If you change `build.py`, check it still generates those three unchanged.
 - **Don't edit anything else**, including other `scripts/` and `resources/`, `scenes/hub/`, `mission.tscn` and `mission.gd`. This applies to Task 1 only; Task 2 has its own list. Claude Code hooks the maps into the contracts afterwards. If a map needs a code change, write it in the notes.
 
-### Checking your work
+#### Checking your work
 
 Running a map directly signs the bounty contract, which is the wrong test here. Extend `tools/maps/play.gd` (or add a script beside it) to sign a given contract before loading the map:
 
@@ -142,20 +143,20 @@ gs.sign_contract(load("res://resources/contracts/county_narcotics.tres"))
 
 Scripts run with `-s` can't use the project's class names as types, so leave those variables untyped. Run two random missions per map for each of the two contracts, headless, with autoplay on. Record wins, operator deaths and stalls.
 
-### Done when
+#### Done when
 
 - All four maps load with no script errors, and all 16 runs across the four maps finish with no stalls.
 - A generated squad of four wins at least 80% of runs. If one map is much deadlier than the rest, fix its cover or spawns. Don't change any stats.
 - Every room, doorway, spawn and route marker can be reached.
 - The results are in "Notes from Codex".
 
-## Task 2: movement, clearing and reactions under fire
+### Task 2: movement, clearing and reactions under fire
 
 Start this once Tasks 0 and 1 are finished. It's a rework of the AI, for **everyone**: our operators, guards, active shooters and fugitives.
 
 What the user asked for: rework how NPCs move and clear, and make them react to being shot, to being shot at, and to panic. This applies to enemies as much as operators, and experience and mental toughness decide how well each person holds up.
 
-### What exists now
+#### What exists now
 
 Read these sections of [ARCHITECTURE.md](ARCHITECTURE.md) first: the AI actions, weapon handling, cover, clearing and hostiles.
 
@@ -165,7 +166,7 @@ Read these sections of [ARCHITECTURE.md](ARCHITECTURE.md) first: the AI actions,
 - A fighting fugitive may surrender when hit (`FugitiveAction._check_give_up`).
 - Operators have `level`, `xp` and `missions`, but none of them affects behaviour. Generated hostiles are always level 1.
 
-### Part A: nerve and reactions
+#### Part A: nerve and reactions
 
 **Build one shared model of nerve** that every unit has, instead of separate rules per role.
 
@@ -195,7 +196,7 @@ Read these sections of [ARCHITECTURE.md](ARCHITECTURE.md) first: the AI actions,
 
 A guard who surrenders should use the existing custody system (`Unit.set_custody`, `is_threat`, `ApprehendAction`), so operators stop shooting and cuff him. It currently assumes `HostileRole.FUGITIVE`, so extend it properly. The mission already ends correctly through `Unit.in_play()`.
 
-### Part B: movement and clearing
+#### Part B: movement and clearing
 
 Base it on Door Kickers and real room clearing. The player decides **where** people go; the AI decides **how**.
 
@@ -209,7 +210,7 @@ Base it on Door Kickers and real room clearing. The player decides **where** peo
 
 Respect the mission tempo (`Posture`): Deliberate uses all of this, Dynamic is quick, and Active threat still pushes straight in.
 
-### Must not change
+#### Must not change
 
 - **Player orders come first.** A pinned or broken operator may delay an order for a few seconds, then must carry it out. The player should never feel they've lost control.
 - The economy, contracts, story, maps and base screens.
@@ -217,21 +218,21 @@ Respect the mission tempo (`Posture`): Deliberate uses all of this, Dynamic is q
 - The school: the player character has top stats and must stay steady, and his health can't drop below the story minimum.
 - Shouts go through `Unit.shout(text, priority)`. Status goes in the squad bar through `Unit.activity()`, never over the model.
 
-### Files you own for this task
+#### Files you own for this task
 
 - `scripts/ai/`, `scenes/units/`, `scripts/data/operator_data.gd`, `scripts/systems/recruitment.gd`, and new test scripts under `tools/`.
 - In `docs/ARCHITECTURE.md` and `docs/GAME_DESIGN.md`, only the AI sections.
 - `scenes/mission/mission.gd` and `squad_command.gd`: small changes only if you need them, listed in your notes.
 - **Claude Code stays out of these files while you work.** Put "started" under your notes section when you begin, and "finished" when you're done.
 
-### How to work
+#### How to work
 
 1. Record a baseline before you change anything: `./run.sh sim 1 20`, and `tools/chase_test.sh` with `4 30 2`, `1 30 2` and `1 70 2` (18 pursuits total). At the last check the sim won 44 of 45 missions, with 9 deaths across three 15-mission campaigns.
 2. Do Part A, check it, and write up the results. Then do Part B. Don't mix them, or you won't know which one moved the balance.
 3. Put tuning numbers in named constants with a comment, as the existing code does.
 4. Add a headless test that puts units of different Composure and experience under the same fire and prints how long each spends in each stage.
 
-### Done when
+#### Done when
 
 - The nerve test shows a clear, steady difference: green and shaky people break often, tough veterans rarely. Both sides use the same code.
 - Every stage occurs in normal missions, and nobody stays pinned or broken for good.
@@ -239,7 +240,7 @@ Respect the mission tempo (`Posture`): Deliberate uses all of this, Dynamic is q
 - The chase targets hold, `school_tutorial.tscn` runs without script errors, and no missions stall.
 - The docs are updated, and your notes list what changed, the before and after numbers, and anything that needs a look on screen.
 
-## Task 3: extended prop set
+### Task 3: extended prop set
 
 Do this last. Same rules, files and checks as Task 0, for the later chapters:
 
@@ -283,7 +284,7 @@ started → finished. Added the 26 requested pieces and warehouse, office floor,
 
 ### Task 2: AI rework
 
-started. Baseline 98/100 wins, 17 deaths, zero stalls. Chase catches out of 90 each were 89 (4/30), 41 (1/30), 67 (1/70). Part A, five 20-mission campaigns after resolving blocked doorways at arrests, 99 wins, 12 deaths and zero stalls. All stages observed in four live raids, 5 guard arrests. Five identical bursts broke the green subject 5 times and the veteran 0. The mission spawn call now uses Recruitment.generate_hostile for quality-based levels.  Part B finished. Trained operators bound, slice corners, cover sectors, regroup on fire and prioritize dangerous exits. Guards coordinate and can surrender. The team now relays fresh runner sightings and footsteps. Final five 20-mission campaigns won 98/100 with 22 deaths and zero stalls. Chase catches were 90/90, 44/90 and 68/90. School headless startup and a player-style team clear passed. All stages appeared in live raids. One gang bar timeout in a separate stage probe did not recur in 20 immediate reruns or the next four-map probe. Review stagger, cover transitions and team spacing on screen.
+started → finished. Baseline 98/100 wins, 17 deaths, zero stalls. Chase catches out of 90 each were 89 (4/30), 41 (1/30), 67 (1/70). Part A, five 20-mission campaigns after resolving blocked doorways at arrests, 99 wins, 12 deaths and zero stalls. All stages observed in four live raids, 5 guard arrests. Five identical bursts broke the green subject 5 times and the veteran 0. The mission spawn call now uses Recruitment.generate_hostile for quality-based levels.  Part B finished. Trained operators bound, slice corners, cover sectors, regroup on fire and prioritize dangerous exits. Guards coordinate and can surrender. The team now relays fresh runner sightings and footsteps. Final five 20-mission campaigns won 98/100 with 22 deaths and zero stalls. Chase catches were 90/90, 44/90 and 68/90. School headless startup and a player-style team clear passed. All stages appeared in live raids. One gang bar timeout in a separate stage probe did not recur in 20 immediate reruns or the next four-map probe. Review stagger, cover transitions and team spacing on screen.
 
 ### Task 1: Chapter 2 raid maps
 

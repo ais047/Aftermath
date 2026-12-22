@@ -34,7 +34,7 @@ func floor_point(map: RID) -> Vector3:
 		var z := box.position.z + 0.5
 		while z < box.end.z:
 			var point := NavigationServer3D.map_get_closest_point(map, Vector3(x, box.position.y, z))
-			var distance := Vector2(point.x - middle.x, point.z - middle.z).length()
+			var distance := Flat.distance(point, middle)
 			if point.y - box.position.y < 0.25 and contains_point(point) and distance < best_distance:
 				best = point
 				best_distance = distance

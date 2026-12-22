@@ -59,6 +59,11 @@ var _lost_timer := 0.0
 var _lost_handled := {}  # enemy Unit -> last_seen already dealt with
 
 
+## The one in `node`'s scene, or null (no mission running).
+static func of(node: Node) -> ClearanceMap:
+	return node.get_tree().get_first_node_in_group(&"clearance_map") as ClearanceMap
+
+
 func _ready() -> void:
 	add_to_group(&"clearance_map")
 
@@ -281,7 +286,7 @@ func nearest_unchecked(room: Room, from: Vector3, avoid: Array[Vector3], skip: A
 			continue
 		var taken := false
 		for other in avoid:
-			if Vector2(other.x - point.x, other.z - point.z).length() < spacing_from:
+			if Flat.distance(other, point) < spacing_from:
 				taken = true
 				break
 		if taken:
@@ -323,6 +328,31 @@ func dead_space(unit: Unit, room: Room, reach := INF, skip: Array[int] = [], are
 				break
 		if not known:
 			patches.append({index = i, point = _points[i], size = 1})
+	return patches
+
+
+## Unchecked floor within `radius` (m) of `center`, in patches of about
+## CLAIM_RADIUS, nearest first: { point, size }. Whether anyone can see it from
+## here doesn't matter: this is for choosing where to stand (AngleWatch.best_post).
+func unchecked_patches(center: Vector3, radius: float) -> Array[Dictionary]:
+	var patches: Array[Dictionary] = []
+	if _remaining == 0:
+		return patches
+	var near: Array[int] = []
+	for i in _points.size():
+		if not _cleared[i] and Flat.distance(_points[i], center) <= radius:
+			near.append(i)
+	near.sort_custom(func(a: int, b: int) -> bool:
+		return Flat.distance(_points[a], center) < Flat.distance(_points[b], center))
+	for i in near:
+		var known := false
+		for patch in patches:
+			if (patch.point as Vector3).distance_to(_points[i]) < CLAIM_RADIUS:
+				patch.size += 1
+				known = true
+				break
+		if not known:
+			patches.append({point = _points[i], size = 1})
 	return patches
 
 

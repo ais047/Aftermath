@@ -84,7 +84,8 @@ func _run() -> void:
 	_expect(callsigns.size() == RecruitPool.CHARACTERS.size(), "every callsign is different")
 
 	# Wounds.
-	_expect(gs.recovery_for(0.95) == 1 and gs.recovery_for(0.5) == 3 and gs.recovery_for(0.05) == gs.RECOVERY_MAX, "a graze is a mission out, nearly dead is the most")
+	_expect(gs.recovery_for(0.95) == 1 and gs.recovery_for(0.6, "arm") == 1 and gs.recovery_for(0.7, "leg, bleeding") == 1, "a graze, an arm or a leg is one mission out")
+	_expect(gs.recovery_for(0.2) == 2 and gs.recovery_for(0.05, "leg") == 2 and gs.recovery_for(0.8, "chest") == 2 and gs.recovery_for(0.6, "hip") == 2, "really badly hurt (or a torso wound) is two")
 
 	print("RECRUIT TEST ", "FAILED" if _failed else "OK")
 	quit(1 if _failed else 0)

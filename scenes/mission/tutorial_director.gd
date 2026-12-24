@@ -6,7 +6,12 @@ extends Node
 ## 2. You step out. Lessons with time frozen: camera, select, move, route, go.
 ## 3. The hunt. Things are taught the first time they happen (time freezes
 ##    for each): gunfire, contact, being hit, a room, the locked classrooms,
-##    the first kill. First, though, you run to the officer behind his cruiser
+##    the first kill.
+##
+## It also plays itself: every lesson moves on once it has been up long
+## enough to read, John moves in if nobody sends him, and when he's left
+## standing he follows the gunfire (the order a right-click would give).
+## Anything the player does comes first. Only the story waits for a click. First, though, you run to the officer behind his cruiser
 ##    and ask him to go in with you. That plays live, until shots inside end
 ##    it. They keep going off until you're told to move in: you never go
 ##    anywhere by yourself here. The gunmen stay put and silent until their
@@ -35,6 +40,15 @@ const SHOTS_MAX := 5.5
 ## this much for each letter in it.
 const READ_TIME := 1.5
 const READ_PER_LETTER := 0.035
+## Longer for a lesson with time frozen: nothing else is going on to read.
+const FROZEN_EXTRA := 2.5
+## Seconds of waiting at the cruiser before you go in by yourself.
+const MOVE_IN_AFTER := 6.0
+## Seconds left standing with nothing to do in the hunt before you head for
+## the last gunfire yourself.
+const HUNT_IDLE := 4.0
+## As good as there: past this, head for the gunman himself.
+const ARRIVED := 2.5
 ## What an order is besides its points.
 const KEPT_WITH_ORDERS: Array[StringName] = [&"order_room", &"order_area", &"order_door", &"approach"]
 ## Where the officer is when the shooting starts: deep in the main hall.
@@ -67,6 +81,10 @@ var _plan := {}
 
 ## The second gunman, held out of play until the first is down.
 var _second_shooter: Unit
+## Where the last hostile shot came from (INF before any), and since when
+## you've had nothing to do in the hunt.
+var _heard_at := Vector3.INF
+var _idle_since := INF
 
 ## The outro's figures: County deputies, and where each (and Kemp) ends up.
 var _deputies: Array[UnitModel] = []
@@ -145,41 +163,39 @@ func _run() -> void:
 	if mission.fog:
 		mission.fog.set_shading(true, 1.5)
 	camera.follow([you])
-	var over := func() -> bool: return _mission_over
 
 	# Lessons, still frozen. Doing what a later one asks passes the ones before.
 	var camera_start := camera.global_transform
 	var going := func() -> bool: return you.has_order or not get_tree().paused
-	await objectives.task("Look around",
+	await _task("Look around",
 		"Pan %s or drag %s  ·  rotate %s %s  ·  zoom %s" % [k.call("W A S D"), k.call("Middle mouse"), k.call("Q"), k.call("E"), k.call("Wheel")],
 		func() -> bool:
 			return camera.global_position.distance_to(camera_start.origin) > 3.0 \
 				or camera.global_basis.z.angle_to(camera_start.basis.z) > 0.5 \
 				or not squad.selected.is_empty() or going.call(),
-		over)
+		Callable())
 
 	var arrow := _label_marker(you, "▼", Vector3(0, 2.7, 0), Color(1.0, 0.85, 0.4))
-	await objectives.task("Select yourself",
+	await _task("Select yourself",
 		"%s on yourself or press %s. A green ring means selected, and the camera follows whoever is selected." % [k.call("Left-click"), k.call("1")],
-		func() -> bool: return not squad.selected.is_empty() or going.call(), over)
+		func() -> bool: return not squad.selected.is_empty() or going.call(),
+		func() -> void: squad.select([you] as Array[Unit]))
 	_remove_marker(arrow)
 
 	_officer.set_meta(SquadCommand.PERSON_NAME, "Officer Kemp")
 	_officer.add_to_group(SquadCommand.PEOPLE)
 	arrow = _label_marker(_officer, "▼", Vector3(0, 2.2, 0), Color(1.0, 0.85, 0.4))
-	await objectives.task("Get to the officer",
+	await _task("Get to the officer",
 		"He's armed, and two is better than one. %s Officer Kemp to run over to him. Point at someone and they light up if you can go to them." % k.call("Right-click"),
-		going, over)
+		going, Callable())
 	_remove_marker(arrow)
 
-	await objectives.task("Go",
+	# Space starts the clock; left alone, it starts by itself.
+	await _task("Go",
 		"Time is frozen and you can still give orders. Press %s to let it run. Press it again any time to stop and plan." % k.call("Space"),
-		func() -> bool:
-			if get_tree().paused:
-				return false
-			_officer_first(you)
-			return true,
-		over)
+		func() -> bool: return not get_tree().paused,
+		func() -> void: get_tree().paused = false)
+	_officer_first(you)
 	_clock_started = true
 	await _ask_officer(you)
 	await _wait_for_move_in(you)
@@ -190,9 +206,74 @@ func _run() -> void:
 			await _teach_next(you)
 			if _mission_over:
 				break
+			_keep_hunting(you)
 		objectives.status("Find the gunmen",
 			"Follow the gunfire.\n[b]Gunmen down: %d of %d[/b]" % [mission.hostiles.size() - mission.alive_hostiles(), mission.hostiles.size()])
 		await get_tree().process_frame
+
+
+## A lesson with time frozen that waits for the player to do it, or moves on
+## once it has been up long enough to read (`otherwise` then does it for them).
+## Counted in real seconds: the game clock is stopped.
+func _task(title: String, text: String, done: Callable, otherwise: Callable) -> void:
+	var until := _time + _reading(text) + FROZEN_EXTRA
+	var timed_out := func() -> bool: return _time > until
+	await objectives.task(title, text, func() -> bool: return done.call() or timed_out.call(),
+		func() -> bool: return _mission_over)
+	if not done.call() and not _mission_over and otherwise.is_valid():
+		otherwise.call()
+
+
+## Seconds to read a lesson, not counting markup.
+func _reading(text: String) -> float:
+	var plain := RegEx.create_from_string("\\[[^\\]]*\\]").sub(text, "", true)
+	return READ_TIME + READ_PER_LETTER * plain.length()
+
+
+## Left standing with nothing to do, you head for the last gunfire: the room
+## it came from, or the gunman once you're there. An order of the player's,
+## a job or a gunman in sight resets the wait.
+func _keep_hunting(you: Unit) -> void:
+	var busy := you.has_order or not you.cqb_task.is_empty() or you.perception.has_visible_enemy() \
+		or you.is_down() or you.is_stunned()
+	if busy:
+		_idle_since = INF
+		return
+	if _idle_since == INF:
+		_idle_since = you.time
+		return
+	if you.time - _idle_since < HUNT_IDLE:
+		return
+	_idle_since = INF
+	var target := _heard_at
+	var rooms := get_tree().get_nodes_in_group(&"rooms")
+	var here := Room.find_at(rooms, you.global_position)
+	if target == Vector3.INF or Flat.of(you.global_position).distance_to(Flat.of(target)) < ARRIVED \
+			or (here and here == Room.find_at(rooms, target)):
+		target = _nearest_gunman(you)
+	if target != Vector3.INF:
+		_send(you, target)
+
+
+## Where the nearest gunman still in play is (INF with none).
+func _nearest_gunman(you: Unit) -> Vector3:
+	var best := Vector3.INF
+	for hostile: Unit in mission.hostiles:
+		if hostile.is_dead or hostile.dormant:
+			continue
+		if best == Vector3.INF or you.global_position.distance_to(hostile.global_position) < you.global_position.distance_to(best):
+			best = hostile.global_position
+	return best
+
+
+## Gives you the order a right-click at `point` would.
+func _send(you: Unit, point: Vector3) -> void:
+	var squad: SquadCommand = mission.squad_command
+	var was := squad.selected.duplicate()
+	squad.select([you] as Array[Unit])
+	squad.order_at(point)
+	if not was.is_empty():
+		squad.select(was)
 
 
 ## Plays the most important thing that has happened and not been taught yet.
@@ -270,7 +351,13 @@ func _wait_for_move_in(you: Unit) -> void:
 	objectives.status("Move in",
 		"He's not coming. It's you. %s the front doors when you're ready.\n%s adds another stop, and %s removes the last one." % [
 			k.call("Right-click"), k.call("Shift + Right-click"), k.call("Backspace")])
+	var go_at := you.time + MOVE_IN_AFTER
 	while not _mission_over and not _leads_inside(you):
+		if you.time >= go_at:
+			# Nobody sent him: he goes in by himself.
+			_send(you, DOORS)
+			if not _leads_inside(you):
+				you.give_order(DOORS, Vector3.RIGHT)
 		if you.time >= next_shots:
 			next_shots = you.time + randf_range(SHOTS_MIN, SHOTS_MAX)
 			_shots_inside()
@@ -347,7 +434,8 @@ func _once(key: StringName, condition: bool) -> bool:
 
 ## A tip with time frozen. "Got it" lets time run again, and so does just carrying
 ## on: a new order does it, and so does Space, which leaves the tip up for as long
-## as it takes to read, or until there's something newer to teach.
+## as it takes to read, or until there's something newer to teach. Left alone,
+## it goes by itself once it has been up long enough to read.
 func _lesson(title: String, text: String) -> void:
 	var tree := get_tree()
 	tree.paused = true
@@ -355,13 +443,15 @@ func _lesson(title: String, text: String) -> void:
 	var now := {ordered = false, frozen = true, ran = 0.0, known = _pending.size()}
 	var on_order := func(_queued: bool) -> void: now.ordered = true
 	mission.squad_command.order_issued.connect(on_order)
-	var read_time := READ_TIME + READ_PER_LETTER * text.length()
+	var read_time := _reading(text)
+	var shown := _time
 	var moved_on := func() -> bool:
 		if not tree.paused:
 			now.frozen = false
 			now.ran += get_process_delta_time()
 		return now.ordered or _mission_over or now.ran > read_time \
-			or (now.ran > READ_TIME and _pending.size() > now.known)
+			or (now.ran > READ_TIME and _pending.size() > now.known) \
+			or (now.frozen and _time - shown > read_time + FROZEN_EXTRA)
 	var dismissed := func() -> void:
 		# Not if they let time run and stopped it again themselves.
 		if now.frozen and not _mission_over:
@@ -397,6 +487,7 @@ func _on_gunfire(shooter: Unit) -> void:
 		return
 	if shooter.team == Unit.Team.HOSTILES:
 		_pending[&"gunfire"] = true
+		_heard_at = shooter.global_position
 	elif not mission.operators.is_empty() and shooter == mission.operators[0]:
 		_shots += 1
 

@@ -1,7 +1,17 @@
 class_name BuildingBuilder
 extends Node3D
 ## Instantiate under Level. All wall and floor geometry exists before mission bake.
+## Glazed windows join the "windows" group, and the building's outside corners
+## are kept (outside_corners): the AI covers both on the way in (AngleWatch).
+
+## Wall lines closer than this (m) are one line.
+const LINE_SNAP := 0.01
+
 @export var plan: BuildingData
+
+## The convex corners of the footprint, in local space: { point, faces }, faces
+## the outward normals of the two walls that meet there.
+var _corners: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -30,13 +40,51 @@ func build(data: BuildingData) -> void:
 		rooms.add_child(room)
 		_floor(rect, spec.kind)
 		for axis in 2:
-			for line in [rect.position[axis], rect.end[axis]]:
+			for edge: float in [rect.position[axis], rect.end[axis]]:
+				# Snapped: rects that meet can disagree in the last float bits,
+				# and one wall split into two lines builds its doors twice.
+				var line := snappedf(edge, LINE_SNAP)
 				var key := Vector2(axis, line)
 				if not lines.has(key):
 					lines[key] = []
 				lines[key].append(Vector2(rect.position[1-axis], rect.end[1-axis]))
 	for key: Vector2 in lines:
 		_wall_line(data, int(key.x), key.y, lines[key], doors)
+	_find_corners(data)
+
+
+## The outside corners, in world space: { point, faces } (see _corners).
+func outside_corners() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for corner in _corners:
+		var faces: Array[Vector3] = []
+		for face: Vector3 in corner.faces:
+			faces.append(global_basis * face)
+		result.append({point = to_global(corner.point), faces = faces})
+	return result
+
+
+## A rect corner with floor in only one of the four quarters round it sticks
+## out: someone can come round it from a wall the other can't see.
+func _find_corners(data: BuildingData) -> void:
+	add_to_group(&"buildings")
+	_corners.clear()
+	var seen := {}
+	for spec in data.rooms:
+		var rect: Rect2 = spec.rect
+		for point: Vector2 in [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]:
+			var key := point.snappedf(LINE_SNAP)
+			if seen.has(key):
+				continue
+			seen[key] = true
+			var inside: Array[Vector2] = []
+			for quarter: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+				var probe := point + quarter * 0.1
+				if data.rooms.any(func(other) -> bool: return (other.rect as Rect2).has_point(probe)):
+					inside.append(quarter)
+			if inside.size() == 1:
+				var faces: Array[Vector3] = [Vector3(-inside[0].x, 0, 0), Vector3(0, 0, -inside[0].y)]
+				_corners.append({point = Vector3(point.x, 0, point.y), faces = faces})
 
 
 func _wall_line(data: BuildingData, axis: int, line: float, spans: Array, doors: Node3D) -> void:
@@ -52,7 +100,9 @@ func _wall_line(data: BuildingData, axis: int, line: float, spans: Array, doors:
 		gaps.append(Vector2(mid-half, mid+half))
 		cuts.append_array([mid-half, mid+half])
 		if gap.kind is String:
-			_piece(gap.kind, axis, line, mid, gap.width)
+			var piece := _piece(gap.kind, axis, line, mid, gap.width)
+			if gap.kind == "window":
+				piece.add_to_group(&"windows")
 		else:
 			var door := Doorway.new()
 			door.width = gap.width
@@ -81,7 +131,7 @@ func _owners(spans: Array, at: float) -> int:
 	return count
 
 
-func _piece(style: String, axis: int, line: float, mid: float, width: float) -> void:
+func _piece(style: String, axis: int, line: float, mid: float, width: float) -> Prop:
 	var piece: Prop = load("res://scenes/props/walls/%s.tscn" % style).instantiate()
 	piece.position = Vector3(line, 0, mid) if axis == 0 else Vector3(mid, 0, line)
 	piece.rotation.y = PI/2 if axis == 0 else 0.0
@@ -96,6 +146,7 @@ func _piece(style: String, axis: int, line: float, mid: float, width: float) -> 
 			part.scale.x *= ratio
 	piece.footprint.x = width
 	add_child(piece)
+	return piece
 
 
 func _floor(rect: Rect2, kind: String) -> void:

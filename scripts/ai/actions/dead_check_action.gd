@@ -118,3 +118,7 @@ func _pick() -> Unit:
 			nearest = walk
 			best = body
 	return best
+
+
+func ties_up() -> bool:
+	return _checking > 0.0

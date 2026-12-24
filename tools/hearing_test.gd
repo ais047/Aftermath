@@ -99,7 +99,7 @@ func _run() -> void:
 	mate.stunned_until = -1000.0
 	for i in 10:
 		await physics_frame
-	mate.brace_for_flash()
+	mate.brace_for_flash(bang_at, null, mate.time + 1.0)
 	bang = _flashbang.throw(op, bang_at, bang_at, null)
 	await bang.exploded
 	print("warned teammate: stunned %s" % mate.is_stunned())

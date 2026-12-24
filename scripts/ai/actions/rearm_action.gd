@@ -8,6 +8,12 @@ extends AIAction
 ## sharper they are the likelier they take the chance. He snatches it up
 ## (PICKUP s, no shooting), fights again, and won't give up again for NO_GIVE_UP
 ## s. So a surrendered man left uncovered is a risk; one with a gun on him isn't.
+##
+## Or he runs for it (Unit.bolt, chased like a fugitive, gone if he gets clear):
+## the same opening, any man on his feet, gun or no gun (he leaves it), likelier
+## the less Composure he has (RUN_MAX). A sharp man with a gun at hand never
+## runs: he waits for the chance to fight. One with no gun (taken down, or it
+## was kicked away), or without the head for a fight, runs.
 
 const SCORE := Scores.REARM
 ## Seconds between looks for a chance.
@@ -29,9 +35,13 @@ const SIGHT := 20.0
 ## Seconds to snatch it up; seconds before he'd give up again.
 const PICKUP := 0.8
 const NO_GIVE_UP := 12.0
+## Chance per look that he runs, given an opening, at no Composure and at full.
+const RUN_MAX := 0.1
+const RUN_MIN := 0.03
 
 var _next_look := 0.0
 var _going := false
+var _running := false
 
 
 func _init(p_unit: Unit) -> void:
@@ -45,23 +55,43 @@ func mentality() -> float:
 
 
 func score() -> float:
-	if _going:
+	if _going or _running:
 		return SCORE
-	if unit.custody != Unit.Custody.SURRENDERED or unit.training \
-			or unit.weapon.weapon == null and unit.hidden_gun == null or mentality() < MIND_FROM:
+	if unit.custody != Unit.Custody.SURRENDERED or unit.training or unit.is_held() \
+			or unit.is_down() or unit.wounds.is_grounded() or unit.hostile_role != Unit.HostileRole.GUARD:
 		return 0.0
 	if unit.time < _next_look:
 		return 0.0
 	_next_look = unit.time + LOOK_EVERY
-	var chance := odds()
-	if chance > 0.0 and randf() < chance:
+	var opening := _opening()
+	if opening <= 0.0:
+		return 0.0
+	var fight := 0.0
+	if (unit.weapon.weapon != null or unit.hidden_gun != null) and mentality() >= MIND_FROM:
+		fight = TRY_MAX * (mentality() - MIND_FROM) / (1.0 - MIND_FROM) * opening
+	var run := 0.0 if fight > 0.0 else lerpf(RUN_MAX, RUN_MIN, unit.data.composure / 100.0) * opening
+	var roll := randf()
+	if roll < fight:
 		_going = true
-		return SCORE
-	return 0.0
+	elif roll < fight + run:
+		_running = true
+	else:
+		return 0.0
+	label = "Going for his gun" if _going else "Running for it"
+	return SCORE
 
 
-## Chance this look that he goes for it (0 if there's no chance at all).
+## Chance this look that he goes for his gun (0 if there's no chance at all).
 func odds() -> float:
+	if mentality() < MIND_FROM or unit.weapon.weapon == null and unit.hidden_gun == null:
+		return 0.0
+	return TRY_MAX * (mentality() - MIND_FROM) / (1.0 - MIND_FROM) * _opening()
+
+
+## How open a chance this is: 0 with a gun on him, someone right by him or
+## too many of them in sight; 1 with a few in sight looking elsewhere; ALONE
+## with nobody in sight.
+func _opening() -> float:
 	var in_sight := 0
 	var chest := unit.global_position + Vector3.UP * 1.1
 	for enemy in unit.others_on(Unit.Team.OPERATORS if unit.team == Unit.Team.HOSTILES else Unit.Team.HOSTILES):
@@ -78,11 +108,13 @@ func odds() -> float:
 			return 0.0
 	if in_sight > FEW:
 		return 0.0
-	var sharp := (mentality() - MIND_FROM) / (1.0 - MIND_FROM)
-	return TRY_MAX * sharp * (ALONE if in_sight == 0 else 1.0)
+	return ALONE if in_sight == 0 else 1.0
 
 
 func enter() -> void:
+	if _running:
+		_run()
+		return
 	_going = false
 	unit.rearmed_at = unit.time
 	unit.set_custody(Unit.Custody.FIGHTING)
@@ -102,6 +134,21 @@ func enter() -> void:
 		if not enemy.is_dead and enemy.perception.has_line_of_sight(enemy.eye_position(), unit.eye_position()):
 			enemy.perception.report_contact(unit, unit.global_position)
 			enemy.shout("He's going for his gun!", SpeechLayer.Priority.DANGER, 1.5)
+			break
+	unit.brain.think_now()
+
+
+## Up off his knees and away, the gun left where it lies.
+func _run() -> void:
+	_running = false
+	unit.weapon.disarm()
+	unit.collision_layer = Unit.LAYER_HOSTILES if unit.team == Unit.Team.HOSTILES else Unit.LAYER_OPERATORS
+	unit.collision_mask = Unit.LAYER_WORLD | (Unit.LAYER_HOSTILES if unit.team == Unit.Team.OPERATORS else Unit.LAYER_OPERATORS)
+	unit.nerve.stress = minf(unit.nerve.stress, Nerve.RATTLE)
+	unit.bolt()
+	for enemy in unit.others_on(Unit.Team.OPERATORS if unit.team == Unit.Team.HOSTILES else Unit.Team.HOSTILES):
+		if not enemy.is_dead and enemy.perception.has_line_of_sight(enemy.eye_position(), unit.eye_position()):
+			enemy.shout("He's running!", SpeechLayer.Priority.DANGER, 1.5)
 			break
 	unit.brain.think_now()
 

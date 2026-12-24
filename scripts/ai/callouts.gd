@@ -17,7 +17,7 @@ extends RefCounted
 enum Call {
 	STACKED, CHECKING, LOCKED, UNLOCKED, NO_PICKS, OPENING, KICKING, PICKING, PRYING, SHOTGUN, CHARGE,
 	FLASH, BACK_OFF, CORNER, COVERING, WATCHING_DOOR, HOLDING_DOOR, ROOM_CLEAR,
-	CONTACT, ENEMY_DOWN, MAN_DOWN, RELOADING, PISTOL, CUFFED, COMPROMISED, GRAPPLE, PINNED, LINKING_UP,
+	CONTACT, ENEMY_DOWN, MAN_DOWN, RELOADING, PISTOL, CUFFED, COMPROMISED, GRAPPLE, PINNED, LINKING_UP, COVER_ME,
 }
 
 ## %s is the detail: a room, a direction or a name.
@@ -50,6 +50,7 @@ const LINES := {
 	Call.COMPROMISED: {loud = ["They know we're here!"], quiet = ["They know we're here."], gap = 6.0, priority = SpeechLayer.Priority.DANGER},
 	Call.PINNED: {loud = ["Heavy fire! Get off the door!"], quiet = ["Heavy fire! Get off the door!"], gap = 3.0, priority = SpeechLayer.Priority.DANGER},
 	Call.LINKING_UP: {loud = ["On you!", "With you, moving."], quiet = ["On you."], gap = 4.0},
+	Call.COVER_ME: {loud = ["Cover me, reloading.", "Topping off, cover me."], quiet = ["Cover me."], gap = 6.0},
 }
 ## How far hostiles hear each voice (m).
 const LOUDNESS := {
@@ -121,9 +122,9 @@ func say(unit: Unit, calls: Array, detail: String, quiet: bool) -> void:
 	GameAudio.callout(unit, spoken, priority, voice, calls.has(Call.COMPROMISED))
 	Hearing.sound(unit, LOUDNESS[voice])
 	if calls.has(Call.FLASH):
-		# Everyone who hears it turns away from the door.
+		# Everyone who hears it gets out of the door's line and turns away.
 		for mate in hearers:
-			mate.brace_for_flash()
+			mate.brace_for_flash(unit.throw_target, unit.throw_door, unit.throw_due)
 
 
 ## Which way `point` is for `unit`, the way you'd call it.

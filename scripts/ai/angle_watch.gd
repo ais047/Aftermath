@@ -33,11 +33,25 @@ const OPEN_DOOR := 1.2
 const SHUT_DOOR := 0.9
 const BLIND_CORNER := 0.8
 const STALE_DOOR := 0.4
+## Outside, on the way in: a window into a room nobody has checked, and a corner
+## of the building someone could come round (outside_dangers).
+const WINDOW := 1.0
+const HOUSE_CORNER := 0.6
+## A window counts only seen from further in front of it than this (cosine off
+## the wall's normal), at this height (m); a wall counts as in view from this
+## far out from it (m), and someone round a corner steps out this far from it.
+const WINDOW_FRONT := 0.25
+const WINDOW_HEIGHT := 1.6
+const FACE_SEEN := 0.3
+const CORNER_OUT := 0.8
 const FRESH_CONTACT := 2.4
 const OLD_CONTACT := 1.0
 ## An enemy who ducked away this recently (s) is expected back.
 const FRESH := 4.0
 const CONTACT_RANGE := 12.0
+## Last placed this long (s) after he was last actually seen: heard or reported,
+## not seen (Perception.Contact.last_sighted).
+const HEARD_AFTER := 0.5
 ## At this distance (m) a danger counts half.
 const HALF_AT := 5.0
 ## Sticking with an angle beats swinging to one only slightly worse.
@@ -60,6 +74,25 @@ const SHARED_MIN := 0.9
 const SHARED_MAX := 0.15
 ## A teammate stands in front of it: the same, for the best Tactics.
 const BLOCKED := 0.35
+## A teammate tied up with a job (Unit.is_tied_up) can't look after himself:
+## what he's open to is worth this much more to a trained man (by Tactics) who
+## can see him, or is close enough to hear him call it, and it reaches him from
+## no further than TIED_REACH (m).
+const TIED_UP := 2.2
+const TIED_HEARD := 8.0
+const TIED_REACH := 12.0
+## Each teammate a danger has a line on (up to MATES_COUNTED) adds this much to
+## it, at full Tactics.
+const MATE_EXPOSED := 0.2
+const MATES_COUNTED := 3
+## A teammate this close (m) he knows is covering something even unseen; any
+## further off, only one he can see counts.
+const KNOWN_NEAR := 3.0
+## Who has the better angle (better_angle): a teammate in the line of fire costs
+## this many metres, and a clearly better line is this much cheaper. Short of
+## that, whoever has it keeps it.
+const IN_THE_WAY := 4.0
+const BETTER_BY := 1.6
 ## Two angles this close (m) are the same one.
 const SAME := 1.3
 ## Trained people don't all turn to the same enemy: this many guns on him is
@@ -142,6 +175,7 @@ var _assigned := {}  # Unit -> Vector3
 var _duty := {}  # Unit -> Doorway
 var _posts := {}  # Unit -> the threat he took up a post for (best_post, keep_post)
 var _share_timer := 0.0
+var _window_rooms := {}  # window Prop -> the Room behind it (or null)
 
 
 func _init(map: ClearanceMap) -> void:
@@ -178,12 +212,18 @@ func pick(unit: Unit, floor_threat: Vector3) -> Vector3:
 	# somewhere unchecked, where the man was last seen.
 	var insight := clampf(unit.data.tactics / 100.0, 0.0, 1.0)
 	var behind := lerpf(BEHIND * TUNNEL, BEHIND, insight)
+	var tied := _tied_up_mates(unit)
 	for point: Vector3 in dangers:
 		if taken.any(func(at: Vector3) -> bool: return _is_same_way(unit, point, at)):
 			continue
 		var score: float = pow(maxf(dangers[point], 0.001), insight) / (1.0 + Flat.distance(unit.global_position, point) / HALF_AT)
 		if _covered_by_other(unit, point):
 			score *= lerpf(SHARED_MIN, SHARED_MAX, unit.data.tactics / 100.0)
+		elif _threatens_any(unit, point, tied):
+			score *= lerpf(1.0, TIED_UP, insight)
+		else:
+			# One with a line on teammates matters more: his gun there covers them.
+			score *= 1.0 + lerpf(0.0, MATE_EXPOSED, insight) * _mates_seen(unit, point)
 		# Past a teammate's back isn't an angle he can do anything about.
 		if unit.weapon.friend_in_line(point):
 			score *= lerpf(1.0, BLOCKED, unit.data.tactics / 100.0)
@@ -387,7 +427,8 @@ func _flank(unit: Unit, enemy_at: Vector3) -> Vector3:
 
 
 ## Everything dangerous in the unit's view: point -> how bad.
-func _dangers(unit: Unit, floor_threat: Vector3) -> Dictionary:
+## `kinds`, if given, gets what each point is (for the MOUT diagnosis: assess).
+func _dangers(unit: Unit, floor_threat: Vector3, kinds := {}) -> Dictionary:
 	var result := {}
 	var notice := notice_range(unit)
 	for doorway: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):
@@ -403,13 +444,125 @@ func _dangers(unit: Unit, floor_threat: Vector3) -> Dictionary:
 			danger = STALE_DOOR
 		if danger > 0.0 and sees_door(unit, unit.eye_position(), doorway):
 			result[doorway.global_position] = danger
-	result.merge(_blind_corners(unit, notice))
+			kinds[doorway.global_position] = "stale door" if danger == STALE_DOOR else "shut door" if danger == SHUT_DOOR else "open door"
+	var corners := _blind_corners(unit, notice)
+	for point: Vector3 in corners:
+		kinds[point] = "blind corner"
+	result.merge(corners)
+	if unit.room_at() == null:
+		result.merge(outside_dangers(unit, notice, kinds))
 	var contact := unit.perception.latest_unseen_contact()
 	if contact and contact.unit.is_threat() and Flat.distance(unit.global_position, contact.last_position) < CONTACT_RANGE:
-		result[contact.last_position] = FRESH_CONTACT if unit.time - contact.last_seen < FRESH else OLD_CONTACT
+		var weight := FRESH_CONTACT if unit.time - contact.last_seen < FRESH else OLD_CONTACT
+		# The last word of him was a sound or a report, not a sighting.
+		var heard := contact.last_seen - contact.last_sighted > HEARD_AFTER
+		for way: Vector3 in ways_to(unit, contact.last_position):
+			result[way] = maxf(weight, result.get(way, 0.0))
+			kinds[way] = ("heard" if heard else "last seen") if way == contact.last_position else "door to contact"
 	if floor_threat != Vector3.INF and not (unit.cqb_task.has("guard") and not _same_room(unit, floor_threat)):
 		result[floor_threat] = FLOOR
+		kinds[floor_threat] = "unseen floor"
 	return result
+
+
+## What this operator is weighing right now, for the MOUT diagnosis: every
+## danger in his view, worst for him first, as { point, kind, danger, score
+## (danger less with distance), picked (the one he's covering), covered_by (a
+## teammate he knows has it, or null) }. Reads the same list pick() uses; changes
+## nothing.
+func assess(unit: Unit) -> Array[Dictionary]:
+	var kinds := {}
+	var floor_threat := unit.perception.threat_point if unit.perception.has_threat else Vector3.INF
+	var dangers := _dangers(unit, floor_threat, kinds)
+	var picked: Vector3 = _held.get(unit, Vector3.INF)
+	var result: Array[Dictionary] = []
+	for point: Vector3 in dangers:
+		var covered_by: Unit = null
+		for other: Unit in _held:
+			if other != unit and is_instance_valid(other) and Flat.distance(_held[other], point) < SAME and _on_it(other, _held[other]) \
+					and knows_where(unit, other):
+				covered_by = other
+				break
+		result.append({point = point, kind = kinds.get(point, "?"), danger = dangers[point],
+				score = dangers[point] / (1.0 + Flat.distance(unit.global_position, point) / HALF_AT),
+				picked = picked != Vector3.INF and Flat.distance(picked, point) < SAME, covered_by = covered_by})
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.score > b.score)
+	return result
+
+
+## Out in the open, what the house can do to him: windows into rooms nobody
+## has checked, and corners of the building where he sees down one wall but not
+## the other (someone could step round). Point (where to aim) -> how bad.
+## Passing close along the wall under a window isn't in front of it.
+func outside_dangers(unit: Unit, notice: float, kinds := {}) -> Dictionary:
+	var result := {}
+	var eye := unit.eye_position()
+	var here := unit.global_position
+	for node in unit.get_tree().get_nodes_in_group(&"windows"):
+		var window := node as Node3D
+		if Flat.distance(here, window.global_position) > notice:
+			continue
+		var out := Flat.of(window.global_basis.z).normalized()
+		var away := Flat.of(here - window.global_position)
+		if away.dot(out) < 0.0:
+			out = -out
+		if away.length() < 0.01 or away.normalized().dot(out) < WINDOW_FRONT:
+			continue
+		var room := _room_behind(window, out)
+		if room == null or _map.is_clear(room):
+			continue
+		var at := window.global_position + out * 0.2
+		if unit.perception.has_line_of_sight(eye, at + Vector3.UP * WINDOW_HEIGHT):
+			result[at] = WINDOW
+			kinds[at] = "window"
+	for node in unit.get_tree().get_nodes_in_group(&"buildings"):
+		for corner: Dictionary in (node as BuildingBuilder).outside_corners():
+			var point: Vector3 = corner.point
+			if Flat.distance(here, point) > notice:
+				continue
+			var faces: Array = corner.faces
+			var sees: Array[bool] = []
+			for face: Vector3 in faces:
+				sees.append((here - point).dot(face) > FACE_SEEN)
+			if sees[0] == sees[1]:
+				continue
+			# Where he'd step into view: round the corner, off the wall he can't see.
+			var hidden: Vector3 = faces[1] if sees[0] else faces[0]
+			var at := point + hidden * CORNER_OUT
+			if unit.perception.has_line_of_sight(eye, at + Vector3.UP * 1.2):
+				result[at] = HOUSE_CORNER
+				kinds[at] = "corner of the house"
+	return result
+
+
+func _room_behind(window: Node3D, out: Vector3) -> Room:
+	if not _window_rooms.has(window):
+		var rooms := window.get_tree().get_nodes_in_group(&"rooms")
+		var room := Room.find_at(rooms, window.global_position - out * 0.6 + Vector3.UP * 0.2)
+		if room == null:
+			room = Room.find_at(rooms, window.global_position + out * 0.6 + Vector3.UP * 0.2)
+		_window_rooms[window] = room
+	return _window_rooms[window]
+
+
+## Where `unit` should look for someone last placed at `at` (seen or heard):
+## the spot itself if he has a line to it, or it's in his own room or outside.
+## If it's behind a wall in another room, the doorways into that room he can
+## see, since that's where the man will show; none in view, nothing (no aiming at
+## a wall).
+func ways_to(unit: Unit, at: Vector3) -> Array[Vector3]:
+	var ways: Array[Vector3] = []
+	var eye := unit.eye_position()
+	var room := unit.room_at(at + Vector3.UP * 0.2)
+	if room == null or room == unit.room_at() or unit.perception.has_line_of_sight(eye, at + Vector3.UP * 1.2):
+		ways.append(at)
+		return ways
+	for doorway: Doorway in unit.get_tree().get_nodes_in_group(&"doorways"):
+		if (doorway.room_positive == room or doorway.room_negative == room) \
+				and Flat.distance(unit.global_position, doorway.global_position) < CONTACT_RANGE \
+				and sees_door(unit, eye, doorway):
+			ways.append(doorway.global_position)
+	return ways
 
 
 ## Whether the far side of a doorway, seen from `from`, is a room nobody has
@@ -507,11 +660,84 @@ func _in_sector(unit: Unit, point: Vector3) -> bool:
 	return sector.length_squared() > 0.01 and rad_to_deg(sector.angle_to(to)) < SECTOR_DEGREES
 
 
-func _covered_by_other(unit: Unit, point: Vector3) -> bool:
+## Anyone (not tied up) has his gun on this point (TacticalGrid: a covered danger).
+func anyone_on(point: Vector3) -> bool:
+	return someone_else_on(null, point)
+
+
+## A teammate (not tied up) has his gun on this point, whoever has the better line.
+func someone_else_on(unit: Unit, point: Vector3) -> bool:
 	for other: Unit in _held:
 		if other != unit and is_instance_valid(other) and Flat.distance(_held[other], point) < SAME and _on_it(other, _held[other]):
 			return true
 	return false
+
+
+## A teammate he knows of has his gun on it, from an angle at least about as
+## good as his own: no need for a second gun there. A trained man with a clearly
+## better line (better_angle) takes it over instead, and the other moves on.
+func _covered_by_other(unit: Unit, point: Vector3) -> bool:
+	for other: Unit in _held:
+		if other != unit and is_instance_valid(other) and Flat.distance(_held[other], point) < SAME and _on_it(other, _held[other]) \
+				and knows_where(unit, other) and not (unit.is_trained() and better_angle(unit, other, point)):
+			return true
+	return false
+
+
+## Teammates tied up with a job (Unit.is_tied_up) this unit knows about:
+## only a trained man thinks of covering for them.
+func _tied_up_mates(unit: Unit) -> Array[Unit]:
+	var result: Array[Unit] = []
+	if not unit.is_trained():
+		return result
+	for mate in unit.teammates():
+		if mate.is_tied_up() and (Flat.distance(unit.global_position, mate.global_position) < TIED_HEARD or knows_where(unit, mate)):
+			result.append(mate)
+	return result
+
+
+## Someone at `point` would have a line on one of these tied-up teammates.
+func _threatens_any(unit: Unit, point: Vector3, tied: Array[Unit]) -> bool:
+	var grid := TacticalGrid.of(unit)
+	for mate in tied:
+		if Flat.distance(mate.global_position, point) < TIED_REACH \
+				and _line(unit, grid, point + Vector3.UP * 1.2, mate.global_position):
+			return true
+	return false
+
+
+## How many teammates (on their feet, within TIED_REACH, at most MATES_COUNTED)
+## someone at `point` would have a line on; trained men only think of it.
+func _mates_seen(unit: Unit, point: Vector3) -> int:
+	if not unit.is_trained():
+		return 0
+	var grid := TacticalGrid.of(unit)
+	var seen := 0
+	for mate in unit.teammates():
+		if mate.is_down() or Flat.distance(mate.global_position, point) > TIED_REACH:
+			continue
+		if _line(unit, grid, point + Vector3.UP * 1.2, mate.global_position):
+			seen += 1
+			if seen >= MATES_COUNTED:
+				break
+	return seen
+
+
+## He can see this teammate, or he's close enough to know what he's doing.
+static func knows_where(unit: Unit, other: Unit) -> bool:
+	return Flat.distance(unit.global_position, other.global_position) < KNOWN_NEAR \
+			or unit.perception.has_line_of_sight(unit.eye_position(), other.eye_position())
+
+
+## What it costs this unit to cover `point` from where he is, in metres: the
+## distance, and a teammate in the way.
+static func angle_cost(unit: Unit, point: Vector3) -> float:
+	return Flat.distance(unit.global_position, point) + (IN_THE_WAY if unit.weapon.friend_in_line(point) else 0.0)
+
+
+## The unit covers `point` clearly better from where he is than `other` does.
+static func better_angle(unit: Unit, other: Unit, point: Vector3) -> bool:
+	return angle_cost(unit, point) * BETTER_BY < angle_cost(other, point)
 
 
 ## He picked this spot and his gun is really on it, or he's still coming round
@@ -519,7 +745,7 @@ func _covered_by_other(unit: Unit, point: Vector3) -> bool:
 ## (working the door, walking to a body), and a man who's hit, winded, stunned or
 ## on the floor covers nothing.
 func _on_it(other: Unit, point: Vector3) -> bool:
-	if other.is_dead or other.is_down() or other.is_stunned() or other.wounds.is_grounded():
+	if other.is_dead or other.is_down() or other.is_stunned() or other.wounds.is_grounded() or other.is_tied_up():
 		return false
 	return other.is_facing(point, ON_IT) or other.time - float(_held_since.get(other, -INF)) < TURNING
 
@@ -613,10 +839,11 @@ func team_threats(unit: Unit) -> Array[Dictionary]:
 				weight = FRESH_CONTACT if unit.time - contact.last_seen < FRESH else OLD_CONTACT})
 	var exposed := lerpf(EXPOSED_MIN, EXPOSED_MAX, clampf(unit.data.tactics / 100.0, 0.0, 1.0))
 	var mates := unit.teammates().filter(func(mate: Unit) -> bool: return not mate.is_down())
+	var grid := TacticalGrid.of(unit)
 	for threat in found:
 		var seen := 0
 		for mate: Unit in mates:
-			if unit.perception.has_line_of_sight(threat.point, mate.eye_position()):
+			if _line(unit, grid, threat.point, mate.global_position):
 				seen += 1
 		threat.weight *= 1.0 + exposed * seen
 	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.weight > b.weight)
@@ -627,14 +854,14 @@ func team_threats(unit: Unit) -> Array[Dictionary]:
 ## he'd have a line to, and ALSO_SEEN of each other, a little less far off and
 ## much less if a teammate already has it. { value, threat (the main one, or INF) }.
 func post_value(unit: Unit, at: Vector3, threats: Array[Dictionary]) -> Dictionary:
-	var eye := at + Vector3.UP * Unit.EYE_HEIGHT
+	var grid := TacticalGrid.of(unit)
 	var shared := lerpf(SHARED_MIN, SHARED_MAX, clampf(unit.data.tactics / 100.0, 0.0, 1.0))
 	var best := 0.0
 	var total := 0.0
 	var main := Vector3.INF
 	for threat in threats:
 		var point: Vector3 = threat.point
-		if not unit.perception.has_line_of_sight(eye, point):
+		if not _line(unit, grid, point, at):
 			continue
 		var worth: float = threat.weight / (1.0 + Flat.distance(at, point) / HALF_AT)
 		if _covered_by_other(unit, point) or _posted_by_other(unit, point):
@@ -644,6 +871,14 @@ func post_value(unit: Unit, at: Vector3, threats: Array[Dictionary]) -> Dictiona
 			best = worth
 			main = point
 	return {value = best + ALSO_SEEN * (total - best), threat = main}
+
+
+## A line between a threat at `point` and a man standing at `at` (eyes up): off
+## the shared grid's cached views (TacticalGrid.sees), or one ray without it.
+static func _line(unit: Unit, grid: TacticalGrid, point: Vector3, at: Vector3) -> bool:
+	if grid and grid.is_built():
+		return grid.sees(point, at)
+	return unit.perception.has_line_of_sight(point, at + Vector3.UP * Unit.EYE_HEIGHT)
 
 
 ## The most post_value could give at `at`: every threat in sight, none shared.

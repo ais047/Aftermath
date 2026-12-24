@@ -34,6 +34,8 @@ var locked := false
 var is_open := false
 ## Blown off its hinges by a charge.
 var destroyed := false
+## The leaves are still on their way open: nothing goes through yet.
+var swinging := false
 
 var _body: StaticBody3D
 ## Hinge pivots, and which way each leaf turns to swing toward +Z.
@@ -95,6 +97,24 @@ func _ready() -> void:
 	add_child(_body)
 
 
+## Where the handle nearest `from` is, in the world, on `from`'s face of the
+## door (what a hand reaches for to try it, pick it or set a charge by it).
+func handle_point(from: Vector3) -> Vector3:
+	var width := doorway.width if doorway else 1.4
+	var leaves := 2 if width > DOUBLE_WIDTH else 1
+	var leaf_width := width / leaves - 0.04
+	var near := from
+	var best := Vector3.INF
+	for i in leaves:
+		var side := -1.0 if i == 0 else 1.0
+		var local := Vector3(side * width * 0.5 - side * (leaf_width - 0.1), 1.0, 0.0)
+		var point := global_transform * local
+		if best == Vector3.INF or point.distance_to(near) < best.distance_to(near):
+			best = point
+	var face := 1.0 if (global_transform.affine_inverse() * from).z >= 0.0 else -1.0
+	return best + global_basis.z.normalized() * face * (THICKNESS * 0.5 + 0.05)
+
+
 ## Swings the door open, away from whoever opened it. Faster when kicked or shot.
 func open(from: Vector3, method := Breach.Method.OPEN) -> void:
 	if is_open:
@@ -109,6 +129,7 @@ func open(from: Vector3, method := Breach.Method.OPEN) -> void:
 		tween.tween_property(_hinges[i], ^"rotation:y", _swing_signs[i] * toward * angle, duration)
 		if angle > OPEN_ANGLE:
 			tween.tween_property(_hinges[i], ^"position:z", toward * HINGE_OUT, duration)
+	_swing(tween)
 	opened.emit(method)
 
 
@@ -156,8 +177,14 @@ func blow(from: Vector3) -> void:
 	tween.chain().tween_callback(func() -> void:
 		for hinge in _hinges:
 			hinge.hide())
+	_swing(tween)
 	Flashbang.burst(global_position + Vector3.UP * 1.1, Color(1.0, 0.75, 0.45), 10.0)
 	opened.emit(Breach.Method.CHARGE)
+
+
+func _swing(tween: Tween) -> void:
+	swinging = true
+	tween.finished.connect(func() -> void: swinging = false)
 
 
 ## +1 if the point is on the doorway's +Z side, else -1.

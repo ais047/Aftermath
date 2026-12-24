@@ -54,10 +54,16 @@ const TOP_OFF_HIGH_TACTICS := 0.85
 const TURN_RANGE := 8.0
 const TURN_AMMO := 0.25
 const TURN_TIME := 7.0
+## A trained man topping off with an angle to watch first asks for it to be
+## taken ("Cover me"), and waits up to this long (s) for a teammate's gun on it.
+const ASK_COVER_WAIT := 3.0
 ## A squadmate this near (m) the line of fire blocks the shot, worst Tactics to
 ## best, and what nerves leave of that. Right up close it's less: they're beside us.
+## The best stop at a shoulder's width, not more: a trained shooter threads past
+## a teammate's shoulder (0.7 had Elite stacks waiting on a shot with the man in
+## sight, more than they spent aiming: tools/odds_test.gd BLOCK lines).
 const CLEAR_MIN := 0.3
-const CLEAR_MAX := 0.7
+const CLEAR_MAX := 0.45
 const RATTLED_CLEAR := 0.6
 ## Trained people hold off for someone this near the line, this far behind the target.
 const BEHIND_CLEAR := 0.4
@@ -164,6 +170,8 @@ const DROP_HIT_MAX := 0.9
 const DROP_HEAD_MIN := 0.2
 const DROP_HEAD_MAX := 0.5
 var _quiet_time := 0.0
+## The angle he asked to have covered before topping off (_covered_to_reload).
+var _cover_asked := Vector3.INF
 var _carry_scan := 0.0
 var _exposure := 1.0
 var _exposure_of: Unit
@@ -217,6 +225,7 @@ func _physics_process(delta: float) -> void:
 func _manage_lull(delta: float) -> void:
 	if unit.perception.has_visible_enemy() or unit.is_stunned() or unit.is_down():
 		_quiet_time = 0.0
+		_cover_asked = Vector3.INF
 		return
 	_quiet_time += delta
 	if _quiet_time < LULL_TIME or is_busy() or weapon == null:
@@ -227,8 +236,31 @@ func _manage_lull(delta: float) -> void:
 	# With a shot arm the pistol stays out.
 	if slot == Slot.SECONDARY and primary and (unit.wounds.arms == 0 or _mags[Slot.SECONDARY] == 0):
 		_start_switch(Slot.PRIMARY)
-	elif needs_reload() and not _mate_is_reloading():
+	elif needs_reload() and not _mate_is_reloading() and _covered_to_reload():
 		start_reload()
+
+
+## Topping off ties him up: a trained man with something to watch asks a
+## teammate to take it first (Unit.asking_cover_until makes him count as tied
+## up, so they do) and reloads once one has, or after ASK_COVER_WAIT. Alone, or
+## with nothing to watch, he just does it.
+func _covered_to_reload() -> bool:
+	var angle := unit.perception.angle_point
+	var clearance := ClearanceMap.of(unit)
+	if not unit.is_trained() or clearance == null or unit.teammates().is_empty():
+		return true
+	if _cover_asked == Vector3.INF:
+		if angle == Vector3.INF:
+			return true
+		_cover_asked = angle
+		unit.asking_cover_until = unit.time + ASK_COVER_WAIT
+		unit.call_out([Callouts.Call.COVER_ME])
+		return false
+	if unit.time < unit.asking_cover_until and not clearance.angles.someone_else_on(unit, _cover_asked):
+		return false
+	_cover_asked = Vector3.INF
+	unit.asking_cover_until = -INF
+	return true
 
 
 ## One at a time: a teammate close by has his gun down, and there's enough left to
@@ -237,7 +269,8 @@ func _mate_is_reloading() -> bool:
 	if not unit.is_trained() or ammo < weapon.magazine_size * TURN_AMMO or _quiet_time > TURN_TIME:
 		return false
 	return unit.teammates().any(func(mate: Unit) -> bool:
-		return mate.weapon.is_busy() and mate.global_position.distance_to(unit.global_position) < TURN_RANGE)
+		return (mate.weapon.is_busy() or mate.time < mate.asking_cover_until) \
+				and mate.global_position.distance_to(unit.global_position) < TURN_RANGE)
 
 
 func is_reloading() -> bool:

@@ -202,7 +202,11 @@ func _tick_arrest(delta: float) -> void:
 		unit.shout("You're under arrest. Don't move.", SpeechLayer.Priority.CHATTER)
 	label = "Cuffing"
 	_cuffing += delta
-	if _cuffing >= lerpf(CUFF_TIME_LOW, CUFF_TIME_HIGH, unit.data.grappling / 100.0):
+	var cuff_time := lerpf(CUFF_TIME_LOW, CUFF_TIME_HIGH, unit.data.grappling / 100.0)
+	# Hands on: gun away, down to him, one wrist and then the other behind his back.
+	unit.model.work_at(_target.model.wrists(), UnitModel.Work.CUFF)
+	_target.model.being_cuffed(_cuffing / cuff_time)
+	if _cuffing >= cuff_time:
 		_target.set_custody(Unit.Custody.IN_CUSTODY)
 		unit.call_out([Callouts.Call.CUFFED])
 		Sfx.play(unit, &"cuffs")
@@ -555,3 +559,7 @@ func _funnel_door(suspect: Unit) -> Doorway:
 		if door.in_funnel(suspect.global_position, FUNNEL) and door.leads_unchecked(clearance):
 			return door
 	return null
+
+
+func ties_up() -> bool:
+	return _cuffing > 0.0

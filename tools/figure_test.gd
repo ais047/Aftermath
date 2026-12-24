@@ -42,6 +42,16 @@ func _process(_delta: float) -> bool:
 		_hit(zone)
 	for id in 12:
 		_cuffed(id)
+	for id in 6:
+		_being_cuffed(id)
+		_crawl(id)
+	for gun in GUNS:
+		_work(gun, 0.45)
+		_work(gun, 1.05)
+	for method in 6:
+		_door(method, false)
+	_door(0, true)
+	_kneel_floor()
 	print("FIGURE ", "OK" if _failed == 0 else "%d FAILED" % _failed)
 	quit(_failed)
 	return true
@@ -186,4 +196,150 @@ func _cuffed(id: int) -> void:
 	var bad: bool = gap > 0.16 or behind < 0.08 or height < 0.35 or height > 0.95 or figure._gun.visible
 	print("%s cuffed %d: wrists %.2f m apart, %.2f m behind the hips, %.2f m up" % ["FAILED" if bad else "ok", id, gap, behind, height])
 	_failed += int(bad)
+	figure.free()
+
+
+## Being cuffed: the hands come off the head and end up cuffed behind the back,
+## never through the floor on the way.
+func _being_cuffed(id: int) -> void:
+	var figure := _figure(id, "pistol")
+	var rig: RefCounted = figure._rig
+	figure.pose = _model.Pose.SURRENDER
+	for k in 30:
+		figure._process(STEP)
+	var lowest := INF
+	for k in 90:
+		figure.being_cuffed(k / 80.0)
+		figure._process(STEP)
+		for i in 2:
+			lowest = minf(lowest, figure.to_local(rig.hand[i].global_position).y)
+	var hands: Array[Vector3] = []
+	for i in 2:
+		hands.append(figure.to_local(rig.hand[i].global_position))
+	var back: float = figure.to_local(rig.hips.global_position).z
+	var behind := minf(hands[0].z, hands[1].z) - back
+	var bad: bool = hands[0].distance_to(hands[1]) > 0.16 or behind < 0.08 or lowest < 0.2
+	print("%s being cuffed %d: wrists %.2f m apart, %.2f m behind the hips, lowest %.2f m" % ["FAILED" if bad else "ok", id, hands[0].distance_to(hands[1]), behind, lowest])
+	_failed += int(bad)
+	figure.free()
+
+
+## Crawling: low, nothing through the floor, the hands reach out and plant in
+## turn, the gun put away.
+func _crawl(id: int) -> void:
+	var figure := _figure(id, "carbine")
+	var rig: RefCounted = figure._rig
+	figure.pose = _model.Pose.CRAWL
+	figure.forced_speed = 0.4
+	var lowest := INF
+	var head_top := -INF
+	var reach: Array[Vector2] = [Vector2(INF, -INF), Vector2(INF, -INF)]
+	var planted := [false, false]
+	for k in 180:
+		figure._process(STEP)
+		if k < 30:
+			continue
+		for i in 2:
+			var foot: Transform3D = rig.hips.transform * rig.thigh[i].transform * rig.knee[i].transform * rig.foot[i].transform
+			var hand: Vector3 = figure.to_local(rig.hand[i].global_position)
+			lowest = minf(lowest, minf(minf((foot * _rig.BALL).y, (foot * _rig.HEEL).y), hand.y))
+			reach[i] = Vector2(minf(reach[i].x, hand.z), maxf(reach[i].y, hand.z))
+			planted[i] = planted[i] or hand.y < 0.09
+		head_top = maxf(head_top, (rig.chest() * rig.head.position).y)
+	var swings := minf(reach[0].y - reach[0].x, reach[1].y - reach[1].x)
+	var bad: bool = lowest < -0.03 or head_top > 0.75 or swings < 0.2 or not (planted[0] and planted[1]) or figure._gun.visible
+	print("%s crawl %d: lowest %.0f mm, head up to %.2f m, hands swing %.2f m" % ["FAILED" if bad else "ok", id, lowest * 1000.0, head_top, swings])
+	_failed += int(bad)
+	figure.free()
+
+
+## Hands work (cuffing): both hands get to the spot, kneeling for a low one, the
+## gun put away.
+func _work(gun: String, height: float) -> void:
+	var figure := _figure(0, gun)
+	var rig: RefCounted = figure._rig
+	for k in 20:
+		figure._process(STEP)
+	var spot: Vector3 = figure.global_position + Vector3(0.0, height, -0.55)
+	for k in 60:
+		figure.work_at(spot)
+		figure._process(STEP)
+	var off := 0.0
+	for i in 2:
+		off = maxf(off, rig.hand[i].global_position.distance_to(spot))
+	var hips: float = figure.to_local(rig.hips.global_position).y
+	var kneels := hips < 0.7
+	var bad: bool = off > 0.16 or kneels != (height < 0.75) or figure._gun.visible
+	print("%s work %s at %.2f m: hands %.2f m off, hips at %.2f m" % ["FAILED" if bad else "ok", gun, height, off, hips])
+	for k in 30:
+		figure._process(STEP)
+	if not figure._gun.visible:
+		print("FAILED work %s: gun not back after" % gun)
+		bad = true
+	_failed += int(bad)
+	figure.free()
+
+
+## Working a door (UnitModel.door_work, by Breach.Method: OPEN, KICK, SHOTGUN,
+## CHARGE, PICK, PRY; `trying` the handle first): the hands get there, picking
+## kneels, the kick goes out into the door and the shotgun points at the lock.
+func _door(method: int, trying: bool) -> void:
+	var names := ["open", "kick", "shotgun", "charge", "pick", "pry"]
+	var gun := "shotgun" if method == 2 else "carbine"
+	var figure := _figure(0, gun)
+	var rig: RefCounted = figure._rig
+	for k in 20:
+		figure._process(STEP)
+	var handle: Vector3 = figure.global_position + Vector3(0.1, 1.0, -0.5)
+	var left := 0.9
+	var foot_ahead := 0.0
+	var lowest := INF
+	var hand_off := INF
+	var both_off := INF
+	var muzzle := 0.0
+	for k in 54:
+		left = maxf(0.0, left - STEP)
+		figure.door_work(method, trying, handle, left)
+		figure._process(STEP)
+		var foot: Transform3D = rig.hips.transform * rig.thigh[1].transform * rig.knee[1].transform * rig.foot[1].transform
+		foot_ahead = maxf(foot_ahead, -(foot * _rig.BALL).z)
+		if k >= 30:
+			lowest = minf(lowest, minf((foot * _rig.BALL).y, (foot * _rig.HEEL).y))
+		hand_off = minf(hand_off, rig.hand[0].global_position.distance_to(handle))
+		both_off = minf(both_off, maxf(rig.hand[0].global_position.distance_to(handle), rig.hand[1].global_position.distance_to(handle)))
+		if figure._gun:
+			muzzle = minf(muzzle, (figure._gun.global_basis * Vector3.FORWARD).normalized().y)
+	var hips: float = figure.to_local(rig.hips.global_position).y
+	var what: String = "try" if trying else names[method]
+	var bad := lowest < -0.04
+	var note := ""
+	if trying or method == 0:
+		bad = bad or hand_off > 0.16 or not figure._gun.visible
+		note = "support hand %.2f m off the handle" % hand_off
+	elif method == 1:
+		bad = bad or foot_ahead < 0.5
+		note = "foot %.2f m out" % foot_ahead
+	elif method == 2:
+		bad = bad or muzzle > -0.25
+		note = "muzzle down %.2f" % muzzle
+	else:
+		bad = bad or both_off > (0.2 if method == 4 else 0.45) or figure._gun.visible or (method == 4 and hips > 0.7)
+		note = "hands %.2f m off, hips at %.2f m" % [both_off, hips]
+	print("%s door %s: %s, lowest foot %.0f mm" % ["FAILED" if bad else "ok", what, note, lowest * 1000.0])
+	_failed += int(bad)
+	figure.free()
+
+
+## Plain kneeling (CROUCH, standing still): how far the feet go into the floor.
+func _kneel_floor() -> void:
+	var figure := _figure(0, "carbine")
+	var rig: RefCounted = figure._rig
+	figure.pose = _model.Pose.CROUCH
+	for k in 60:
+		figure._process(STEP)
+	var lowest := INF
+	for i in 2:
+		var foot: Transform3D = rig.hips.transform * rig.thigh[i].transform * rig.knee[i].transform * rig.foot[i].transform
+		lowest = minf(lowest, minf((foot * _rig.BALL).y, (foot * _rig.HEEL).y))
+	print("info kneel: lowest foot %.0f mm" % (lowest * 1000.0))
 	figure.free()

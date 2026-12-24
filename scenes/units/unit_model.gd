@@ -25,12 +25,14 @@ enum Preset { OPERATOR, PLAIN_CLOTHES, HOSTILE, OFFICER }
 ## it's the leg.
 ## CLINCH: has hold of someone (GrappleAction); HELD: being held, struggling.
 ## CUFFED: in custody, kneeling with the wrists cuffed behind the back, head down.
+## CRAWL: dragging himself along the floor on his forearms, legs trailing (a man
+## shot through the hip going to a teammate: CrawlAction).
 ## Where the cuffs hold the wrists (chest space: behind the small of the back),
 ## and how far each wrist is from the middle.
 const CUFFS := Vector3(0.0, 0.06, 0.16)
 const CUFF_GAP := 0.02
 
-enum Pose { STAND, COWER, CROUCH, SURRENDER, DOWN, HURT, DAZED, REEL, CLINCH, HELD, CUFFED }
+enum Pose { STAND, COWER, CROUCH, SURRENDER, DOWN, HURT, DAZED, REEL, CLINCH, HELD, CUFFED, CRAWL }
 
 ## How far a foot tips as it lands and as it pushes off, and how far the toes point out (radians).
 const HEEL_STRIKE := 0.32
@@ -107,6 +109,38 @@ var forced_direction := Vector3.FORWARD
 var panicked := false
 ## Gun up at the shoulder regardless (scripted figures, e.g. deputies).
 var aim_override := false
+## Both hands busy at this point in the world (cuffing a man, working on a
+## wound): the gun goes on the sling or in the holster, he kneels if it's low,
+## leans in and works at it. INF when the hands are free. Set through work_at()
+## every tick it applies: it lets go by itself once that stops.
+var hands_at := Vector3.INF
+## What the hands do there: cuffs, a wound, a lock (kneeling), a pry bar, a
+## charge set on a door.
+enum Work { CUFF, TREAT, PICK, PRY, PLACE }
+var work := Work.CUFF
+## Being cuffed, 0-1 (-1 when not): from SURRENDER, one hand comes down off
+## the head and round behind the back, then the other.
+var cuffed_by := -1.0
+## Seconds after the last work_at() / being_cuffed() before they let go.
+const WORK_LAPSE := 0.25
+var _work_until := -INF
+var _cuffed_until := -INF
+## Working a door (door_work): how (Breach.Method, -1 for none), whether it's
+## only the handle being tried, where the handle is and the seconds left of
+## this attempt (the kick lands as it runs out).
+var _door_method := -1
+var _door_trying := false
+var _door_handle := Vector3.ZERO
+var _door_left := 0.0
+var _door_until := -INF
+## The kick (chambered knee, then the leg driven out) and the shotgun's muzzle
+## on the lock, eased in and out (0-1).
+var _kick_chamber := 0.0
+var _kick_out := 0.0
+var _muzzle_down := 0.0
+## Kick: seconds left when the knee starts coming up, and when the foot goes out.
+const KICK_CHAMBER := 0.6
+const KICK_STRIKE := 0.2
 
 var reference_slot := -1
 var _rig: FigureRig
@@ -208,8 +242,27 @@ var _own := Vector3.ZERO
 var _shown := -1
 ## Added to _shown while sitting, so going down onto it or getting up fades.
 const SITTING_SHOWN := 100
+## Kneeling to work on something low (hands_at under KNEEL_BELOW m), shown as
+## its own pose so getting down eases in.
+const WORKING_SHOWN := 200
+const KNEEL_BELOW := 0.75
+## How far ahead of the hands the body stays when working (m), and how hard
+## the hands work (m of motion).
+const WORK_REACH := 0.45
+const WORK_MOTION := 0.025
+## Forearm crawl: metres the body moves for one pull of each arm, the share
+## of it the hand is planted, and how high it comes up going forward.
+const CRAWL_STRIDE := 0.62
+const CRAWL_PLANTED := 0.65
+const CRAWL_LIFT := 0.09
+
 var _fade := 1.0
 var _faded_from: Array[Transform3D] = []
+## Gun put away for hands work or a crawl, and what was showing before.
+var _put_away := false
+var _was_slung := false
+var _was_holstered := false
+var _crawl_phase := 0.0
 
 
 ## Lights the figure up under the cursor. Transparent turns it off.
@@ -397,6 +450,18 @@ func _process(delta: float) -> void:
 	else:
 		_raise = move_toward(_raise, 1.0 if aiming or aim_override else 0.0, delta * 5.0)
 	_wince = move_toward(_wince, 0.0, delta / WINCE_TIME)
+	if _time > _work_until:
+		hands_at = Vector3.INF
+	if _time > _cuffed_until:
+		cuffed_by = -1.0
+	if _time > _door_until:
+		_door_method = -1
+	var kicking := _door_method == Breach.Method.KICK and not _door_trying
+	var chamber := 1.0 - smoothstep(KICK_STRIKE, KICK_CHAMBER, _door_left) if kicking else 0.0
+	var out := 1.0 - smoothstep(0.0, KICK_STRIKE, _door_left) if kicking else 0.0
+	_kick_chamber = lerpf(_kick_chamber, chamber, 1.0 - exp(-18.0 * delta))
+	_kick_out = lerpf(_kick_out, out, 1.0 - exp(-30.0 * delta))
+	_muzzle_down = move_toward(_muzzle_down, 1.0 if _door_method == Breach.Method.SHOTGUN and not _door_trying else 0.0, delta * 4.0)
 	_tuck = move_toward(_tuck, 1.0 if _gun and unit and not _is_dazed() and (high or _wall_ahead()) else 0.0, delta * 6.0)
 	# The stride keeps up with the body while it's still getting going.
 	_phase = fposmod(_phase + delta * maxf(_gait.length(), velocity.length()) / _cycle_length(), 1.0)
@@ -486,12 +551,17 @@ func _move_joints(delta: float) -> void:
 	var kneeling := pose == Pose.CROUCH and _gait.length() < WALKING
 	if _is_dazed():
 		kneeling = unit != null and unit.crouching or pose == Pose.REEL and _wince_zone == Wounds.Zone.LEG
-	var sitting := _sitting()
+	var low_work := _working() and _gait.length() < WALKING and ((hands_at - global_position).y < KNEEL_BELOW or work == Work.PICK)
+	if low_work and pose in [Pose.STAND, Pose.CROUCH]:
+		kneeling = true
+	var sitting := _sitting() and pose != Pose.CRAWL
 	if sitting:
 		kneeling = false
-	var showing: int = pose if kneeling or pose in [Pose.COWER, Pose.SURRENDER, Pose.CUFFED, Pose.DAZED, Pose.REEL, Pose.CLINCH, Pose.HELD] else Pose.STAND
+	var showing: int = pose if kneeling or pose in [Pose.COWER, Pose.SURRENDER, Pose.CUFFED, Pose.DAZED, Pose.REEL, Pose.CLINCH, Pose.HELD, Pose.CRAWL] else Pose.STAND
 	if sitting:
 		showing += SITTING_SHOWN
+	elif low_work and kneeling:
+		showing += WORKING_SHOWN
 	if showing != _shown:
 		if _shown >= 0 and is_inside_tree():
 			_faded_from = _joints_now()
@@ -535,8 +605,12 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 	if pose == Pose.COWER:
 		_pose_cower()
 		return
+	_stow_gun(_working() or pose == Pose.CRAWL)
 	if _gun:
-		_gun.visible = pose != Pose.SURRENDER and pose != Pose.CUFFED and (pose != Pose.HURT or _fall < 0.5)
+		_gun.visible = pose != Pose.SURRENDER and pose != Pose.CUFFED and (pose != Pose.HURT or _fall < 0.5) and not _put_away
+	if pose == Pose.CRAWL:
+		_pose_crawl(delta)
+		return
 	var breath := sin(_time * (1.7 + _own.x * 0.2) + _own.y * 9.0)
 	if pose == Pose.SURRENDER:
 		if _sitting():
@@ -546,11 +620,24 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 		torso.rotation = Vector3(0.05 + breath * 0.015, 0.0, 0.0)
 		_rig.settle_spine()
 		_rig.head.rotation = Vector3(-0.22, 0, 0)
-		# Hands on the back of the head, elbows out.
+		# Hands on the back of the head, elbows out; being cuffed, brought down
+		# and round behind the back one at a time.
 		for i in 2:
 			var side := FigureRig.side_of(i)
-			_rig.hold(i, Vector3(side * 0.06, 0.83, 0.03), FigureRig.hand_way(i, Vector3(-side, 0.35, 0.25), Vector3(0, -0.75, -0.5)), 0.0, Vector3(side, 0.1, -0.25))
-			_rig.close_hand(i, FigureRig.Grip.FLAT, 0.3)
+			var on_head := Vector3(side * 0.06, 0.83, 0.03)
+			var head_way := FigureRig.hand_way(i, Vector3(-side, 0.35, 0.25), Vector3(0, -0.75, -0.5))
+			var down := _brought_down(i)
+			if down <= 0.0:
+				_rig.hold(i, on_head, head_way, 0.0, Vector3(side, 0.1, -0.25))
+				_rig.close_hand(i, FigureRig.Grip.FLAT, 0.3)
+				continue
+			var cuffed := CUFFS + Vector3(side * CUFF_GAP, 0.0, 0.0)
+			var cuffed_way := FigureRig.hand_way(i, Vector3(-side * 0.4, -0.9, 0.1), Vector3(side * 0.2, 0.0, 1.0))
+			# Out round the side, not through the body.
+			var point := on_head.lerp(cuffed, down) + Vector3(side * 0.22, -0.05, 0.1) * sin(down * PI)
+			var way := Basis(head_way.get_rotation_quaternion().slerp(cuffed_way.get_rotation_quaternion(), down))
+			_rig.hold(i, point, way, 0.0, Vector3(side, 0.1, -0.25).lerp(Vector3(side, 0.0, 0.8), down))
+			_rig.close_hand(i, FigureRig.Grip.RELAXED, 0.3)
 		return
 	if pose == Pose.CUFFED:
 		_pose_cuffed(breath)
@@ -567,6 +654,10 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 		_legs(delta, speed)
 		# Weight over the front foot, more so behind a raised gun or at a run.
 		torso.rotation.x += -0.03 - 0.04 * _raise - (0.08 * stride + 0.2 * clampf((speed - 2.3) / 1.5, 0.0, 1.0)) * maxf(0.0, -_gait.normalized().z)
+		if _kick_chamber > 0.01:
+			_kick_leg()
+	# Leaning in over a shotgun on the lock.
+	torso.rotation.x -= 0.18 * _muzzle_down
 	# Into a start, against a stop, and away from a hit.
 	torso.rotation.x += clampf(_lean.z * 0.09, -0.2, 0.2)
 	torso.rotation.z += clampf(-_lean.x * 0.08, -0.16, 0.16)
@@ -590,7 +681,10 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 		torso.rotation += Vector3(-0.5 if pose == Pose.REEL else -0.26, 0.1 * sin(_time * 1.7), 0.09 * sin(_time * 2.6 + _own.x * 3.0))
 	if not _jolt.is_zero_approx():
 		torso.basis = Basis(_jolt.normalized(), minf(_jolt.length(), 0.7)) * torso.basis
-	if _gun:
+	if _working() and not _is_dazed():
+		_work_hands()
+		return
+	if _gun and not _put_away:
 		_hold_gun(breath)
 		return
 	_rig.settle_spine()
@@ -615,6 +709,209 @@ func _pose_upright(delta: float, kneeling: bool) -> void:
 		_rig.swing_arm(i, ahead * lerpf(0.34, 0.6, stride) - 0.02 + breath * 0.01, 0.2 + 1.0 * stride * stride + maxf(0.0, late) * 0.35, 0.08 + breath * 0.008)
 		_rig.close_hand(i, FigureRig.Grip.FIST if speed > 2.6 else FigureRig.Grip.RELAXED, 0.15)
 	_face(_look, 0.02, 0.0)
+
+
+## Hands on `point` for a moment (call it every tick the work goes on).
+func work_at(point: Vector3, kind := Work.CUFF) -> void:
+	hands_at = point
+	work = kind
+	_work_until = _time + WORK_LAPSE
+
+
+## Working a door this tick (call it every tick the work goes on): trying the
+## handle or opening it (the support hand on the handle), picking (kneeling at
+## the lock), prying, setting a charge (both hands, gun stowed), kicking (as
+## `left` runs out the knee comes up and the foot goes in) or a shotgun breach
+## (muzzle down on the lock).
+func door_work(method: Breach.Method, trying: bool, handle: Vector3, left: float) -> void:
+	_door_method = method
+	_door_trying = trying
+	_door_handle = handle
+	_door_left = left
+	_door_until = _time + WORK_LAPSE
+	if trying:
+		return
+	match method:
+		Breach.Method.PICK:
+			work_at(handle, Work.PICK)
+		Breach.Method.PRY:
+			work_at(handle, Work.PRY)
+		Breach.Method.CHARGE:
+			work_at(handle + Vector3.UP * 0.15, Work.PLACE)
+
+
+## On the handle with the support hand: trying it, or opening the door.
+func _on_handle() -> bool:
+	return _door_method >= 0 and (_door_trying or _door_method == Breach.Method.OPEN)
+
+
+## Being cuffed, `progress` 0-1 of the way (call it every tick it goes on).
+func being_cuffed(progress: float) -> void:
+	cuffed_by = clampf(progress, 0.0, 1.0)
+	_cuffed_until = _time + WORK_LAPSE
+
+
+## Where his wrists are, in the world: what a cuffer reaches for.
+func wrists() -> Vector3:
+	if _rig == null:
+		return global_position + Vector3.UP * 0.6
+	return (_rig.hand[0].global_position + _rig.hand[1].global_position) * 0.5
+
+
+## The front of his chest, in the world: where a wound gets worked on.
+func chest_point() -> Vector3:
+	if _rig == null:
+		return global_position + Vector3.UP * 1.1
+	return global_transform * (_rig.chest() * Vector3(0.0, 0.22, -0.14))
+
+
+func _working() -> bool:
+	return hands_at != Vector3.INF and _rig != null and is_inside_tree()
+
+
+## How far (0-1) hand `i` has come down off the head while being cuffed: the
+## first hand in the first half, the other after it.
+func _brought_down(i: int) -> float:
+	if cuffed_by < 0.0:
+		return 0.0
+	var start := 0.05 if i == 1 else 0.45
+	return smoothstep(start, start + 0.45, cuffed_by)
+
+
+## Puts the gun away (on the sling, in the holster, or out of sight if that's
+## all he has) for hands work or a crawl, and back as it was afterwards.
+func _stow_gun(away: bool) -> void:
+	if away == _put_away:
+		return
+	_put_away = away
+	if _slung == null:
+		return
+	if away:
+		_was_slung = _slung.visible
+		_was_holstered = _holstered.visible
+		_slung.visible = true
+		_holstered.visible = true
+	else:
+		_slung.visible = _was_slung
+		_holstered.visible = _was_holstered
+
+
+## The kick: the right knee comes up as the attempt runs out, then the foot is
+## driven out flat into the door beside the handle, leaning back against it.
+func _kick_leg() -> void:
+	var leg := FigureRig.R
+	_rig.thigh[leg].rotation = Vector3(lerpf(0.0, 1.55, _kick_chamber) - 0.25 * _kick_out, 0.0, 0.05)
+	_rig.knee[leg].rotation = Vector3(lerpf(-0.1, -2.0, _kick_chamber) * (1.0 - 0.9 * _kick_out), 0.0, 0.0)
+	_rig.foot[leg].rotation = Vector3(-0.5 * _kick_out, 0.0, 0.0)
+	_rig.toe[leg] = 0.0
+	_rig.torso.rotation.x += 0.12 * _kick_chamber + 0.18 * _kick_out
+
+
+## The support hand on the handle, turning it back and forth (trying it) or
+## turning it and pushing (opening), the gun held in the other.
+func _hand_on_handle() -> void:
+	var here := global_transform.affine_inverse() * _door_handle
+	var chest := _rig.chest().affine_inverse()
+	var twist := sin(_time * 9.0) * 0.45 if _door_trying else 0.6
+	var push := 0.0 if _door_trying else 0.08 * (1.0 - smoothstep(0.0, 0.4, _door_left))
+	var toward := Vector3(here.x, 0.0, here.z).normalized() if Vector2(here.x, here.z).length() > 0.05 else Vector3.FORWARD
+	var way := Basis(toward, twist) * FigureRig.hand_way(0, toward + Vector3.DOWN * 0.2, Vector3.RIGHT)
+	_rig.hold(0, chest * (here + toward * push), chest.basis * way, 0.012, chest.basis * Vector3(-0.8, -0.6, 0.2))
+	_rig.close_hand(0, FigureRig.Grip.GRIP, 0.4)
+
+
+## Both hands at hands_at: leaning in, working at it (cuffs: closing on the
+## wrists in turn; a wound: pressing down on it), eyes on the hands.
+func _work_hands() -> void:
+	var torso := _rig.torso
+	var here := global_transform.affine_inverse() * hands_at
+	var ahead := Vector2(here.x, here.z).length()
+	# Leans over what's in front, more the lower and further it is.
+	var low := clampf((1.1 - here.y) / 0.9, 0.0, 1.0)
+	torso.rotation.x -= clampf(0.2 + 0.5 * low + 0.6 * maxf(0.0, ahead - WORK_REACH), 0.0, 0.95)
+	_rig.settle_spine()
+	var chest := _rig.chest().affine_inverse()
+	# Prying: heaving back on the bar in pulls.
+	var heave := maxf(0.0, sin(_time * 3.2)) if work == Work.PRY else 0.0
+	torso.rotation.x += 0.35 * heave
+	if work == Work.PRY:
+		_rig.settle_spine()
+		chest = _rig.chest().affine_inverse()
+	var toward := Vector3(here.x, 0.0, here.z).normalized() if ahead > 0.05 else Vector3.FORWARD
+	for i in 2:
+		var side := FigureRig.side_of(i)
+		var point := here
+		var way := FigureRig.hand_way(i, Vector3(-side * 0.3, -0.7, -0.6), Vector3.DOWN)
+		var grip := FigureRig.Grip.GRIP
+		match work:
+			Work.CUFF, Work.TREAT:
+				var phase := _time * (6.5 if work == Work.CUFF else 3.0) + (PI if i == 0 else 0.0)
+				var motion := Vector3(sin(phase) * WORK_MOTION, absf(cos(phase)) * WORK_MOTION * (1.5 if work == Work.TREAT else 0.6), 0.0)
+				point += Vector3(side * (0.05 if work == Work.CUFF else 0.07), 0.02, 0.0) + motion
+				grip = FigureRig.Grip.GRIP if work == Work.CUFF else FigureRig.Grip.FLAT
+			Work.PICK:
+				# Tension wrench steady in one hand, the pick working in the other.
+				point += Vector3(side * 0.035, -0.02 * float(i == 0), 0.0) - toward * 0.06
+				if i == 1:
+					point += Vector3(sin(_time * 17.0) * 0.006, cos(_time * 13.0) * 0.008, 0.0)
+				way = FigureRig.hand_way(i, toward, Vector3(-side, 0.0, 0.0))
+				grip = FigureRig.Grip.TRIGGER
+			Work.PRY:
+				# One hand over the other on the bar, pulled back with each heave.
+				point += Vector3(0.0, 0.18 if i == 1 else -0.12, 0.0) - toward * (0.25 + 0.12 * heave)
+				way = FigureRig.hand_way(i, Vector3(-side, 0.0, 0.0), -toward)
+			Work.PLACE:
+				# Flat on the door, pressing the charge on.
+				point += Vector3(side * 0.12, 0.0, 0.0) - toward * 0.04 + toward * 0.01 * sin(_time * 5.0)
+				way = FigureRig.hand_way(i, Vector3.UP, toward)
+				grip = FigureRig.Grip.FLAT
+		_rig.hold(i, chest * point, chest.basis * way, 0.0, chest.basis * Vector3(side, -0.6, 0.3))
+		_rig.close_hand(i, grip, 0.35)
+	var look := here - (_rig.chest() * _rig.head.position)
+	_face(atan2(-look.x, -look.z) * 0.6, atan2(look.y, Vector2(look.x, look.z).length()), 0.0)
+
+
+## Flat on the floor, up on the forearms, legs trailing: each arm reaches out,
+## plants and pulls him up to it while the other comes forward. The body rolls
+## a little with each pull; stopped, he rests on both forearms looking ahead.
+func _pose_crawl(delta: float) -> void:
+	_feet_placed = false
+	_height = 0.0
+	var speed := _gait.length()
+	_crawl_phase = fposmod(_crawl_phase + delta * speed / CRAWL_STRIDE, 1.0)
+	var going := clampf(speed / 0.25, 0.0, 1.0)
+	var roll := sin(_crawl_phase * TAU) * 0.12 * going
+	_rig.hips.position = Vector3(0.0, 0.17, 0.32)
+	_rig.hips.basis = Basis(Vector3.RIGHT, -PI / 2.0 + 0.08) * Basis(Vector3.UP, roll)
+	# Chest up off the floor on the elbows, head up to see where he's going.
+	_rig.torso.rotation = Vector3(0.32, -roll * 0.6, 0.0)
+	_rig.settle_spine()
+	_face(0.0, 0.05, -roll * 0.5)
+	for i in 2:
+		var side := FigureRig.side_of(i)
+		# The hip that's hurt: the legs just drag, a little apart.
+		_rig.thigh[i].rotation = Vector3(0.08, 0.0, side * 0.1)
+		_rig.knee[i].rotation = Vector3(-0.18 - 0.1 * float(i), 0.0, 0.0)
+		_rig.foot[i].rotation = Vector3(-1.1, 0.0, side * 0.2)
+		_rig.toe[i] = 0.0
+	var chest := _rig.chest().affine_inverse()
+	for i in 2:
+		var side := FigureRig.side_of(i)
+		var t := fposmod(_crawl_phase + (0.5 if i == 0 else 0.0), 1.0)
+		var reach := -0.64
+		var pulled := -0.64 + CRAWL_STRIDE * CRAWL_PLANTED
+		var z: float
+		var lift := 0.0
+		if t < CRAWL_PLANTED:
+			z = lerpf(reach, pulled, t / CRAWL_PLANTED)
+		else:
+			var back := (t - CRAWL_PLANTED) / (1.0 - CRAWL_PLANTED)
+			z = lerpf(pulled, reach, smoothstep(0.0, 1.0, back))
+			lift = sin(back * PI) * CRAWL_LIFT
+		z = lerpf(-0.48, z, going)
+		var point := Vector3(side * 0.2, 0.025 + lift * going, z)
+		_rig.hold(i, chest * point, chest.basis * FigureRig.hand_way(i, Vector3(-side * 0.25, 0.0, -1.0), Vector3.DOWN), 0.0, chest.basis * Vector3(side * 0.8, -1.0, 0.2))
+		_rig.close_hand(i, FigureRig.Grip.FLAT if lift < 0.02 else FigureRig.Grip.RELAXED, 0.3)
 
 
 ## Turns the head `yaw` from straight ahead and `pitch` up, in the model's space: it
@@ -1137,7 +1434,7 @@ func _pose_cower() -> void:
 ## low ready otherwise. The gun is placed in the model's space, so it stays level and
 ## on line whatever the body under it does, and the arms reach for it.
 func _hold_gun(breath: float) -> void:
-	var lower := 1.0 - _raise
+	var lower := (1.0 - _raise) * (1.0 - _muzzle_down)
 	var reload := unit.weapon.reload_progress() if unit else -1.0
 	var change := unit.weapon.switch_progress() if unit else -1.0
 	var drop := sin(change * PI) if change >= 0.0 else 0.0
@@ -1154,7 +1451,7 @@ func _hold_gun(breath: float) -> void:
 	var sway := Vector3(sin(_phase * TAU) * 0.018 * slack, -absf(cos(_phase * TAU)) * 0.014 * slack + breath * 0.002, 0.0)
 	# Up on a target, the muzzle wanders and kicks as it really does (WeaponHandler.aim_offset).
 	var off := (unit.weapon.aim_offset() if unit else shown_aim_offset) * AIM_SHOWN * _raise * (1.0 - _tuck)
-	var turned := Basis.from_euler(Vector3(-lower * LOW_READY * (1.0 - _tuck) + HIGH_READY * _tuck + _kick * (0.1 if _long_gun else 0.3) + breath * 0.004 + off.y,
+	var turned := Basis.from_euler(Vector3(-lower * LOW_READY * (1.0 - _tuck) + HIGH_READY * _tuck + _kick * (0.1 if _long_gun else 0.3) + breath * 0.004 + off.y - 0.5 * _muzzle_down,
 			sin(_phase * TAU) * 0.07 * slack - off.x, sin(_phase * TAU) * 0.05 * slack))
 	var run := clampf((_gait.length() - 2.3) / 1.5, 0.0, 1.0) * lower * (1.0 - _tuck)
 	if _long_gun:
@@ -1180,6 +1477,8 @@ func _hold_gun(breath: float) -> void:
 	held.origin += shoulders
 	_gun.transform = chest.affine_inverse() * held
 	_grip_gun(reload, drop)
+	if _on_handle() and reload < 0.0 and is_inside_tree():
+		_hand_on_handle()
 	if _is_dazed():
 		_face_dazed()
 		_free_hand()

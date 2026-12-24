@@ -37,6 +37,12 @@ func exit() -> void:
 	pass
 
 
+## Doing this ties his hands and eyes up (a patient, cuffs, a body): his gun
+## isn't on anything, and teammates cover for him (Unit.is_tied_up).
+func ties_up() -> bool:
+	return false
+
+
 ## Stops where it is, at the normal pace and looking wherever: how most end.
 func let_go() -> void:
 	unit.tempo_override = 0.0

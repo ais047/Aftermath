@@ -186,6 +186,14 @@ func _ready() -> void:
 		(doorway as Doorway).build_door()
 	_lighten_rendering()
 	clearance.build(get_world_3d().navigation_map)
+	# The floor as cells, and what's dangerous on it (SafeRoute reads it).
+	var grid := TacticalGrid.new()
+	grid.name = "TacticalGrid"
+	add_child(grid)
+	# AFTERMATH_NO_GRID set: left unbuilt, so everyone falls back to his own rays
+	# (for comparing before and after in the audits).
+	if not OS.has_environment("AFTERMATH_NO_GRID"):
+		grid.build(get_world_3d().navigation_map, _nav_region)
 	if _practice:
 		_practice.drop_unreachable_spots()
 	if _practice and not _practice.ready_to_go:
@@ -590,10 +598,16 @@ func _spawn_hostiles() -> void:
 		var hidden: WeaponData = null
 		if not tutorial and not rehearsal:
 			var bare: float = hostile_type.unarmed if hostile_type else (FUGITIVE_UNARMED if fugitives else SUSPECT_UNARMED)
+			var tucked: float = hostile_type.concealed if hostile_type else CONCEALED
+			# The contract has the last word (early bounty work: mostly bare hands).
+			if contract and contract.unarmed >= 0.0:
+				bare = contract.unarmed
+			if contract and contract.concealed >= 0.0:
+				tucked = contract.concealed
 			if not (_practice and PracticeRun.matched_gear) and _rng.randf() < bare:
 				data.loadout.primary = null
 				data.loadout.secondary = null
-			if _rng.randf() < (hostile_type.concealed if hostile_type else CONCEALED):
+			if _rng.randf() < tucked:
 				hidden = ItemCatalog.get_item(&"pistol") as WeaponData
 		var unit := _spawn_unit(data, data.loadout, Unit.Team.HOSTILES, spawns[i], fugitives)
 		unit.hidden_gun = hidden

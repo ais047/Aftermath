@@ -90,6 +90,11 @@ const FRAME_FREE := 50.0
 const FLASH_LAG := 2.0
 ## Good throwers put it this far short of a man they know is there (m).
 const SHORT_OF := 1.0
+## Where the dark-zone throw may go (_dark_zone): this far into the room past
+## the doorway at least (m), so the doorway isn't in the bang, and this far
+## from it at most.
+const DARK_MIN := 1.5
+const DARK_MAX := 6.0
 ## Rationing flashbangs (flash_worth): from Tactics RATION_FROM they start to
 ## think about it, fully at RATION_FULL. A hostile seen or heard in a room in the
 ## last KNOWN_FOR s means someone's there; LOUD_ODDS raises the odds for
@@ -123,6 +128,9 @@ const PIE_END := -0.35
 const PRO_PIE_END := -0.95
 ## Two people in a stack swap places if it saves them this much walking (m²).
 const SWAP_GAIN := 0.8
+## Two who swapped places in the stack don't swap back for this long (s): they'd
+## only cross each other again on the way.
+const SWAP_LOCK := 4.0
 ## Path distance ahead checked for doorway crossings.
 const LOOKAHEAD := 7.0
 ## The first operator this close to the door starts the entry.
@@ -778,7 +786,11 @@ func _untangle(entry: RoomEntry) -> void:
 			# Squared, so that in a line two short walks beat one long one past the other.
 			var now := Flat.distance(a.global_position, slot_a) ** 2 + Flat.distance(b.global_position, slot_b) ** 2
 			var swapped := Flat.distance(a.global_position, slot_b) ** 2 + Flat.distance(b.global_position, slot_a) ** 2
+			var pair := "%d-%d" % [mini(a.get_instance_id(), b.get_instance_id()), maxi(a.get_instance_id(), b.get_instance_id())]
+			if _time - float(entry.swapped.get(pair, -INF)) < SWAP_LOCK:
+				continue
 			if now - swapped > SWAP_GAIN:
+				entry.swapped[pair] = _time
 				entry.members[i] = b
 				entry.members[j] = a
 				entry.assign_stack_slot(i)
@@ -907,6 +919,7 @@ func _update_breach(entry: RoomEntry, delta: float) -> bool:
 			return false
 		_maybe_announce(entry, entry.breacher)
 		entry.work_left -= delta
+		entry.breacher.model.door_work(entry.method, entry.stage == "check", door.handle_point(entry.breacher.global_position), entry.work_left)
 		if entry.stage == "breach" and entry.method == Breach.Method.PICK:
 			Sfx.now_and_then(entry.breacher, &"pick", 0.5)
 		if entry.work_left > 0.0:
@@ -927,6 +940,8 @@ func _update_breach(entry: RoomEntry, delta: float) -> bool:
 		if not Breach.perform(entry.breacher, door, entry.method):
 			entry.work_left = Breach.WORK_TIME[entry.method]
 			return false
+		# It's open: the breacher gets out of the way in (RoomEntry.clear_breacher).
+		entry.clear_breacher()
 	_maybe_announce(entry, entry.members[0])
 	# The door is open (or there never was one): flashbang, then go: the good
 	# on the bang, a green team only once they've got their wits back.
@@ -935,6 +950,9 @@ func _update_breach(entry: RoomEntry, delta: float) -> bool:
 	if entry.quiet or not Posture.settings(entry.pace()).flash:
 		return true
 	if entry.stage != "bang":
+		# Not into the leaf: it goes in once the door has swung out of the way.
+		if door and door.swinging:
+			return false
 		var thrower := entry.flash_thrower()
 		# Not with one of ours in there, nor one they'd rather keep.
 		if thrower == null or _ours_near(entry.flash_target(), entry.room) or not flash_worth(entry):
@@ -944,7 +962,12 @@ func _update_breach(entry: RoomEntry, delta: float) -> bool:
 		var item := Breach.take_utility(thrower, UtilityData.Kind.FLASHBANG)
 		var target := _flash_aim(entry, thrower)
 		thrower.face_direction(entry.doorway.global_position - thrower.global_position)
+		# Those who hear the call get out of the door's line and turn away.
+		thrower.throw_target = target
+		thrower.throw_door = entry.doorway
+		thrower.throw_due = thrower.time + Flashbang.DUE
 		thrower.call_out([Callouts.Call.FLASH])
+		thrower.throw_target = Vector3.INF
 		var bang := Flashbang.throw(thrower, entry.doorway.global_position, target, item)
 		bang.exploded.connect(func() -> void:
 			entry.flash_done = true
@@ -1028,30 +1051,52 @@ func _flashbangs_left() -> int:
 
 
 ## Where the flashbang actually lands. A good thrower puts it on someone the team
-## knows is in there (SHORT_OF in front of him), or failing that toward the side
-## of the room nobody has seen; anyone else, the middle (RoomEntry.flash_target).
-## Then the throw: off by up to THROW_ERROR_LOW..HIGH m by Tactics, and a poor
-## thrower may hit the frame so it drops in the doorway.
+## knows is in there (SHORT_OF in front of him). Otherwise anyone puts it in the
+## dark: the biggest patch of the room nobody has seen and he can't see from
+## where he stands (_dark_zone), or failing that the middle
+## (RoomEntry.flash_target). Then the throw: off by up to THROW_ERROR_LOW..HIGH m
+## by Tactics, and a poor thrower may hit the frame so it drops in the doorway.
 func _flash_aim(entry: RoomEntry, thrower: Unit) -> Vector3:
 	var skill := thrower.data.tactics / 100.0
 	var aim := entry.flash_target()
-	if thrower.is_trained():
-		var known := _known_in(entry.room)
-		if known != Vector3.INF:
-			var back := Flat.of(entry.doorway.global_position - known).normalized()
-			aim = entry.snap(known + back * SHORT_OF)
-		elif entry.unknown_side != 0.0 or entry.is_pro():
-			var along := entry.doorway.tangent()
-			var one := _clearance.unseen_beyond(entry.room, entry.doorway.global_position, along)
-			var other := _clearance.unseen_beyond(entry.room, entry.doorway.global_position, -along)
-			if one != other:
-				aim = entry.snap(aim + along * signf(one - other) * 1.2)
+	var known := _known_in(entry.room) if thrower.is_trained() else Vector3.INF
+	if known != Vector3.INF:
+		var back := Flat.of(entry.doorway.global_position - known).normalized()
+		aim = entry.snap(known + back * SHORT_OF)
+	else:
+		var dark := _dark_zone(entry, thrower)
+		if dark != Vector3.INF:
+			aim = dark
 	if thrower.data.tactics < FRAME_FREE and randf() < FRAME_CHANCE * pow(1.0 - thrower.data.tactics / FRAME_FREE, 2.0):
 		# Off the frame: it drops in the doorway.
 		return Nav.closest(thrower, entry.doorway.global_position - entry.into * 0.3)
 	var off := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) * randf() * lerpf(THROW_ERROR_LOW, THROW_ERROR_HIGH, skill)
 	var landed := Nav.closest(thrower, aim + off)
 	return landed if entry.room.contains_point(landed + Vector3.UP * 0.2) else aim
+
+
+## The dark part of the room: of the unchecked floor the thrower can't see
+## (ClearanceMap.dead_space), the biggest patch that's DARK_MIN..DARK_MAX m in
+## from the doorway, with a clear line from the doorway for the throw and none
+## of ours within FLASH_CLEAR. INF if there's none.
+func _dark_zone(entry: RoomEntry, thrower: Unit) -> Vector3:
+	var origin := entry.doorway.global_position
+	var space := thrower.get_world_3d().direct_space_state
+	var best := Vector3.INF
+	var best_size := 0
+	for patch: Dictionary in _clearance.dead_space(thrower, entry.room, DARK_MAX + 3.0):
+		var point: Vector3 = patch.point
+		var depth := (point - origin).dot(entry.into)
+		if depth < DARK_MIN or Flat.distance(point, origin) > DARK_MAX or int(patch.size) <= best_size:
+			continue
+		var line := PhysicsRayQueryParameters3D.create(origin + Vector3.UP * 1.2, point + Vector3.UP * 0.3, 1)
+		if not space.intersect_ray(line).is_empty():
+			continue
+		if operators.any(func(unit: Unit) -> bool: return not unit.is_dead and unit.global_position.distance_to(point) < FLASH_CLEAR):
+			continue
+		best = entry.snap(point)
+		best_size = int(patch.size)
+	return best
 
 
 ## Where someone of ours last saw or heard a hostile in this room (within

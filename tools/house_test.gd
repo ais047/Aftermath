@@ -149,6 +149,15 @@ func _check_scene(mission: Node3D, label: String) -> void:
 			if not _reaches(mission, start, at):
 				missed.append("%s side %d" % [doorway.name, side])
 	_expect(missed.is_empty(), "%s: the navmesh reaches every spot and doorway %s" % [label, missed])
+	# One wall line split in two by float error built its doors twice: a team
+	# breached one and flashed through the other, still shut.
+	var doubled: Array[String] = []
+	var doorways: Array = mission.get_tree().get_nodes_in_group(&"doorways")
+	for i in doorways.size():
+		for j in range(i + 1, doorways.size()):
+			if (doorways[i] as Node3D).global_position.distance_to((doorways[j] as Node3D).global_position) < 0.3:
+				doubled.append(str((doorways[i] as Node3D).global_position))
+	_expect(doubled.is_empty(), "%s: one doorway in each opening %s" % [label, doubled])
 	_expect(mission.hostiles.size() == 7, "%s: seven people placed" % label)
 
 

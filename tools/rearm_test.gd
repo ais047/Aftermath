@@ -1,7 +1,8 @@
 extends SceneTree
 ## Going back for the gun (RearmAction): a sharp man who has given up waits
 ## while someone has a gun on him, and goes for his own once nobody's watching;
-## a dull one never does.
+## a dull one never does, but runs for it instead (Unit.bolt). Covered, nobody
+## runs either.
 ##   godot4 --headless --fixed-fps 60 -s tools/rearm_test.gd
 
 const WAIT := 20.0
@@ -41,20 +42,30 @@ func _run() -> void:
 		man.process_mode = Node.PROCESS_MODE_INHERIT
 		var to_man: Vector3 = man.global_position - op.global_position
 		op.face_direction(to_man if case[2] else -to_man, true)
+		var gun = man.weapon.weapon
 		var went := -1.0
+		var did := "stayed put"
 		for i in int(WAIT * 60):
 			await physics_frame
-			if man.custody == 3:  # FIGHTING
+			if man.custody == 3 or man.custody == 2:  # FIGHTING, FLEEING
 				went = i / 60.0
+				did = ("went for it" if man.custody == 3 else "ran for it") + " after %.1f s" % went
 				break
-		results[case[0]] = went
-		print("%s: %s" % [case[0], "went for it after %.1f s" % went if went >= 0.0 else "stayed put"])
+		results[case[0]] = did
+		print("%s: %s" % [case[0], did])
 		# Back to square one for the next case.
 		man.process_mode = Node.PROCESS_MODE_DISABLED
 		man.custody = 0
-	_expect(results["sharp, covered"] < 0.0, "with a gun on him, he stays put")
-	_expect(results["sharp, nobody watching"] >= 0.0, "nobody watching, a sharp one goes for his gun")
-	_expect(results["dull, nobody watching"] < 0.0, "a dull one never does")
+		if man.hostile_role != 0:
+			# He bolted: a guard again, without the runner's action.
+			man.hostile_role = 0
+			man.brain.actions = man.brain.actions.filter(func(a) -> bool: return not a.has_method("run_now"))
+		if man.weapon.weapon == null:
+			man.weapon.setup(gun, null)
+	_expect(results["sharp, covered"] == "stayed put", "with a gun on him, he stays put")
+	_expect(results["sharp, nobody watching"].begins_with("went"), "nobody watching, a sharp one goes for his gun")
+	_expect(not results["dull, nobody watching"].begins_with("went"), "a dull one never does")
+	_expect(results["dull, nobody watching"].begins_with("ran"), "he runs for it instead")
 	_done()
 
 

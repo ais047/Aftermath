@@ -156,6 +156,8 @@ func tick(delta: float) -> void:
 		unit.crouching = true
 		_knelt = true
 	_work += delta
+	# Hands on the wound: pressing, packing, sealing.
+	unit.model.work_at(_patient.model.chest_point(), UnitModel.Work.TREAT)
 	if not is_medic():
 		var time := lerpf(FIELD_TIME_LOW, FIELD_TIME_HIGH, unit.data.tactics / 100.0) * (SELF_SLOWER if _patient == unit else 1.0)
 		if _work < time:
@@ -205,3 +207,7 @@ func exit() -> void:
 		unit.crouching = false
 		_knelt = false
 	let_go()
+
+
+func ties_up() -> bool:
+	return _work > 0.0

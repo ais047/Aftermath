@@ -8,6 +8,9 @@ extends AIAction
 ##   (you can't shoot anyway) and orders.
 ## - **Hit** (hostiles only): duck behind cover for a few seconds, then come
 ##   back out to fight. Lower Tactics hides longer.
+## - **Reset** after a hold that ended without cuffs (Unit.reset_cover_until,
+##   GrappleAction): out of sight of the armed men around for a moment, then
+##   back at it. An unarmed man who got loose is no reason to hide.
 ##
 ## How far a unit will look for cover comes from Tactics: a poorly trained
 ## one reloads standing in the open.
@@ -56,7 +59,12 @@ func score() -> float:
 
 func enter() -> void:
 	_crouched_here = false
-	label = "Reload in cover" if unit.weapon.is_reloading() else ("Draw" if unit.weapon.is_switching() else "Take cover")
+	if unit.weapon.is_reloading():
+		label = "Reload in cover"
+	elif unit.weapon.is_switching():
+		label = "Draw"
+	elif unit.time >= unit.reset_cover_until:
+		label = "Take cover"
 	unit.tempo_override = 1.1
 	# All the way onto the spot (the agent stops 0.4 m short by default).
 	_arrive_at = unit.nav_agent.target_desired_distance
@@ -97,6 +105,9 @@ func _wants_cover() -> bool:
 	var weapon := unit.weapon
 	if weapon.weapon == null:
 		return false
+	if unit.time < unit.reset_cover_until and not _threats().is_empty():
+		label = "Reset to cover"
+		return true
 	var threatened := unit.perception.has_visible_enemy() or unit.is_under_fire()
 	if (weapon.is_busy() or weapon.is_dry()) and threatened:
 		return true
@@ -117,6 +128,9 @@ func _threats() -> Array[Vector3]:
 	var result: Array[Vector3] = []
 	for contact: Perception.Contact in unit.perception.contacts.values():
 		if contact.unit.is_dead:
+			continue
+		# Resetting from a hold: only the armed count.
+		if unit.time < unit.reset_cover_until and not (contact.unit.is_threat() and contact.unit.is_armed()):
 			continue
 		if contact.visible:
 			result.append(contact.unit.eye_position())

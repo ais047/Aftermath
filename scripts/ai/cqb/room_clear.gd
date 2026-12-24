@@ -30,6 +30,10 @@ const RUSH_THOROUGHNESS := 0.7
 ## the least average Tactics (0–1) a team needs to think of it.
 const OVERWATCH_SHARE := {Posture.Kind.DELIBERATE: 0.5, Posture.Kind.DYNAMIC: 0.34, Posture.Kind.ACTIVE_THREAT: 0.0}
 const OVERWATCH_TACTICS := 0.35
+## Clearing a hallway, a team this well trained (average Tactics, 0–1) needs only
+## the point man on the clear: the second can already hold an open door to an
+## unchecked room off it (cross-cover). Elsewhere the front two do the entry.
+const HALL_COVER_TACTICS := 0.7
 
 ## How far (m) someone moves to cover a teammate from a decent spot.
 const COVER_REACH := 2.2
@@ -222,16 +226,28 @@ func _move_up(entry: RoomEntry, unit: Unit) -> Vector3:
 func _spare(entry: RoomEntry) -> int:
 	if entry.average_tactics() < OVERWATCH_TACTICS:
 		return 0
+	var front := _front(entry)
 	if entry.is_pro() and not entry.sweep:
-		return entry.members.size() - RoomEntry.FRONT - entry.overwatch.size() - entry.covers.size()
+		return entry.members.size() - front - entry.overwatch.size() - entry.covers.size()
 	var share := ceili(entry.members.size() * float(OVERWATCH_SHARE[entry.pace()]) - 0.4)
-	return mini(share, entry.members.size() - RoomEntry.FRONT) - entry.overwatch.size() - entry.covers.size()
+	if front < RoomEntry.FRONT:
+		# A hallway pair: one clears, one holds the door.
+		share = maxi(share, 1)
+	return mini(share, entry.members.size() - front) - entry.overwatch.size() - entry.covers.size()
+
+
+## How many at the front only clear: RoomEntry.FRONT, or one in a hallway for a
+## well-trained team (HALL_COVER_TACTICS), not in a rush.
+func _front(entry: RoomEntry) -> int:
+	if entry.room.hallway and entry.average_tactics() >= HALL_COVER_TACTICS and entry.pace() != Posture.Kind.ACTIVE_THREAT:
+		return 1
+	return RoomEntry.FRONT
 
 
 ## Has this member stand and hold the dead angle a teammate is going to check, if
 ## he has a line to it and nobody else is on it.
 func _cover_someone(entry: RoomEntry, unit: Unit, speed: float) -> bool:
-	if _spare(entry) <= 0 or entry.members.find(unit) < RoomEntry.FRONT:
+	if _spare(entry) <= 0 or entry.members.find(unit) < _front(entry):
 		return false
 	for mate: Unit in entry.edges:
 		if mate == unit or mate not in entry.members or mate in entry.covers.values() or entry.covers.has(mate):
@@ -257,7 +273,7 @@ func _cover_someone(entry: RoomEntry, unit: Unit, speed: float) -> bool:
 ## the team can spare people: at least one always clears.
 func _post_overwatch(entry: RoomEntry, speed: float) -> void:
 	for unit: Unit in entry.overwatch.keys():
-		if entry.members.find(unit) < RoomEntry.FRONT or not _clearance.angles.leads_to_danger(entry.overwatch[unit], unit.global_position):
+		if entry.members.find(unit) < _front(entry) or not _clearance.angles.leads_to_danger(entry.overwatch[unit], unit.global_position):
 			entry.overwatch.erase(unit)
 	# A dangerous door comes before covering a teammate.
 	var spare := _spare(entry) + entry.covers.size()
@@ -274,7 +290,7 @@ func _post_overwatch(entry: RoomEntry, speed: float) -> void:
 		var best: Unit
 		var best_post := Vector3.INF
 		for unit in entry.members:
-			if entry.members.find(unit) < RoomEntry.FRONT or entry.overwatch.has(unit) or unit.perception.has_visible_enemy() or entry.is_coming_in(unit) \
+			if entry.members.find(unit) < _front(entry) or entry.overwatch.has(unit) or unit.perception.has_visible_enemy() or entry.is_coming_in(unit) \
 					or not _clearance.angles.leads_to_danger(doorway, unit.global_position):
 				continue
 			var others := taken.duplicate()

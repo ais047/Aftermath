@@ -14,12 +14,16 @@ extends AIAction
 ##    his teammates' lines of fire and out of sight of other enemies.
 ## 2. **Take him down** (PIN): once there and he's tied up long enough, he goes to
 ##    the floor disarmed, the grappler kneeling on him with his gun on him.
-## 3. Then **he gives up and is cuffed** on the spot, or keeps fighting and is shot:
-##    by the grappler point blank, or by a teammate (WeaponHandler: a quicker shot
-##    than into a standing clinch; trained teammates give him a moment to give up).
+## 3. Then **he's arrested**: he gives up and is cuffed on the spot, or, still
+##    fighting after CUFF_ANYWAY s, is cuffed anyway (slower, CUFF_RESISTING, and
+##    he can still get loose). He's unarmed now, so nobody shoots him
+##    (Perception._may_engage); a teammate close by may do the cuffing
+##    (CuffHeldAction).
 ## Another armed man in the fight ends it: with a gun on him (or about to be), a
 ## man on his knees over a prisoner is a target, so he lets go (shoves him off)
-## and fights or gets to cover (`_another_gun`).
+## (`_another_gun`). Any hold that ends without cuffs (that, getting loose,
+## being pulled apart) resets him: he gets to cover from any armed man for
+## RESET_COVER s (Unit.reset_cover_until, TakeCoverAction) before going again.
 ## Every second he may break free (the better grappler wins more often; much less
 ## from the floor). The grab: his takedown() against the enemy's, easier on someone
 ## reeling or flashed; a miss leaves him off balance for a moment.
@@ -58,8 +62,10 @@ const DRAG_RINGS: Array[float] = [1.5, 2.5, 3.5]
 const DRAG_DIRECTIONS := 12
 const DRAG_PACE := 0.3
 const HELD_AT := 0.62
-## A doorway into unchecked rooms is this dangerous within this far (m); a
-## teammate's line of fire this wide (m).
+## How much a weight of danger on the map (TacticalGrid) takes off a spot.
+const MAP_DANGER := 2.5
+## An open doorway into unchecked rooms is this dangerous within this far (m),
+## in its line or not. A teammate's line of fire this wide (m).
 const DOOR_DANGER := 2.0
 const LINE_WIDTH := 1.0
 ## Chance a second he breaks free from an even match, standing; the difference in
@@ -73,15 +79,20 @@ const ESCAPE_PINNED := 0.35
 ## on and the better the grappler; less with Composure.
 const GIVE_UP := 0.12
 const GIVE_UP_RISE := 0.1
-## Pinned and still fighting after this long (s), the grappler shoots him himself
-## if nobody else has, if he has a pistol or the gun's at hand.
-const FINISH_AFTER := 3.5
+## Pinned and still fighting after this long (s), he's cuffed anyway: this much
+## slower than a man who's given up.
+const CUFF_ANYWAY := 2.5
+const CUFF_RESISTING := 1.6
+## Seconds in cover from armed men after a hold ends without cuffs.
+const RESET_COVER := 2.5
 ## Seconds to get the cuffs on, worst to best Grappling.
 const CUFF_LOW := 4.0
 const CUFF_HIGH := 1.5
 ## Further apart than this (m) and the hold is broken.
 const BROKEN_AT := 1.7
 const SCORE := Scores.GRAPPLE
+## A teammate coming to cuff him (CuffHeldAction) this close (m): the drag stops.
+const CUFFER_NEAR := 3.0
 
 var step := Step.NONE
 var _next_try := -INF
@@ -90,6 +101,8 @@ var _roll := 0.0
 var _spot := Vector3.INF
 ## When the spot was picked (-INF: not yet).
 var _spot_at := -INF
+## Cuffing a man who hasn't given up.
+var _resisting := false
 
 
 func _init(p_unit: Unit) -> void:
@@ -190,13 +203,17 @@ func _try_grab() -> void:
 
 func tick(delta: float) -> void:
 	if not _holding():
+		if unit.holding:
+			# Cuffed by a teammate (CuffHeldAction), or otherwise out of it: let go.
+			_let_him_go()
+			return
 		if unit.time >= _next_try:
 			_try_grab()
 		return
 	var enemy := unit.holding
 	if Flat.distance(unit.global_position, enemy.global_position) > BROKEN_AT:
 		# Pulled apart (shoved, knocked back): the hold is gone.
-		unit.release_hold()
+		_let_him_go(true)
 		return
 	_time += delta
 	_roll += delta
@@ -221,7 +238,10 @@ func _clinch(enemy: Unit, _delta: float) -> void:
 	if _spot_at < 0.0:
 		_spot_at = unit.time
 		_spot = _safer_spot(enemy)
-	var there := _spot == Vector3.INF or Flat.distance(unit.global_position, _spot) < 0.35
+	# A teammate coming in to cuff him: hold still for him.
+	var cuffer: Variant = enemy.get_meta(&"cuffer") if enemy.has_meta(&"cuffer") else null
+	var helped := cuffer != null and is_instance_valid(cuffer) and Flat.distance((cuffer as Unit).global_position, enemy.global_position) < CUFFER_NEAR
+	var there := helped or _spot == Vector3.INF or Flat.distance(unit.global_position, _spot) < 0.35
 	if there:
 		unit.stop()
 		unit.tempo_override = 0.0
@@ -272,18 +292,33 @@ func _pin(enemy: Unit) -> void:
 	if randf() < give_up:
 		enemy.shout("Okay! Okay! I give up!", SpeechLayer.Priority.SUSPECT)
 		enemy.set_custody(Unit.Custody.SURRENDERED)
-		step = Step.CUFF
-		_time = 0.0
-		label = "Cuffing him"
+		_start_cuffing(false)
 		return
-	if _time >= FINISH_AFTER and unit.weapon.point_blank(enemy):
-		label = "Pinning him"
+	if _time >= CUFF_ANYWAY:
+		# He's got nothing in his hands: arrest him, giving up or not.
+		_start_cuffing(true)
+
+
+func _start_cuffing(resisting: bool) -> void:
+	step = Step.CUFF
+	_time = 0.0
+	_roll = 0.0
+	_resisting = resisting
+	label = "Cuffing him" + (" (fighting)" if resisting else "")
 
 
 func _cuff(enemy: Unit) -> void:
 	unit.stop()
 	unit.look_at_point(enemy.global_position)
-	if _time < lerpf(CUFF_LOW, CUFF_HIGH, unit.data.grappling / 100.0):
+	if _resisting:
+		if enemy.custody == Unit.Custody.SURRENDERED:
+			_resisting = false
+		elif _roll >= 1.0:
+			_roll -= 1.0
+			if _breaks_free(enemy, ESCAPE_PINNED):
+				return
+	var time := lerpf(CUFF_LOW, CUFF_HIGH, unit.data.grappling / 100.0) * (CUFF_RESISTING if _resisting else 1.0)
+	if _time < time:
 		return
 	enemy.set_custody(Unit.Custody.IN_CUSTODY)
 	unit.call_out([Callouts.Call.CUFFED])
@@ -295,14 +330,15 @@ func _breaks_free(enemy: Unit, share: float) -> bool:
 	var escape := clampf(ESCAPE_EVEN + ESCAPE_EDGE * (enemy.data.takedown() - unit.data.takedown()), ESCAPE_MIN, ESCAPE_MAX) * share
 	if randf() >= escape:
 		return false
-	_let_him_go()
+	_let_him_go(true)
 	enemy.shout("Get off me!", SpeechLayer.Priority.DANGER, 1.2)
 	unit.nerve.stagger = MISSED_STAGGER
 	return true
 
 
-## Somewhere near to put him down: in cleared ground, away from doors into
-## unchecked rooms, out of teammates' lines of fire and of other enemies' sight.
+## Somewhere near to put him down: in cleared ground, out of what the danger
+## map says could see them (doors and windows into unchecked rooms, other
+## enemies), out of teammates' lines of fire.
 ## INF: here is as good as anywhere.
 func _safer_spot(enemy: Unit) -> Vector3:
 	var here := _danger(unit.global_position, enemy)
@@ -333,6 +369,13 @@ func _danger(point: Vector3, enemy: Unit) -> float:
 		value += 2.0
 	elif room:
 		value -= 1.5
+	# What could see them there (TacticalGrid: doors and windows into unchecked
+	# rooms, other enemies, nobody covering them), the man in his hands aside.
+	var grid := TacticalGrid.of(unit)
+	if grid and grid.is_built():
+		value -= MAP_DANGER * maxf(0.0, grid.danger_at(point) - _his_share(grid, enemy, point))
+	# Right by an open door into an unchecked room, out of its line or not: whoever
+	# comes out of it is on top of them.
 	for node in unit.get_tree().get_nodes_in_group(&"doorways"):
 		var doorway := node as Doorway
 		if Flat.distance(point, doorway.global_position) > DOOR_DANGER or doorway.has_closed_door():
@@ -348,6 +391,8 @@ func _danger(point: Vector3, enemy: Unit) -> float:
 		var near := Geometry3D.get_closest_point_to_segment(point, mate.global_position, aimed.global_position)
 		if Flat.distance(near, point) < LINE_WIDTH:
 			value -= 2.0
+	if grid and grid.is_built():
+		return value
 	for contact: Perception.Contact in unit.perception.contacts.values():
 		var other := contact.unit
 		if other == enemy or not is_instance_valid(other) or other.is_dead or not other.is_threat():
@@ -357,9 +402,23 @@ func _danger(point: Vector3, enemy: Unit) -> float:
 	return value
 
 
-func _let_him_go() -> void:
+## What the man he's holding adds to the map at `point` (he's a danger in it
+## until he's held; a moment after, he may still be).
+func _his_share(grid: TacticalGrid, enemy: Unit, point: Vector3) -> float:
+	var cell := grid.cell_at(point)
+	for source in grid.active:
+		if source.key == ["enemy", enemy.get_instance_id()] and cell in source.view:
+			return source.weight
+	return 0.0
+
+
+## `interrupted`: the hold ended without cuffs on him, so he resets in cover.
+func _let_him_go(interrupted := false) -> void:
 	_next_try = unit.time + RETRY
+	if interrupted:
+		unit.reset_cover_until = unit.time + RESET_COVER
 	step = Step.NONE
+	_resisting = false
 	unit.tempo_override = 0.0
 	if unit.crouching:
 		unit.crouching = false
@@ -367,8 +426,13 @@ func _let_him_go() -> void:
 	unit.brain.think_now()
 
 
+func ties_up() -> bool:
+	return _holding()
+
+
 func exit() -> void:
 	if unit.holding:
-		_let_him_go()
+		# Something else came first (another gun, a hit): still no cuffs on him.
+		_let_him_go(unit.holding.custody != Unit.Custody.IN_CUSTODY)
 	unit.clear_look()
 	label = "Grappling"

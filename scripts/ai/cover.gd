@@ -28,6 +28,12 @@ const KNEEL := 0.68
 const EXPOSED_COST_LOW := 0.3
 const EXPOSED_COST_HIGH := 3.0
 const PATH_SAMPLE := 0.8
+## Operators also weigh the danger map (TacticalGrid: windows and doors into
+## unchecked rooms, enemies seen and last known, nobody covering them): metres a
+## weight of danger on the spot costs, and the share of exposed_cost a weighted
+## metre of it on the way costs (the threats here are partly in it already).
+const SPOT_DANGER := 2.0
+const MAP_SHARE := 0.5
 
 
 ## The best spot within `radius` (by nav path) hidden from every threat eye
@@ -39,6 +45,9 @@ static func find(unit: Unit, threats: Array[Vector3], radius: float, toward := V
 	var origin := unit.global_position
 	var friends := _friend_positions(unit)
 	var exposed_cost := lerpf(EXPOSED_COST_LOW, EXPOSED_COST_HIGH, unit.data.tactics / 100.0)
+	var grid := TacticalGrid.of(unit) if unit.team == Unit.Team.OPERATORS else null
+	if grid and not grid.is_built():
+		grid = null
 	var best := {}
 	var best_cost := INF
 	var r := STEP
@@ -63,6 +72,9 @@ static func find(unit: Unit, threats: Array[Vector3], radius: float, toward := V
 			# Full cover beats low cover; nearer beats farther; a covered way
 			# there beats a dash across their sights.
 			var cost := length + (1.5 if cover == 1 else 0.0) + _exposed_metres(space, path, threats) * exposed_cost
+			if grid:
+				# A spot a window into an unchecked room looks onto is no cover.
+				cost += grid.danger_at(point, grid.for_unit(unit)) * SPOT_DANGER + grid.exposure(path, unit) * exposed_cost * MAP_SHARE
 			if cost < best_cost:
 				best_cost = cost
 				best = {point = point, low = cover == 1}

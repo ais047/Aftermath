@@ -42,6 +42,9 @@ const TAKE_COVER := 1.0
 const PLAN_MOVING := 0.95
 const FUGITIVE := 0.95
 const MEDIC_DOWN := 0.95
+## A teammate has hold of a man (GrappleAction) close by: cuff him rather
+## than shoot into the clinch (CuffHeldAction).
+const CUFF_HELD := 0.92
 const ENGAGE := 0.9
 ## Switching back to something just dropped needs a clear lead below this
 ## (UnitBrain.SECOND_THOUGHTS); from here up it's urgent and doesn't.
@@ -57,6 +60,8 @@ const SLIP_AWAY := 0.65
 const FIELD_AID := 0.62
 ## A medic to someone hurt but on his feet.
 const MEDIC_HURT := 0.6
+## Shot through the hip, nobody in sight: drags himself to a teammate (CrawlAction).
+const CRAWL := 0.58
 ## Hostiles go after an unseen contact.
 const INVESTIGATE_HOSTILE := 0.6
 const GET_ANGLE := 0.56

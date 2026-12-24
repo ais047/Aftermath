@@ -29,7 +29,10 @@ extends RefCounted
 ## Soft armor does little against a rifle (ArmorData.rifle_rated).
 ##
 ## Toughness (Composure and experience) decides how they take it: flinch and fight
-## on, reel for a moment without going down, or freak out and drop to the floor. A suspect who freaks out is
+## on, reel for a moment without going down, or freak out and drop to the floor.
+## Being drilled (Tactics and experience: drilled) is the rest: a well-trained man
+## has been taught to fight through a hit, so he's knocked down and freaks out far
+## less often, and is back up sooner (DRILL_ODDS, DRILL_TIME). A suspect who freaks out is
 ## finished and can be cuffed; an operator pulls himself together after a
 ## while, sooner with a steady teammate close by.
 
@@ -84,6 +87,11 @@ const WIND_TIME_MAX := 3.5
 const WIND_TIME_MIN := 1.5
 const HIP_WIND_MAX := 4.5
 const HIP_WIND_MIN := 2.0
+## Drilled to fight through it (drilled, 0–1): the odds of being knocked down or
+## freaking out shrink by up to DRILL_ODDS, and the time on the floor by up to
+## DRILL_TIME.
+const DRILL_ODDS := 0.8
+const DRILL_TIME := 0.5
 ## Every earlier wound makes the next one harder to take.
 const PILE_UP := 0.12
 ## Odds per point of shock, least tough to toughest.
@@ -184,6 +192,13 @@ static func knock_chance(cartridge: int, data: OperatorData) -> float:
 	return KNOCK[clampi(cartridge, 0, 2)] * lerpf(KNOCK_TOUGH_MAX, KNOCK_TOUGH_MIN, toughness(data))
 
 
+## 0–1, from Tactics (how well they've been trained to keep fighting when hit)
+## and what they've been through.
+static func drilled(data: OperatorData) -> float:
+	var experience := clampf((data.level - 1) / 10.0 + data.missions / 50.0, 0.0, 1.0)
+	return clampf(data.tactics / 100.0 * 0.7 + experience * 0.3, 0.0, 1.0)
+
+
 ## 0–1, from Composure and what they've been through.
 static func toughness(data: OperatorData) -> float:
 	var experience := clampf((data.level - 1) / 10.0 + data.missions / 50.0, 0.0, 1.0)
@@ -199,6 +214,9 @@ static func toughness(data: OperatorData) -> float:
 func add(zone: Zone, taken: float, data: OperatorData, supported: bool, knock := 0.0, stopped := false, force := -1.0) -> bool:
 	var earlier := count()
 	var tough := toughness(data)
+	var drill := drilled(data)
+	var odds := 1.0 - DRILL_ODDS * drill
+	var floor_time := 1.0 - DRILL_TIME * drill
 	if not stopped and zone in [Zone.CHEST, Zone.HIP]:
 		bleed += taken * randf_range(BLEED_MIN, BLEED_MAX) * (HIP_BLEED if zone == Zone.HIP else 1.0)
 		dressed = false
@@ -219,19 +237,19 @@ func add(zone: Zone, taken: float, data: OperatorData, supported: bool, knock :=
 			return true
 		_:
 			chest += 1
-			if not is_down() and randf() < knock:
+			if not is_down() and randf() < knock * odds:
 				reel = 0.0
-				winded = maxf(winded, lerpf(WIND_TIME_MAX, WIND_TIME_MIN, tough))
+				winded = maxf(winded, lerpf(WIND_TIME_MAX, WIND_TIME_MIN, tough) * floor_time)
 				return true
 	var blow := taken if force < 0.0 else lerpf(taken, force, ARMOR_BLOW)
 	var shock: float = blow / 100.0 * SHOCK[zone] + earlier * PILE_UP
-	if randf() < shock * lerpf(FREAK_MAX, FREAK_MIN, tough) * (0.7 if supported else 1.0):
+	if randf() < shock * lerpf(FREAK_MAX, FREAK_MIN, tough) * (0.7 if supported else 1.0) * odds:
 		freaked = true
 		reel = 0.0
-		down = lerpf(FREAK_TIME_MAX, FREAK_TIME_MIN, tough)
+		down = maxf(lerpf(FREAK_TIME_MAX, FREAK_TIME_MIN, tough) * floor_time, RISE_TIME + 0.5)
 		return true
-	if not is_down() and randf() < shock * TOPPLE[zone] * lerpf(REEL_MAX, REEL_MIN, tough):
-		reel = lerpf(REEL_TIME_MAX, REEL_TIME_MIN, tough)
+	if not is_down() and randf() < shock * TOPPLE[zone] * lerpf(REEL_MAX, REEL_MIN, tough) * lerpf(1.0, odds, 0.5):
+		reel = lerpf(REEL_TIME_MAX, REEL_TIME_MIN, tough) * floor_time
 		return true
 	return false
 

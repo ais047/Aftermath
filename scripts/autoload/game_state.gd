@@ -18,8 +18,11 @@ const MAX_SQUAD_SIZE := 8
 ## Who goes when nobody has been picked: one van's worth.
 const DEFAULT_SQUAD_SIZE := 4
 const STARTING_FUNDS := 2000
-## Most missions anyone is out for wounds (recovery_for).
-const RECOVERY_MAX := 5
+## Missions out for wounds (recovery_for): really badly hurt (back with less
+## than BADLY_HURT of his health, or shot in the chest or hip), else a limb or a graze.
+const RECOVERY_MAX := 2
+const RECOVERY_MIN := 1
+const BADLY_HURT := 0.35
 const XP_PER_MISSION := 40
 const XP_PER_KILL := 30
 const XP_SUCCESS_BONUS := 30
@@ -507,7 +510,7 @@ func apply_mission_result(result: Dictionary) -> void:
 		if entry.health_fraction < 0.5 or where != "":
 			injured += 1
 			op.status = OperatorData.Status.INJURED
-			op.recovery_missions = recovery_for(entry.health_fraction)
+			op.recovery_missions = recovery_for(entry.health_fraction, where)
 			squad.erase(op)
 			lines.append("%s is injured (%sout %d mission%s)." % [op.callsign,
 				"shot in the %s, " % where.replace(", ", " and ") if where else "", op.recovery_missions, "" if op.recovery_missions == 1 else "s"])
@@ -553,10 +556,12 @@ func apply_mission_result(result: Dictionary) -> void:
 	Events.roster_changed.emit()
 
 
-## Missions an operator sits out after being shot, by how much health he came
-## back with: a graze is one, nearly dead is RECOVERY_MAX.
-func recovery_for(health_fraction: float) -> int:
-	return clampi(1 + roundi((1.0 - health_fraction) * (RECOVERY_MAX - 1)), 1, RECOVERY_MAX)
+## Missions an operator sits out after being shot: RECOVERY_MAX if he's really
+## badly hurt (under BADLY_HURT health, or a chest or hip wound: `wounds` is
+## Wounds.summary()), RECOVERY_MIN for an arm, a leg or a graze.
+func recovery_for(health_fraction: float, wounds := "") -> int:
+	var torso := "chest" in wounds or "hip" in wounds
+	return RECOVERY_MAX if health_fraction < BADLY_HURT or torso else RECOVERY_MIN
 
 
 func _complete_contract(lines: PackedStringArray) -> void:

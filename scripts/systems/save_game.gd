@@ -230,7 +230,8 @@ static func _restore_operator(saved: Dictionary) -> OperatorData:
 	op.look = _string(saved, "look")
 	op.skin = _int(saved, "skin", -1)
 	op.status = clampi(_int(saved, "status"), 0, OperatorData.Status.size() - 1) as OperatorData.Status
-	op.recovery_missions = maxi(0, _int(saved, "recovery_missions"))
+	# Capped: a save from before recovery was shortened can hold longer stays out.
+	op.recovery_missions = clampi(_int(saved, "recovery_missions"), 0, GameState.RECOVERY_MAX)
 	var stats: Variant = saved.get("stats")
 	if stats is Dictionary:
 		for stat in OperatorData.STATS:

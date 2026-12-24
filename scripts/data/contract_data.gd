@@ -39,6 +39,11 @@ extends Resource
 @export_range(0.0, 1.0) var hostile_quality := 0.1
 ## Capped by the hostile spawn points in the mission map.
 @export var hostile_count := 3
+## Share of them with no gun showing, and share (armed or not) with a handgun
+## hidden on them. Below 0 the map's hostile type, or the mission's default,
+## decides. Early bounty work is mostly people with nothing in their hands.
+@export_range(-1.0, 1.0) var unarmed := -1.0
+@export_range(-1.0, 1.0) var concealed := -1.0
 
 @export_group("Reputation and renewal")
 ## Reputation for a successful mission. A failed one costs half this.

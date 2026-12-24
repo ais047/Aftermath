@@ -260,6 +260,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if index < teams.size():
 			select(teams[index].alive_members(), event.shift_pressed)
 			get_viewport().set_input_as_handled()
+		elif teams.is_empty() and index < alive_operators().size():
+			# No teams (the prologue's one man): by squad number instead.
+			select_teams([alive_operators()[index]] as Array[Unit], event.shift_pressed)
+			get_viewport().set_input_as_handled()
 
 
 # --- Orders that aren't a click on the map (OrderBar has a button for each) ---------
@@ -467,7 +471,18 @@ func _click_order(screen_position: Vector2, queued: bool, exact: bool) -> void:
 		return
 	if hit == Vector3.INF:
 		return
-	var room: Room = null if exact or twice else _room_at(hit)
+	order_at(hit, queued, exact or twice, approach)
+
+
+## What a right-click on the floor at `hit` orders the selection to do: clear
+## the room there (the stretch round it in a hallway), or just go there when
+## `exact` or outside. Also for scripts (the tutorial sends the player
+## character with it).
+func order_at(hit: Vector3, queued := false, exact := false, how := -1) -> void:
+	if selected.is_empty():
+		return
+	var approach: Posture.Approach = _approach_for(hurry) if how < 0 else how as Posture.Approach
+	var room: Room = null if exact else _room_at(hit)
 	_ping(hit, ROOM_COLOR if room else MOVE_COLOR)
 	var area := hit if room and room.hallway else Vector3.INF
 	var destination := hit if room == null or room.hallway else room.floor_point(get_world_3d().navigation_map)

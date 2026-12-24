@@ -7,18 +7,23 @@ extends PanelContainer
 ## on while he waits to see what they do (rules of engagement), and what he's
 ## covering. The teams on top: who is paired with whom right now (pairs are
 ## remade on the fly: AiCommander._link_up). One line per gunman for the other
-## side, and a tag over every head.
-## I shows and hides it.
+## side, and a tag over every head. In the world (DiagnosisOverlay): unchecked
+## floor, every danger the squad is weighing and who has it, and what each man
+## is covering; per operator here, what he's assessing (AngleWatch.assess).
+## I shows and hides it all.
 
 ## Refreshed this often (s).
 const EVERY := 0.25
 ## Tag height over a unit's feet (m).
 const TAG_HEIGHT := 2.25
+## Dangers listed per operator on his "assessing" line.
+const ASSESSED := 4
 
 var _mission: Node
 var _text: RichTextLabel
 var _clock := 0.0
 var _tags := {}  # Unit -> Label3D
+var _overlay: DiagnosisOverlay
 
 
 func setup(mission: Node) -> void:
@@ -40,6 +45,8 @@ func setup(mission: Node) -> void:
 	for font: StringName in [&"normal_font_size", &"bold_font_size"]:
 		_text.add_theme_font_size_override(font, 12)
 	scroll.add_child(_text)
+	_overlay = DiagnosisOverlay.new()
+	mission.add_child(_overlay)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -47,6 +54,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if key and key.pressed and not key.echo and key.keycode == KEY_I:
 		get_viewport().set_input_as_handled()
 		visible = not visible
+		if is_instance_valid(_overlay):
+			_overlay.visible = visible
 		for tag: Label3D in _tags.values():
 			if is_instance_valid(tag):
 				tag.visible = visible
@@ -67,6 +76,8 @@ func _process(delta: float) -> void:
 		out.append(hostile_line(unit))
 		_tag(unit)
 	_text.text = "\n".join(out)
+	if is_instance_valid(_overlay):
+		_overlay.refresh(_mission)
 
 
 ## Who is with whom: each team, in file order, in its colour, and anyone on
@@ -119,7 +130,32 @@ static func operator_lines(unit: Unit) -> String:
 	lines.append("   react %.2f s  cohesion x%.2f  tac %d comp %d aim %d refl %d grap %d" % [unit.data.reaction_time() * unit.status.slowness(),
 		unit.cohesion_pace(), unit.data.tactics, unit.data.composure, unit.data.aim, unit.data.reflexes, unit.data.grappling])
 	lines.append("   " + _eyes(unit))
+	var assessing := _assessing(unit)
+	if assessing:
+		lines.append("   " + assessing)
 	return "\n".join(lines)
+
+
+## The worst dangers he's weighing (AngleWatch.assess), the one he's covering
+## marked, and who has the others.
+static func _assessing(unit: Unit) -> String:
+	var clearance := ClearanceMap.of(unit)
+	if clearance == null:
+		return ""
+	var seen := clearance.angles.assess(unit)
+	if seen.is_empty():
+		return "[color=#888]assessing: nothing in view[/color]"
+	var parts := PackedStringArray()
+	for danger in seen.slice(0, ASSESSED):
+		var colour: Color = DiagnosisOverlay.COLOURS.get(danger.kind, Color.WHITE)
+		var text := "%s %.1f @%.0fm" % [danger.kind, danger.danger, Flat.distance(unit.global_position, danger.point)]
+		if danger.picked:
+			text = "[b]> %s[/b]" % text
+		elif danger.covered_by:
+			text += " (%s has it)" % (danger.covered_by as Unit).data.callsign
+		parts.append("[color=#%s]%s[/color]" % [colour.to_html(false), text])
+	var more := seen.size() - ASSESSED
+	return "assessing: " + ", ".join(parts) + ("  +%d more" % more if more > 0 else "")
 
 
 ## Nerve, health, lethargy, wounds, status effects.

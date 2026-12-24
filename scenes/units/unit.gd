@@ -80,6 +80,12 @@ const TOOL_REACH := 3.5
 const PICK_REACH := 9.0
 ## Seconds someone stays turned away after "Flash out!".
 const BRACE_TIME := 1.6
+## Told a flashbang is coming, he acts on it if he's within this of where it
+## lands (m): further off it can't hurt him. He starts after a beat, from this
+## long at Tactics 0 down to none at 100 (s), so a green man may still be
+## looking when it goes.
+const BRACE_REACH := 9.0
+const BRACE_LATE := 0.6
 ## Seconds with no unchecked space in sight before he picks up to open pace.
 const PACE_SETTLE := 1.0
 ## The fatal funnel: this close (m) to an open doorway into a room that isn't
@@ -233,6 +239,12 @@ var rushing: bool:
 		return Posture.is_rush(approach)
 ## Story: only goes where it's told, never to the gunfire by itself.
 var orders_only := false
+## Dragging himself along the floor (CrawlAction): a man who can't stand
+## (Wounds.is_grounded) moves after all, at crawl_speed().
+var crawling := false
+## Crawling pace (m/s), weakest to strongest.
+const CRAWL_SLOW := 0.3
+const CRAWL_FAST := 0.55
 ## Story: an active shooter who stays put and silent until the scene needs him.
 var staged := false
 ## Number on the squad bar and the 1–0 keys (operators only; 0 = none).
@@ -243,6 +255,12 @@ var practice_slot := -1
 ## Working a closed door in the way: { door, method, left, stage }. stage is
 ## "check" (trying the handle), "open" or "breach". Empty when not.
 var door_job: Dictionary = {}
+## About to tie himself up (a top-off reload) and waiting until then for a
+## teammate to take his angle (is_tied_up).
+var asking_cover_until := -INF
+## Until then he gets to cover from armed men (TakeCoverAction): a hold that
+## ended without cuffs (GrappleAction) resets him before he goes again.
+var reset_cover_until := -INF
 var _door_scan := 0.0
 var _snagged := 0.0
 var _lane_wait := 0.0
@@ -250,10 +268,19 @@ var _lane_wait := 0.0
 var stunned_until := -1000.0
 ## Turned away for a flashbang about to go off, until this time.
 var braced_until := -1000.0
-## A flashbang he saw coming and knew for one (react_to_flash): where it is,
-## and when it goes off. FlashReactAction runs until then.
+## A flashbang he saw coming and knew for one (react_to_flash), or one of
+## ours he was told about (brace_for_flash): where it is, and when it goes off.
+## FlashReactAction runs from flash_from until then. flash_door is the doorway
+## it goes through (ours only): he gets out of its line.
 var flash_at := Vector3.ZERO
 var flash_due := -1000.0
+var flash_from := -1000.0
+var flash_door: Doorway
+## Set on a thrower just before he calls "Flash out!": where his flashbang will
+## land, the doorway it goes through and when it goes off, for those who hear.
+var throw_target := Vector3.INF
+var throw_door: Doorway
+var throw_due := -1000.0
 ## Hostiles: they know a raid is on (gunfire, a breach, a flashbang, they've seen
 ## one of them), not just that somebody is about.
 var raided := false
@@ -298,6 +325,16 @@ var crouching := false:
 			model.pose = UnitModel.Pose.CROUCH if value else UnitModel.Pose.STAND
 
 var _moving := false
+## A detour round danger nobody's covering (SafeRoute), followed point by point
+## instead of the agent's path; empty: the agent's path. The agent keeps the
+## real destination, so has_arrived and everything that reads it are unchanged.
+var _route := PackedVector3Array()
+var _route_at := 0
+var _route_check := 0.0
+## Seconds between second looks at the way (a danger covered, a new one).
+const ROUTE_EVERY := 1.5
+## A route point this close (m) is passed.
+const ROUTE_PASSED := 0.5
 var _has_look_target := false
 var _look_target := Vector3.ZERO
 ## How fast the body is turning now (radians/s, with its direction).
@@ -395,7 +432,7 @@ func _physics_process(delta: float) -> void:
 		if nav_agent.is_navigation_finished():
 			_moving = false
 		else:
-			var to_next := nav_agent.get_next_path_position() - global_position
+			var to_next := _next_step(delta) - global_position
 			to_next.y = 0.0
 			# Off the navmesh (a hide spot tucked behind furniture): step back
 			# onto it first, or the path never gets going.
@@ -405,7 +442,7 @@ func _physics_process(delta: float) -> void:
 				to_next = onto
 			if to_next.length_squared() > 0.0001:
 				horizontal = to_next.normalized() * move_speed()
-	if nerve.stagger > 0.0 or nerve.hesitate > 0.0 or is_down() or wounds.is_reeling() or wounds.is_grounded() or _waits_for_shooter(horizontal, delta):
+	if nerve.stagger > 0.0 or nerve.hesitate > 0.0 or is_down() or wounds.is_reeling() or wounds.is_grounded() and not crawling or _waits_for_shooter(horizontal, delta):
 		horizontal = Vector3.ZERO
 	else:
 		horizontal = _make_room(horizontal)
@@ -551,10 +588,17 @@ func lethargy() -> float:
 
 
 func move_speed() -> float:
+	if crawling:
+		return crawl_speed()
 	var skill := lerpf(0.8, 1.2, data.mobility / 100.0) * cohesion_pace()
 	var burden := clampf(1.0 - loadout.total_weight() * 0.02 * lerpf(1.2, 0.6, data.strength / 100.0), 0.5, 1.0)
 	var hurt := minf(lerpf(1.0, LETHARGIC_PACE, lethargy()), wounds.pace())
 	return BASE_SPEED * skill * burden * tempo() * hurt * (status.pace() if min_health <= 0.0 else 1.0)
+
+
+## How fast he drags himself along the floor: Strength.
+func crawl_speed() -> float:
+	return lerpf(CRAWL_SLOW, CRAWL_FAST, data.strength / 100.0)
 
 
 ## Speed multiplier from the situation: an entry task's pace, or the
@@ -675,17 +719,54 @@ func is_waiting_on_weapon() -> bool:
 
 
 func go_to(point: Vector3) -> void:
-	# Sitting on the floor: going nowhere, and "there" already.
-	if wounds.is_grounded():
+	# Sitting on the floor: going nowhere, and "there" already (unless he crawls).
+	if wounds.is_grounded() and not crawling:
 		_moving = false
 		return
 	# Somewhere else now: the door in the old path may not be in the new one.
 	if not door_job.is_empty() and nav_agent.target_position.distance_to(point) > 0.5:
 		door_job = {}
-	if not _moving or nav_agent.target_position.distance_to(point) > DESTINATION_STEP:
+	var new_way := not _moving or nav_agent.target_position.distance_to(point) > DESTINATION_STEP
+	if new_way:
 		destination_changed.emit(point)
 	nav_agent.target_position = point
 	_moving = true
+	if new_way:
+		_plan_route(point)
+
+
+## A safer way to `point`, if one is worth it (SafeRoute). `keep_going`: a
+## second look on the way, where the rest of the route he's on is kept unless
+## something's clearly better.
+func _plan_route(point: Vector3, keep_going := false) -> void:
+	var rest := PackedVector3Array()
+	if keep_going and _route_at < _route.size():
+		rest.append(global_position)
+		rest.append_array(_route.slice(_route_at))
+	var was_on_route := not _route.is_empty()
+	_route = SafeRoute.plan(self, point, rest)
+	_route_at = 1
+	_route_check = ROUTE_EVERY
+	if was_on_route and _route.is_empty():
+		# Back to the agent's path: a fresh one from here, not from where the detour left it.
+		nav_agent.target_position = point
+
+
+## Where to step next: along the detour while there is one, else the agent's path.
+func _next_step(delta: float) -> Vector3:
+	if team == Team.OPERATORS and is_trained():
+		_route_check -= delta
+		if _route_check <= 0.0:
+			_plan_route(nav_agent.target_position, true)
+	while _route_at < _route.size() and Flat.distance(global_position, _route[_route_at]) < ROUTE_PASSED:
+		_route_at += 1
+	if _route_at < _route.size():
+		return _route[_route_at]
+	if not _route.is_empty():
+		_route = PackedVector3Array()
+		# The agent's path still starts back where the detour left it: a fresh one from here.
+		nav_agent.target_position = nav_agent.target_position
+	return nav_agent.get_next_path_position()
 
 
 ## The nearest walkable floor this unit can step straight out to: its own
@@ -716,6 +797,7 @@ func floor_beside() -> Vector3:
 func stop() -> void:
 	_moving = false
 	door_job = {}
+	_route = PackedVector3Array()
 
 
 func has_arrived() -> bool:
@@ -992,6 +1074,7 @@ func _work_door(delta: float) -> void:
 		door_job = {}
 		return
 	door_job.left -= delta
+	model.door_work(door_job.method, door_job.stage == "check", door.handle_point(global_position), door_job.left)
 	if door_job.stage == "breach" and door_job.method == Breach.Method.PICK:
 		Sfx.now_and_then(self, &"pick", 0.5)
 	if door_job.left > 0.0:
@@ -1064,9 +1147,18 @@ func is_stunned() -> bool:
 	return time < stunned_until or wounds.is_reeling() or wounds.is_winded()
 
 
-## Heard "Flash out!": eyes away from it until it has gone off.
-func brace_for_flash() -> void:
-	braced_until = time + BRACE_TIME
+## Heard "Flash out!" for a flashbang landing at `at` through `door`, going
+## off at `due`. Within BRACE_REACH he gets out of the doorway's line and turns
+## his back on it (FlashReactAction), after a beat (BRACE_LATE by Tactics).
+func brace_for_flash(at: Vector3, door: Doorway, due: float) -> void:
+	braced_until = maxf(time + BRACE_TIME, due + 0.2)
+	if at == Vector3.INF or global_position.distance_to(at) > BRACE_REACH or is_captive():
+		return
+	flash_at = at
+	flash_due = due
+	flash_door = door
+	flash_from = time + BRACE_LATE * (1.0 - data.tactics / 100.0)
+	brain.think_now()
 
 
 func is_braced() -> bool:
@@ -1080,6 +1172,8 @@ func react_to_flash(at: Vector3, due: float) -> void:
 		return
 	flash_at = at
 	flash_due = due
+	flash_from = time
+	flash_door = null
 	braced_until = maxf(braced_until, due + 0.2)
 	shout("Flash!", SpeechLayer.Priority.DANGER, 1.2)
 	notice_raid()
@@ -1139,7 +1233,17 @@ func watch_threats() -> void:
 		return
 	var contact := perception.latest_unseen_contact()
 	if contact and global_position.distance_to(contact.last_position) < 12.0:
-		look_at_point(contact.last_position)
+		# Operators: behind a wall in another room, the way he'd come out of
+		# it, not the wall (AngleWatch.ways_to).
+		var clearance := ClearanceMap.of(self) if team == Team.OPERATORS else null
+		var look := contact.last_position
+		if clearance:
+			var ways := clearance.angles.ways_to(self, contact.last_position)
+			look = ways[0] if not ways.is_empty() else Vector3.INF
+		if look == Vector3.INF:
+			clear_look()
+		else:
+			look_at_point(look)
 	else:
 		clear_look()
 
@@ -1158,6 +1262,21 @@ func others_on(side: Team) -> Array[Unit]:
 
 func teammates() -> Array[Unit]:
 	return others_on(team)
+
+
+## His hands and eyes are on a job, not on the angles: reloading or changing
+## guns, working a door, or an action that ties him up (AIAction.ties_up). Or
+## he's about to and has asked for cover (asking_cover_until). Teammates who
+## know it cover what he's open to (AngleWatch.pick), and his own angle doesn't
+## count as covered.
+func is_tied_up() -> bool:
+	if is_dead or is_down():
+		return false
+	if time < asking_cover_until or weapon.is_busy() or not door_job.is_empty():
+		return true
+	if cqb_task.get("kind", "") == "breach" and Flat.distance(global_position, cqb_task.point) < RoomEntry.SLOT_ARRIVED:
+		return true
+	return brain.current != null and brain.current.ties_up()
 
 
 func is_trained() -> bool:
@@ -1538,8 +1657,9 @@ func draw_hidden_gun() -> void:
 ## Unarmed and running from a raid: he's a runner now, like a fugitive
 ## (FugitiveAction: flees for a way out, chased and tackled; gone if he gets
 ## clear, which doesn't fail a raid).
+## Also from his knees (RearmAction: given up, uncovered, he runs for it).
 func bolt() -> void:
-	if hostile_role == HostileRole.FUGITIVE or custody != Custody.FREE:
+	if hostile_role == HostileRole.FUGITIVE or custody not in [Custody.FREE, Custody.SURRENDERED]:
 		return
 	hostile_role = HostileRole.FUGITIVE
 	var runner := FugitiveAction.new(self)

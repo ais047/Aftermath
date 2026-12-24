@@ -33,6 +33,10 @@ const STACK_START := 1.15
 const WAIT_CLEAR := 1.3
 const STACK_SPACING := 0.75
 const BREACHER_ROOM := 0.35
+## A breacher stepping back once the door's open: this far (m) further off the
+## wall than the stack, and this far past the front of it.
+const STEP_BACK := 0.9
+const STEP_BACK_ALONG := 0.4
 const SLOT_ARRIVED := 0.5
 ## This many, from the front of the stack, do the door and the clearing. Only
 ## those behind them are spared to hold angles.
@@ -100,6 +104,11 @@ var settled := 0.0
 ## Breach: who is working the door, how, the stage ("check", "breach",
 ## "flash", "bang") and the work left on the current attempt.
 var breacher: Unit
+## The door's open and the breacher has stepped back out of the way in: last
+## man in, waiting off the wall (clear_breacher).
+var breacher_back := false
+## Pairs who swapped stack places, and when (CqbCoordinator._untangle).
+var swapped := {}
 var method := Breach.Method.OPEN
 var stage := ""
 var work_left := 0.0
@@ -254,6 +263,19 @@ func assign_stack_slot(index: int) -> void:
 				cover_door = true,
 			}
 			return
+	if breacher_back and members[index] == breacher and phase < Phase.ENTER:
+		var back := step_back_point()
+		if back != Vector3.INF:
+			members[index].cqb_task = {
+				kind = "stack",
+				label = "Clear the door",
+				point = back,
+				face = into,
+				guard = doorway.tangent() * side,
+				speed = Posture.settings(pace()).cautious_speed,
+				doorway = doorway,
+			}
+			return
 	var task := {
 		kind = "stack",
 		point = stack_slot(index),
@@ -300,6 +322,29 @@ func send_in(index: int) -> void:
 	}
 
 
+## The door's just been opened. A breacher who isn't first in steps back off
+## the wall, behind the front of the stack and out of the lane from the stack to
+## the door (`step_back_point`), and goes in last: the stack flows past him
+## instead of brushing past him in the doorway.
+func clear_breacher() -> void:
+	if breacher == null or breacher not in members or breacher == members[0] or _is_far(breacher):
+		return
+	members.erase(breacher)
+	members.append(breacher)
+	breacher_back = true
+	assign_stack_slots()
+
+
+## Where the breacher waits once he's stepped back: off the stack's line, away
+## from the wall, level with the front of the stack, where the room can't see
+## him along the wall and the others' way to the door is clear.
+func step_back_point() -> Vector3:
+	var along := doorway.tangent() * side
+	var wanted := doorway.global_position - into * (STACK_OFFSET + STEP_BACK) + along * (_stack_start(true) + STEP_BACK_ALONG)
+	var point := snap(wanted)
+	return point if Flat.distance(point, wanted) < 0.5 else Vector3.INF
+
+
 ## Stack slot i: along the wall beside the door, on the near side.
 func stack_slot(index: int) -> Vector3:
 	var origin := doorway.global_position
@@ -310,7 +355,7 @@ func stack_slot(index: int) -> Vector3:
 	var along := doorway.tangent() * side
 	# Someone else is working the door on this side: make room for him. Not once
 	# it's open and they're waiting: he's back in the stack.
-	var room_for := BREACHER_ROOM if breacher in members and breacher != members[0] and not _is_far(breacher) else 0.0
+	var room_for := BREACHER_ROOM if breacher in members and breacher != members[0] and not _is_far(breacher) and not breacher_back else 0.0
 	var spacing := index * STACK_SPACING * lerpf(0.86, 1.4, average_tactics())
 	var point := origin - into * STACK_OFFSET + along * (_stack_start(false) + room_for + spacing)
 	var snapped := snap(point)

@@ -369,6 +369,15 @@ func unseen_beyond(room: Room, origin: Vector3, direction: Vector3, margin := 0.
 
 ## Whether the team has seen the ground at `point`: the nearest grid point is
 ## cleared. Ground with no point near it (outside every zone) counts as seen.
+## Every sampled point nobody has seen yet (for the MOUT diagnosis overlay).
+func unchecked_points() -> PackedVector3Array:
+	var result := PackedVector3Array()
+	for i in _points.size():
+		if not _cleared[i]:
+			result.append(_points[i])
+	return result
+
+
 func is_checked(point: Vector3) -> bool:
 	var best := -1
 	var nearest := spacing * spacing

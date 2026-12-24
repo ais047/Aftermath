@@ -16,7 +16,9 @@ extends SceneTree
 ## - ready: how far up the gun was (0-1) as people came through the door, those taking
 ##   a corner (one and two, going in loud) / everyone else. "-": nobody did
 ## - first: share of fights in which we fired first
-## - bunched: seconds two people stood closer than 0.6 m
+## - bunched: seconds two people stood closer than 0.6 m (door: of it, with one
+##   of them within 1.5 m of a doorway). With AUDIT_TRACE_BUNCH set in the
+##   environment, each new pair is printed: who, doing what, heading where.
 ## - crossed: seconds a gun up pointed at a teammate within 4 m
 ## - ours: rounds that hit a teammate
 
@@ -27,6 +29,8 @@ const LEFT_AFTER := 1.2
 var _sum := {}
 ## What they were doing meanwhile: measure -> { doing: times }.
 var _why := {}
+## Pairs bunched at the last sample (AUDIT_TRACE_BUNCH: each new one is printed).
+var _bunching := {}
 ## Doorway -> how long nobody has had a gun on it.
 var _open_for := {}
 ## Unit -> when he came within a metre of the door he's going in by.
@@ -80,11 +84,11 @@ func _run() -> void:
 		mission.queue_free()
 		await process_frame
 	var runs: float = _sum.runs
-	print("TOTAL %s %s won %d/%d lost %d hurt %.0f time %.0f | funnel %.1f through %.2f door hits %.1f gap %.2f alone %.1f open %.0f%% left %.1f ready %s/%s first %.0f%% bunched %.1f crossed %.1f ours %d" % [args[0],
+	print("TOTAL %s %s won %d/%d lost %d hurt %.0f time %.0f | funnel %.1f through %.2f door hits %.1f gap %.2f alone %.1f open %.0f%% left %.1f ready %s/%s first %.0f%% bunched %.1f (door %.1f) crossed %.1f ours %d" % [args[0],
 		args[4] if args.size() > 4 else "loud", _sum.get("won", 0), runs, _sum.get("lost", 0), _sum.get("hurt", 0) / runs, _sum.time / runs,
 		_sum.get("funnel", 0) / runs, _sum.get("through", 0) / maxf(1, _sum.get("throughs", 0)), _sum.get("door hits", 0) / runs, _sum.get("gap", 0) / maxf(1, _sum.get("gaps", 0)), _sum.get("alone", 0) / runs,
 		100.0 * _sum.get("open", 0) / maxf(1, _sum.get("near", 0)), _sum.get("left", 0) / runs, _ready("0"), _ready("1"), 100.0 * _sum.get("ours", 0) / maxf(1, _sum.get("fights", 0)),
-		_sum.get("bunched", 0) / runs, _sum.get("crossed", 0) / runs, _sum.get("blue", 0)])
+		_sum.get("bunched", 0) / runs, _sum.get("door bunched", 0) / runs, _sum.get("crossed", 0) / runs, _sum.get("blue", 0)])
 	for key in _why:
 		var doing: Array = _why[key].keys()
 		doing.sort_custom(func(a, b) -> bool: return _why[key][a] > _why[key][b])
@@ -195,16 +199,27 @@ func _sample(mission, up: Array, rooms: Array, doorways: Array, entered: Diction
 			_add("gap", now - entered[room])
 			_add("gaps", 1)
 			entered[room] = -1.0
+	var now_bunched := {}
 	for i in up.size():
 		var unit = up[i]
 		for j in range(i + 1, up.size()):
 			if unit.global_position.distance_to(up[j].global_position) < 0.6:
 				_add("bunched", 0.1)
 				_because("bunched", [unit, up[j]])
+				for doorway in doorways:
+					if Flat.distance(unit.global_position, doorway.global_position) < 1.5 or Flat.distance(up[j].global_position, doorway.global_position) < 1.5:
+						_add("door bunched", 0.1)
+						_note("door bunched how", "%s %s" % [unit.brain.current_label(), up[j].brain.current_label()])
+						break
 				var still: bool = unit.get_real_velocity().length() < 0.2 and up[j].get_real_velocity().length() < 0.2
 				var pair := [unit.brain.current_label(), up[j].brain.current_label()]
 				pair.sort()
 				_note("bunched how", "%s %s" % [" + ".join(pair), "standing" if still else "moving"])
+				var key := "%d-%d" % [unit.get_instance_id(), up[j].get_instance_id()]
+				if OS.has_environment("AUDIT_TRACE_BUNCH") and not _bunching.has(key):
+					print("BUNCH t%.1f %s (%s, to %s, v%.1f) + %s (%s, to %s, v%.1f) at %s, %.2f m" % [now, unit.data.callsign, unit.brain.current_label(), _goal(unit), unit.get_real_velocity().length(),
+							up[j].data.callsign, up[j].brain.current_label(), _goal(up[j]), up[j].get_real_velocity().length(), unit.global_position.snapped(Vector3.ONE * 0.1), unit.global_position.distance_to(up[j].global_position)])
+				now_bunched[key] = true
 		var task: Dictionary = unit.cqb_task
 		if task.get("kind", "") == "enter" and not task.has("through"):
 			var past: float = (unit.global_position - task.doorway.global_position).dot(task.into)
@@ -226,6 +241,7 @@ func _sample(mission, up: Array, rooms: Array, doorways: Array, entered: Diction
 			for mate in up:
 				if mate != unit and mate.global_position.distance_to(unit.global_position) < 4.0 and unit.is_facing(mate.global_position, 7.0):
 					_add("crossed", 0.1)
+	_bunching = now_bunched
 	var seen := {}
 	for doorway in doorways:
 		for unit in up:
@@ -253,6 +269,12 @@ func _sample(mission, up: Array, rooms: Array, doorways: Array, entered: Diction
 					_note("left", "%s, %s" % [unit.brain.current_label(), _excuse(unit, doorway)])
 		else:
 			_open_for.erase(doorway)
+
+
+## Where he's heading: his CQB task's point, else his path's end.
+func _goal(unit) -> String:
+	var at: Vector3 = unit.cqb_task.get("point", unit.nav_agent.target_position)
+	return "%s%s" % [at.snapped(Vector3.ONE * 0.1), " slot %d" % unit.cqb_task.slot if unit.cqb_task.has("slot") else ""]
 
 
 func _note(key: String, what: String) -> void:

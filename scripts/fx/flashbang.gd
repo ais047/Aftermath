@@ -6,8 +6,9 @@ extends Node3D
 ## looking away (and wasn't braced for it) gets LOOKED_AWAY of that. In the room it went off in, the
 ## bang dazes the rest for DAZED of that (CONCUSSED right beside it): behind the
 ## couch or turned away, nobody in there gets off free but the braced. That includes the thrower's own side:
-## whoever heard "Flash out!" turns away (Unit.brace_for_flash), more surely with
-## Tactics. Anyone else who sees it come through the doorway (or hears it land
+## whoever heard "Flash out!" gets out of the door's line and turns away
+## (Unit.brace_for_flash, FlashReactAction), sooner with Tactics; one still
+## facing it when it goes is braced only by luck, better with Tactics. Anyone else who sees it come through the doorway (or hears it land
 ## right by him) may know it for what it is and do the same, if he's quick
 ## enough (_spot): Tactics to know it, Reflexes and Tactics to be in time,
 ## nerve to keep his head. A braced man in the room, or close to it, still
@@ -20,6 +21,11 @@ signal exploded
 
 ## Seconds from landing to the bang.
 const FUSE := 0.45
+## Seconds in the air: to the doorway, then on to where it lands (_fly).
+const TO_DOOR := 0.25
+const DROP := 0.3
+## From the throw to the bang (s).
+const DUE := TO_DOOR + DROP + FUSE
 ## Stun before composure (Unit.stun: 1.3x at none, 0.6x at full): a short
 ## window, so only a team that goes in on the bang gets the use of it.
 const STUN := 1.76
@@ -122,9 +128,9 @@ func _ready() -> void:
 
 func _fly(via: Vector3, target: Vector3) -> void:
 	var tween := create_tween()
-	tween.tween_property(self, ^"global_position", via, 0.25)
-	tween.tween_callback(_spot.bind(target, 0.3 + FUSE))
-	tween.tween_property(self, ^"global_position", target, 0.3).set_ease(Tween.EASE_IN)
+	tween.tween_property(self, ^"global_position", via, TO_DOOR)
+	tween.tween_callback(_spot.bind(target, DROP + FUSE))
+	tween.tween_property(self, ^"global_position", target, DROP).set_ease(Tween.EASE_IN)
 	tween.parallel().tween_property(self, ^"rotation:y", TAU * 2.0, 0.55)
 	tween.tween_interval(FUSE)
 	tween.tween_callback(_explode)
